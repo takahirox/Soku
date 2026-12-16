@@ -1,0 +1,66 @@
+v26.12.1
+11.20.0
+
+added 7 packages, and audited 8 packages in 597ms
+
+found 0 vulnerabilities
+
+> build
+> node scripts/build.js
+
+
+> test
+> node --test tests/*.test.js
+
+✔ GGUF honors alignment, relative offsets and block size (0.728041ms)
+✔ GGUF rejects damaged directories, shapes and payloads (0.371792ms)
+✔ rejects unverified bytes before inference and explains missing WebGPU (4.542125ms)
+✔ single-turn template matches the independent English and Japanese fixtures (0.100375ms)
+✔ tokenizer preserves adjacent control and user-defined literals but ignores unused entries (1.360584ms)
+✔ sampling is repeatable, greedy at zero and rejects non-finite logits (0.315ms)
+✔ generation rejects over-budget prompts before submitting a command (0.143625ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 108.972667
+
+> models
+> node scripts/models.js
+
+7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed models/qwen2.5-0.5b-instruct-q4_0.gguf
+8e0ae26000627ed62de0e78e41860af70094558b9d2913385c842a6aa06cf3fc models/qwen2.5-0.5b-instruct-fp16.gguf
+
+> test:gpu
+> node tests/operators.js
+
+WebGPU {
+  vendor: 'apple',
+  architecture: 'metal-3',
+  device: 'apple-m4-max',
+  description: 'Metal driver on macOS Version 27.2.1 (Build 26B131)',
+  fallback: false,
+  maxBindingBytes: 134217728
+}
+q4_0 unpack max absolute error 0
+q4_0 matvec max absolute error 1.4901161193847656e-7
+q8_0 unpack max absolute error 0
+q8_0 matvec max absolute error 0.00000667572021484375
+f16 unpack max absolute error 0
+f16 matvec max absolute error 2.384185791015625e-7
+RMSNorm max absolute error 1.1920928955078125e-7
+SwiGLU MLP and residual max absolute error 5.960464477539063e-8
+RoPE 0 max absolute error 0
+cached GQA vs full causal prefix 0 max absolute error 0
+RoPE 1 max absolute error 1.1920928955078125e-7
+cached GQA vs full causal prefix 1 max absolute error 1.7881393432617188e-7
+RoPE 2 max absolute error 1.1920928955078125e-7
+cached GQA vs full causal prefix 2 max absolute error 2.384185791015625e-7
+RoPE 3 max absolute error 1.1920928955078125e-7
+cached GQA vs full causal prefix 3 max absolute error 1.7881393432617188e-7
+RoPE 0 max absolute error 0
+cached GQA vs full causal prefix 0 max absolute error 0
+last KV slot vs full causal prefix max absolute error 5.122274160385132e-8

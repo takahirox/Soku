@@ -1,0 +1,6 @@
+node_modules/
+dist/
+models/
+*.gguf
+*.gguf.part
+artifacts/
