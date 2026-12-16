@@ -1,7 +1,7 @@
 v26.12.1
 11.20.0
 
-added 7 packages, and audited 8 packages in 721ms
+added 7 packages, and audited 8 packages in 597ms
 
 found 0 vulnerabilities
 
@@ -12,20 +12,21 @@ found 0 vulnerabilities
 > test
 > node --test tests/*.test.js
 
-✔ GGUF honors alignment, relative offsets and block size (0.727375ms)
-✔ GGUF rejects damaged directories, shapes and payloads (0.364ms)
-✔ rejects unverified bytes before inference and explains missing WebGPU (4.341333ms)
-✔ single-turn template matches the independent English and Japanese fixtures (0.091625ms)
-✔ sampling is repeatable, greedy at zero and rejects non-finite logits (0.478041ms)
-✔ generation rejects over-budget prompts before submitting a command (0.130416ms)
-ℹ tests 6
+✔ GGUF honors alignment, relative offsets and block size (0.728041ms)
+✔ GGUF rejects damaged directories, shapes and payloads (0.371792ms)
+✔ rejects unverified bytes before inference and explains missing WebGPU (4.542125ms)
+✔ single-turn template matches the independent English and Japanese fixtures (0.100375ms)
+✔ tokenizer preserves adjacent control and user-defined literals but ignores unused entries (1.360584ms)
+✔ sampling is repeatable, greedy at zero and rejects non-finite logits (0.315ms)
+✔ generation rejects over-budget prompts before submitting a command (0.143625ms)
+ℹ tests 7
 ℹ suites 0
-ℹ pass 6
+ℹ pass 7
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 106.835
+ℹ duration_ms 108.972667
 
 > models
 > node scripts/models.js

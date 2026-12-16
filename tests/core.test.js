@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseGGUF, validate } from '../src/gguf.js'
 import { generate, load, sampler } from '../src/model.js'
-import { chat } from '../src/tokenizer.js'
+import { chat, tokenizer } from '../src/tokenizer.js'
 import { connect } from '../src/gpu.js'
 import oracle from './oracle.json' with { type: 'json' }
 
@@ -56,6 +56,19 @@ test('rejects unverified bytes before inference and explains missing WebGPU', as
 })
 test('single-turn template matches the independent English and Japanese fixtures', () => {
   for (const item of [oracle.q4_0, oracle.japanese]) assert.equal(chat(item.prompt), item.formatted)
+})
+test('tokenizer preserves adjacent control and user-defined literals but ignores unused entries', () => {
+  const normal = Array.from({ length: 94 }, (_, i) => String.fromCharCode(i + 33))
+  normal.push('Ġ', 'Ċ') // GPT-2 space and newline
+  const tokens = [...normal, '<|box_start|>', '<tool_call>', '</tool_call>', '[PAD]']
+  const types = [...normal.map(() => 1), 3, 4, 4, 5]
+  const { encode } = tokenizer({
+    'tokenizer.chat_template': chat(''), 'tokenizer.ggml.tokens': tokens,
+    'tokenizer.ggml.token_type': types, 'tokenizer.ggml.merges': [],
+  })
+  const ids = encode('a<|box_start|><tool_call></tool_call>[PAD]b')
+  assert.deepEqual(ids.filter(id => types[id] !== 1).map(id => tokens[id]),
+    ['<|box_start|>', '<tool_call>', '</tool_call>'])
 })
 test('sampling is repeatable, greedy at zero and rejects non-finite logits', () => {
   const sequence = seed => {

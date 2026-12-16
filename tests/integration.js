@@ -13,15 +13,19 @@ const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }
 const report = { revision, oracle: oracle.revision, native: {}, browser: {} }
 const path = variant => 'models/' + filename(variant)
 
+function checkPrompt(metrics, expected) {
+  assert.equal(chat(expected.prompt), expected.formatted)
+  assert.deepEqual(metrics.promptIds, expected.promptIds)
+  assert.equal(metrics.promptTokens, expected.promptIds.length)
+}
+
 function check(metrics, variant, expected) {
   assert.equal(metrics.sha256, hashes[variant])
   assert.equal(metrics.context, 512)
   assert.equal(metrics.generated, 16)
   assert.equal(metrics.ids.length, 16)
   assert.equal(metrics.reason, 'length')
-  assert.equal(chat(expected.prompt), expected.formatted)
-  assert.deepEqual(metrics.promptIds, expected.promptIds)
-  assert.equal(metrics.promptTokens, expected.promptIds.length)
+  checkPrompt(metrics, expected)
   for (const key of ['gpuBufferBytes', 'ttftMs', 'decodeTokensPerSecond', 'loadMs'])
     assert.ok(Number.isFinite(metrics[key]) && metrics[key] > 0, key)
   assert.ok(metrics.dispatches.attention > 0)
@@ -38,18 +42,35 @@ function check(metrics, variant, expected) {
   }
 }
 
-for (const variant of ['q4_0', 'fp16']) {
-  const expected = oracle[variant]
+function native(variant, prompt, ...options) {
   const { status, stdout, stderr } = spawnSync('dist/soku', [
-    '--model', path(variant), '--prompt', expected.prompt,
-    '--max-new-tokens', '16', '--temperature', '0', '--seed', '42',
+    '--model', path(variant), '--prompt', prompt, ...options,
   ], { encoding: 'utf8' })
   assert.equal(status, 0, stderr)
   assert.ok(stdout.trim())
-  const metrics = JSON.parse(stderr.trim().split('\n').at(-1))
+  return { text: stdout.trim(), ...JSON.parse(stderr.trim().split('\n').at(-1)) }
+}
+
+for (const variant of ['q4_0', 'fp16']) {
+  const expected = oracle[variant]
+  const metrics = native(variant, expected.prompt, '--max-new-tokens', '16', '--temperature', '0', '--seed', '42')
   check(metrics, variant, expected)
-  report.native[variant] = { text: stdout.trim(), ...metrics }
+  report.native[variant] = metrics
   console.log(variant, JSON.stringify(report.native[variant]))
+}
+
+const tagCases = ['toolCall', 'repeatedTags']
+function checkTags(metrics, expected) {
+  checkPrompt(metrics, expected)
+  assert.ok(metrics.generated > 0 && metrics.generated <= 64)
+  assert.ok(metrics.reason === 'eos' || (metrics.reason === 'length' && metrics.generated === 64))
+}
+for (const name of tagCases) {
+  // Leave the CLI's default 64-token generation budget in effect.
+  const metrics = native('q4_0', oracle[name].prompt)
+  checkTags(metrics, oracle[name])
+  report.native[name] = metrics
+  console.log(name, metrics.promptTokens, 'prompt tokens,', metrics.generated, 'generated', metrics.reason)
 }
 
 async function e2e(browser, origin) {
@@ -122,10 +143,14 @@ async function e2e(browser, origin) {
   assert.ok(stopped.generated < 400)
   const japanese = await run(oracle.japanese.prompt, 32)
   assert.equal(japanese.reason, 'eos')
-  assert.equal(chat(oracle.japanese.prompt), oracle.japanese.formatted)
-  assert.deepEqual(japanese.promptIds, oracle.japanese.promptIds)
+  checkPrompt(japanese, oracle.japanese)
   assert.equal(japanese.ids[0], oracle.japanese.steps[0][0])
   assert.match(japanese.text, /[\p{Script=Han}\p{Script=Hiragana}]/u)
+  for (const name of tagCases) {
+    const metrics = await run(oracle[name].prompt, 64)
+    checkTags(metrics, oracle[name])
+    report.browser[name] = metrics
+  }
   const reset = await run(oracle.q4_0.prompt, 16)
   assert.deepEqual(reset.ids, english.ids)
   assert.equal(reset.text, english.text)

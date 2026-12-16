@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <string>
 #include <vector>
 
 int main(int argc, char **argv) {
-    if (argc != 3) return 1;
+    const bool tokenize_only = argc == 4 && std::string(argv[3]) == "--tokenize-only";
+    if (argc != 3 && !tokenize_only) return 1;
     llama_backend_init();
     auto params = llama_model_default_params();
+    params.vocab_only = tokenize_only;
     params.n_gpu_layers = 0;
     auto *model = llama_model_load_from_file(argv[1], params);
     if (!model) return 2;
@@ -28,6 +31,11 @@ int main(int argc, char **argv) {
     std::cout << "IDS";
     for (int i = 0; i < count; i++) std::cout << ' ' << ids[i];
     std::cout << '\n';
+    if (tokenize_only) {
+        llama_model_free(model);
+        llama_backend_free();
+        return 0;
+    }
     auto options = llama_context_default_params();
     options.n_ctx = 512;
     auto *ctx = llama_init_from_model(model, options);

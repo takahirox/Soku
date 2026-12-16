@@ -36,8 +36,8 @@ For a new head, save the console output and attach `artifacts/results.json`
 
 | Check | Expected | Observed locally |
 | --- | --- | --- |
-| AC1 | Clean install and both builds succeed, all lightweight tests pass | Node 26.12.1, npm 11.20.0, CLI and static browser bundle built, 6/6 passed |
-| AC2 | Both digests and directories match, reject invalid files, template and IDs match the oracle | Both verified, 291 tensors each, malformed fixtures rejected, English and Japanese matched |
+| AC1 | Clean install and both builds succeed, all lightweight tests pass | Node 26.12.1, npm 11.20.0, CLI and static browser bundle built, 7/7 passed |
+| AC2 | Both digests and directories match, reject invalid files, template and IDs match the oracle | Both verified, 291 tensors each, malformed fixtures rejected, English, Japanese and both tool tag prompts matched |
 | AC3 | Operators within bounds, finite logits and exact greedy IDs at three prefixes per file | Exact unpack, maximum absolute operator error 6.68e-6, all six decisions matched, no non-finite logits |
 | AC4 | Both native processes exit zero and stream 16 new tokens, packed kernels dispatched | Both returned `1, 2, 3, 4, 5, 6`, Q4 ran 9,576 Q4_0 and 80 Q8_0 matvec dispatches |
 | AC5 | Real WebGPU streaming, error, stop, reset, native agreement and no requests after load | Invalid GGUF rejected, 16 English tokens, stopped a new run after 10, Japanese EOS after 8, repeat matched, 16,569 browser dispatches on English, zero requests |
@@ -67,6 +67,12 @@ Soku reuses KV between steps. Every sampled vocabulary vector is checked
 for finite logits. Exact ID comparisons require an oracle margin above
 1.0 logit at each of the first three English prefixes.
 
+The two tag fixtures use the oracle's `--tokenize-only` mode. The native
+CLI and browser both matched all 35 prompt IDs for `What does <tool_call> mean?`,
+including ID 151657. For `"Count these tags:\n" + "<tool_call></tool_call>\n".repeat(64)`,
+both matched all 225 IDs, including adjacent 151657 and 151658. With the
+default 64-token budget, both generated 62 tokens before EOS on Q4_0.
+
 | Formatted English input | Q4 margin | FP16 margin | Expected ID | Native Q4 / FP16 | Browser Q4 |
 | --- | ---: | ---: | ---: | --- | ---: |
 | 42 prompt IDs | 1.57528 | 3.93604 | 16 | 16 / 16 | 16 |
@@ -90,9 +96,9 @@ diff -u tests/oracle.json artifacts/oracle.json
 ### Baseline
 
 Run `npm run test:real` to repeat. It invokes the [documented CLI](../README.md#native-cli)
-once per file and drives the actual UI via Playwright. It counts DOM text
-updates and calls to the browser's WebGPU dispatch method and checks page
-network traffic. The Japanese response was `日本の首都は、東京です。`.
+for both files and the Q4_0 tag cases. Playwright drives the UI, counts DOM
+text updates and calls to the browser's WebGPU dispatch method, and checks
+page network traffic. The Japanese response was `日本の首都は、東京です。`.
 
 Single runs on Apple M4 Max hardware, macOS 27.2.1, Metal 3, native Dawn
 via webgpu 0.6.2 and headless Chrome 159.0.8154.59. Both reported hardware
@@ -103,9 +109,9 @@ and every measurement record.
 
 | Entry point | Load ms | First token ms | Decode tokens/s | GPU buffer bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Native Q4_0 | 422.6 | 171.7 | 177.3 | 436635144 |
-| Browser Q4_0 | 627.6 | 170.3 | 178.4 | 436635144 |
-| Native FP16 | 1136.1 | 166.8 | 178.1 | 1274330632 |
+| Native Q4_0 | 481.2 | 171.7 | 165.3 | 436635144 |
+| Browser Q4_0 | 747.8 | 184.5 | 183.6 | 436635144 |
+| Native FP16 | 1151.2 | 170.0 | 164.7 | 1274330632 |
 
 Load runs from local file read through verification, tokenization setup,
 upload and pipeline setup. First-token timing starts at generation, includes

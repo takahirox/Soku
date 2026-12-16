@@ -103,7 +103,8 @@ export function validate({ meta, tensors }, variant) {
   }
   for (const [key, expected] of Object.entries(required))
     if (meta[key] !== expected) throw Error(`Unsupported ${key}, expected ${expected}`)
-  if (meta['tokenizer.ggml.tokens']?.length !== vocab || !meta['tokenizer.ggml.merges']?.length)
+  if (meta['tokenizer.ggml.tokens']?.length !== vocab || meta['tokenizer.ggml.token_type']?.length !== vocab ||
+      !meta['tokenizer.ggml.merges']?.length)
     throw Error('Missing or invalid Qwen vocabulary')
   let count = 0
   function expect(name, shape, format = 'f32') {
