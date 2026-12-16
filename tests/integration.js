@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { once } from 'node:events'
-import { chromium } from 'playwright-core'
 import { filename, hashes } from '../src/artifacts.js'
 import { chat } from '../src/tokenizer.js'
-import { serve } from '../scripts/serve.js'
+import { openDemo, withDemo } from './smoke.js'
 import oracle from './oracle.json' with { type: 'json' }
 
 mkdirSync('artifacts', { recursive: true })
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const report = { revision, oracle: oracle.revision, native: {}, browser: {} }
 const path = variant => 'models/' + filename(variant)
+const browserOnly = process.argv.includes('--browser')
 
 function checkPrompt(metrics, expected) {
   assert.equal(chat(expected.prompt), expected.formatted)
@@ -51,38 +50,35 @@ function native(variant, prompt, ...options) {
   return { text: stdout.trim(), ...JSON.parse(stderr.trim().split('\n').at(-1)) }
 }
 
-for (const variant of ['q4_0', 'fp16']) {
-  const expected = oracle[variant]
-  const metrics = native(variant, expected.prompt, '--max-new-tokens', '16', '--temperature', '0', '--seed', '42')
-  check(metrics, variant, expected)
-  report.native[variant] = metrics
-  console.log(variant, JSON.stringify(report.native[variant]))
-}
-
 const tagCases = ['toolCall', 'repeatedTags']
 function checkTags(metrics, expected) {
   checkPrompt(metrics, expected)
   assert.ok(metrics.generated > 0 && metrics.generated <= 64)
   assert.ok(metrics.reason === 'eos' || (metrics.reason === 'length' && metrics.generated === 64))
 }
-for (const name of tagCases) {
-  // Leave the CLI's default 64-token generation budget in effect.
-  const metrics = native('q4_0', oracle[name].prompt)
-  checkTags(metrics, oracle[name])
-  report.native[name] = metrics
-  console.log(name, metrics.promptTokens, 'prompt tokens,', metrics.generated, 'generated', metrics.reason)
+
+if (!browserOnly) {
+  for (const variant of ['q4_0', 'fp16']) {
+    const expected = oracle[variant]
+    const metrics = native(variant, expected.prompt, '--max-new-tokens', '16', '--temperature', '0', '--seed', '42')
+    check(metrics, variant, expected)
+    report.native[variant] = metrics
+    console.log(variant, JSON.stringify(metrics))
+  }
+  for (const name of tagCases) {
+    // Leave the CLI's default 64-token generation budget in effect.
+    const metrics = native('q4_0', oracle[name].prompt)
+    checkTags(metrics, oracle[name])
+    report.native[name] = metrics
+    console.log(name, metrics.promptTokens, 'prompt tokens,', metrics.generated, 'generated', metrics.reason)
+  }
 }
 
-async function e2e(browser, origin) {
-  const page = await browser.newPage({ viewport: { width: 1080, height: 960 } })
+async function e2e(browser, url) {
+  const { page, faults, requests, logs } = await openDemo(browser, url)
+  const loaded = requests.length
+  assert.ok(await page.locator('#file').isEnabled(), await page.locator('#status').textContent())
   page.setDefaultTimeout(120000)
-  const faults = [], requests = [], logs = []
-  page.on('pageerror', error => faults.push(error.message))
-  page.on('console', msg => logs.push(msg.type() + ' ' + msg.text()))
-  page.on('websocket', socket => faults.push('Unexpected websocket ' + socket.url()))
-  page.on('request', request => requests.push(request.url()))
-  await page.goto(origin)
-  assert.ok(requests.every(url => url.startsWith(origin + '/')))
   await page.evaluate(() => {
     window.results = []
     window.changes = []
@@ -108,7 +104,7 @@ async function e2e(browser, origin) {
   await page.waitForFunction(() => !document.querySelector('#run').disabled || document.querySelector('#status.error') &&
     !document.querySelector('#file').disabled)
   assert.equal(await page.locator('#run').isEnabled(), true, await page.locator('#status').textContent())
-  const loaded = requests.length
+  assert.match(await page.locator('#status').textContent(), /Ready · Q4_0/)
   async function run(prompt, count, stop = false) {
     const index = await page.evaluate(() => {
       window.changes = []
@@ -136,7 +132,10 @@ async function e2e(browser, origin) {
   }
   const english = await run(oracle.q4_0.prompt, 16)
   check(english, 'q4_0', oracle.q4_0)
-  assert.equal(english.ids[0], report.native.q4_0.ids[0])
+  if (!browserOnly) assert.equal(english.ids[0], report.native.q4_0.ids[0])
+  assert.equal(await page.locator('#first').textContent(), Math.round(english.ttftMs) + ' ms')
+  assert.equal(await page.locator('#rate').textContent(), english.decodeTokensPerSecond.toFixed(1))
+  assert.equal(await page.locator('#memory').textContent(), await page.evaluate(n => n.toLocaleString(), english.gpuBufferBytes))
   await page.screenshot({ path: 'artifacts/browser.png', fullPage: true })
   const stopped = await run('List the numbers from 1 to 200, one per line.', 400, true)
   assert.equal(stopped.reason, 'stopped')
@@ -157,21 +156,12 @@ async function e2e(browser, origin) {
   assert.deepEqual(requests.slice(loaded), [])
   assert.deepEqual(faults, [])
   Object.assign(report.browser, {
-    chrome: browser.version(), english, stopped, japanese, resetIds: reset.ids,
+    base: new URL(url).pathname, chrome: browser.version(), english, stopped, japanese, resetIds: reset.ids,
     requestsAfterLoad: requests.length - loaded, logs,
   })
   console.log('Browser', JSON.stringify(report.browser))
 }
 
-const server = serve(0)
-await once(server, 'listening')
-let browser
-try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true })
-  await e2e(browser, 'http://127.0.0.1:' + server.address().port)
-  writeFileSync('artifacts/results.json', JSON.stringify(report, null, 2))
-  console.log('PASS', revision)
-} finally {
-  await browser?.close()
-  server.close()
-}
+await withDemo('/Soku/', e2e)
+writeFileSync('artifacts/results.json', JSON.stringify(report, null, 2))
+console.log('PASS', revision)

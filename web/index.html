@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Soku · Local inference</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
   <header>
@@ -15,16 +16,19 @@
     </svg>Soku</h1>
     <span>Local inference · WebGPU</span>
   </header>
-  <main>
+  <main hidden>
     <section class="model">
       <div><h2>Qwen2.5-0.5B-Instruct</h2>
-        <div role="status" id="status">Choose the Q4_0 GGUF from your device. Your file stays here.</div>
+        <p><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_0.gguf"
+              target="_blank" rel="noopener noreferrer">Download the official Q4_0 GGUF</a>
+          from Hugging Face, then use <strong>Choose GGUF</strong> to select the downloaded file.</p>
+        <div role="status" id="status">Checking WebGPU…</div>
       </div>
-      <label class="button file">Choose GGUF<input type="file" id="file" accept=".gguf"></label>
+      <label class="button file">Choose GGUF<input type="file" id="file" accept=".gguf" disabled></label>
     </section>
-    <form>
+    <form autocomplete="off">
       <label for="prompt">Prompt</label>
-      <textarea id="prompt" rows="4" required placeholder="Ask a question or give an instruction…"></textarea>
+      <textarea id="prompt" rows="4" required spellcheck="false" placeholder="Ask a question or give an instruction…"></textarea>
       <div class="options">
         <label>Max new tokens<input id="max" type="number" min="1" max="511" required value="64"></label>
         <label>Temperature<input id="temp" type="number" min="0" step="any" required value="0"></label>
