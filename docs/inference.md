@@ -1,0 +1,95 @@
+# Inference design
+
+The CLI runs JavaScript on Node with native Dawn bindings. The browser
+uses the same ECMAScript modules with its built-in WebGPU API. This keeps
+the model, WGSL and sampling code identical and avoids a second toolchain
+or WASM bridge. esbuild bundles both entry points. The CLI executable needs
+Node and the installed native module. The browser build is self-contained.
+
+## Pinned inputs
+
+The loader checks the entire file against [the allowed hashes](../src/artifacts.js)
+before interpreting the little-endian GGUF v3 directory. It checks alignment
+(default 32 bytes), byte ranges, overlaps, block divisibility, metadata and all
+291 tensor names, dimensions and formats. The two inspected files have a
+32,768-token training context, 24 blocks, 14 query heads and 2 KV heads of
+64 channels each. The vocabulary has 151,936 entries and 151,387 BPE merges.
+
+| Official file | File bytes | SHA-256 |
+| --- | ---: | --- |
+| qwen2.5-0.5b-instruct-q4_0.gguf | 428730208 | `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed` |
+| qwen2.5-0.5b-instruct-fp16.gguf | 1266425696 | `8e0ae26000627ed62de0e78e41860af70094558b9d2913385c842a6aa06cf3fc` |
+
+Matrix dimensions below are GGUF order, with contiguous input channels
+first. Block tensors have the prefix `blk.0.` through `blk.23.`.
+
+| Tensor | Dimensions | Q4 file | FP16 file |
+| --- | --- | --- | --- |
+| token_embd.weight | 896 × 151936 | Q4_0 | F16 |
+| output.weight | 896 × 151936 | Q8_0 | F16 |
+| output_norm.weight | 896 | F32 | F32 |
+| attn_norm.weight, ffn_norm.weight | 896 | F32 | F32 |
+| attn_q.weight, attn_output.weight | 896 × 896 | Q4_0 | F16 |
+| attn_k.weight, attn_v.weight | 896 × 128 | Q4_0 | F16 |
+| attn_q.bias, attn_k.bias, attn_v.bias | 896, 128, 128 | F32 | F32 |
+| ffn_gate.weight, ffn_up.weight | 896 × 4864 | Q4_0 | F16 |
+| ffn_down.weight | 4864 × 896 | Q4_0 | F16 |
+
+Q4 has 169 Q4_0 matrices, one Q8_0 matrix and 121 F32 vectors.
+FP16 has 170 F16 matrices and the same vector types. Each quantized
+block starts with a half scale followed by 32 values. Q4_0 uses low and
+high nibbles for the first and second groups of 16, offset by 8. Q8_0
+uses signed bytes. The shaders read the original 18- and 34-byte blocks
+from u32 storage and unpack only the terms in use. F16 weights and scales
+use `unpack2x16float`. Accumulation and activations use f32 throughout.
+
+## Execution
+
+1. [The tokenizer](../src/tokenizer.js) implements the pinned template's
+   single-user branch with its default system message and assistant prefix.
+   It uses Qwen2 segmentation, reversible byte encoding and the file's merge
+   ranks. A streaming UTF-8 decoder joins bytes split across tokens.
+2. [The backend](../src/gpu.js) owns device selection, buffers, pipelines,
+   bindings, dispatch and readback. [The forward pass](../src/qwen.js)
+   builds an ordered list of these operations once. A future backend can
+   implement the same allocation and dispatch interface with kernels
+   selected by operation and shape. There is no CPU model fallback.
+3. The embedding initializes the residual. Each block applies RMSNorm
+   (epsilon 1e-6), biased Q/K/V projections and split-half RoPE (base
+   1,000,000). Seven query heads share each KV head. Each head attends
+   through the current position with scaled, max-shifted softmax. Output
+   projection adds to the residual. A second RMSNorm feeds a SwiGLU gate
+   and up projection, then a down projection with residual addition.
+4. [Generation](../src/model.js) prefills one token at a time, skipping the
+   final norm and vocabulary projection until a prediction is needed.
+   Each subsequent step uses the newest ID and previously written KV.
+   Only logits cross back for a finite-value check and greedy or seeded
+   softmax sampling. Generation ends at the requested limit, cancellation,
+   im_end (151645) or endoftext (151643). EOS is excluded from output counts.
+
+## Limits
+
+- One sequence, 512 tokens including template and generation. Input is
+  capped at 8192 UTF-8 bytes before BPE. No history or tool templates.
+  A new prompt overwrites cache entries from zero before reading them.
+  Each layer reserves two 512 × 128 f32 buffers, totaling 12 MiB across
+  the model. Stop takes effect between submissions, with up to eight
+  prefill steps queued at once.
+- Matrices split at 32,768 rows, so each binding is at most 56 MiB.
+  Soku checks compute and buffer limits and reports setup or device errors.
+  Available device memory can still limit loading. The browser target is Q4.
+- Serial prefill, full vocabulary readback and synchronous pipeline creation
+  favor simplicity. File reading, hashing and GPU upload can temporarily
+  require several copies of the file. Measurements depend on the adapter,
+  browser timing resolution, shader cache and system load.
+
+## Third-party components
+
+Weights are downloaded directly from [Qwen](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
+and remain subject to the upstream model terms. No weights are distributed
+here. npm installs [webgpu](https://github.com/dawn-gpu/node-webgpu)
+(MIT, native Dawn bindings), esbuild (MIT) and Playwright Core (Apache-2.0).
+See their installed license files and upstream notices, including those
+for [Dawn](https://dawn.googlesource.com/dawn/+/refs/heads/main/LICENSE).
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) is used only to
+regenerate test fixtures. Neither executable links to it.
