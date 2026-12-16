@@ -7,6 +7,19 @@ function status(message, error = false) {
   $('status').textContent = message
   $('status').classList.toggle('error', error)
 }
+
+// Pages cannot set frame-ancestors via a meta policy. Only expose controls at the top level.
+if (window === window.top) {
+  document.querySelector('main').hidden = false
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null)
+  if (adapter) {
+    $('file').disabled = false
+    status('Your file and prompts stay on this device.')
+  } else {
+    status('WebGPU unavailable. Try an up-to-date Chrome with graphics acceleration enabled on HTTPS or localhost.', true)
+  }
+}
+
 function reset() {
   $('count').textContent = '0'
   $('output').textContent = ''
