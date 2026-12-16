@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { filename, hashes } from '../src/artifacts.js'
+import { modelURL, modelSize } from '../web/checkpoint.js'
 import { chat } from '../src/tokenizer.js'
 import { openDemo, withDemo } from './smoke.js'
 import oracle from './oracle.json' with { type: 'json' }
@@ -10,6 +11,7 @@ mkdirSync('artifacts', { recursive: true })
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const report = { revision, oracle: oracle.revision, native: {}, browser: {} }
 const path = variant => 'models/' + filename(variant)
+const direct = process.argv.includes('--download')
 const browserOnly = process.argv.includes('--browser')
 
 function checkPrompt(metrics, expected) {
@@ -74,12 +76,91 @@ if (!browserOnly) {
   }
 }
 
+async function clickLoad(page, requests, cached = false) {
+  const before = requests.length
+  await page.evaluate(() => {
+    const status = document.querySelector('#status')
+    window.stages = []
+    const observer = new MutationObserver(() => {
+      window.stages.push(status.textContent)
+      if (status.textContent.startsWith('Ready') || status.classList.contains('error')) observer.disconnect()
+    })
+    observer.observe(status, { childList: true })
+  })
+  const responses = []
+  function record(response) {
+    const request = response.request()
+    const origin = new URL(request.url()).origin
+    if (origin === new URL(page.url()).origin) return
+    responses.push({ origin, status: response.status(), cors: response.headers()['access-control-allow-origin'],
+      method: request.method(), hasReferrer: !!request.headers().referer, hasBody: !!request.postData() })
+  }
+  page.on('response', record)
+  await page.click('#load')
+  await page.waitForSelector('#load:enabled')
+  page.off('response', record)
+  const ready = await page.textContent('#status')
+  assert.match(ready, /Ready · Q4_0/)
+  const stages = await page.evaluate(() => window.stages)
+  assert.ok(stages.includes('Verifying SHA-256'))
+  const transfer = requests.slice(before)
+  const notice = await page.textContent('#notice')
+  if (cached) {
+    assert.match(notice, /verified browser cache/)
+    assert.deepEqual(transfer, [])
+  } else {
+    console.log('Transfer', responses)
+    assert.deepEqual(responses.map(r => r.status), [302, 200])
+    for (const r of responses) {
+      assert.equal(r.method, 'GET')
+      assert.equal(r.hasReferrer, false)
+      assert.equal(r.hasBody, false)
+      assert.ok(['*', new URL(page.url()).origin].includes(r.cors))
+    }
+    assert.equal(transfer.length, 2)
+    assert.equal(transfer[0], modelURL)
+    assert.equal(new URL(transfer[1]).origin, 'https://us.aws.cdn.hf.co')
+    assert.ok(stages.some(s => /bytes \([1-9]\d?%\)/.test(s)))
+    assert.equal(await page.locator('#progress').evaluate(bar => bar.value), modelSize)
+  }
+  console.log(ready, notice, transfer.map(u => new URL(u).origin))
+  return { ready, notice, stages, responses }
+}
+
+async function rejectCorruptCache(page, requests) {
+  await page.reload()
+  await page.waitForSelector('#load:enabled')
+  const before = requests.length
+  const name = `soku-${hashes.q4_0}.gguf`
+  await page.evaluate(() => {
+    window.gpuAttempts = 0
+    navigator.gpu.requestAdapter = async () => { window.gpuAttempts++; return null }
+  })
+  for (const size of [32, modelSize]) {
+    await page.evaluate(async ({ name, size }) => {
+      const root = await navigator.storage.getDirectory()
+      const handle = await root.getFileHandle(name, { create: true })
+      const writer = await handle.createWritable()
+      await writer.write('GGUF')
+      await writer.truncate(size)
+      await writer.close()
+    }, { name, size })
+    await page.click('#load')
+    await page.waitForSelector('#load:enabled')
+    assert.match(await page.textContent('#status'), size === modelSize ? /SHA-256 mismatch/ : /size/)
+    assert.match(await page.textContent('#notice'), /removed/)
+    assert.ok(await page.isDisabled('#run'))
+    assert.equal(await page.evaluate(() => window.gpuAttempts), 0)
+    assert.equal(requests.length, before)
+  }
+  console.log('PASS rejected partial and corrupt cache before GPU initialization')
+}
+
 async function e2e(browser, url) {
   const { page, faults, requests, logs } = await openDemo(browser, url)
-  const loaded = requests.length
   assert.ok(await page.locator('#file').isEnabled(), await page.locator('#status').textContent())
-  page.setDefaultTimeout(120000)
-  await page.evaluate(() => {
+  page.setDefaultTimeout(direct ? 600000 : 120000)
+  function instrument() {
     window.results = []
     window.changes = []
     window.calls = 0
@@ -94,17 +175,26 @@ async function e2e(browser, url) {
       if (output.textContent) window.changes.push(output.textContent)
     }).observe(output, { childList: true })
     document.addEventListener('soku-result', event => window.results.push(event.detail))
-  })
-  const file = page.locator('#file')
-  await file.setInputFiles({ name: 'bad.gguf', mimeType: 'application/octet-stream', buffer: Buffer.alloc(32) })
-  await page.locator('#status.error').waitFor()
-  report.browser.invalid = await page.locator('#status').textContent()
-  assert.match(report.browser.invalid, /GGUF/)
-  await file.setInputFiles(path('q4_0'))
-  await page.waitForFunction(() => !document.querySelector('#run').disabled || document.querySelector('#status.error') &&
-    !document.querySelector('#file').disabled)
-  assert.equal(await page.locator('#run').isEnabled(), true, await page.locator('#status').textContent())
-  assert.match(await page.locator('#status').textContent(), /Ready · Q4_0/)
+  }
+  await page.evaluate(instrument)
+  if (direct) {
+    report.browser.url = url
+    report.browser.download = await clickLoad(page, requests)
+    assert.match(report.browser.download.notice, /saved/)
+  } else {
+    const file = page.locator('#file')
+    await file.setInputFiles({ name: 'bad.gguf', mimeType: 'application/octet-stream', buffer: Buffer.alloc(32) })
+    await page.locator('#status.error').waitFor()
+    report.browser.invalid = await page.locator('#status').textContent()
+    assert.match(report.browser.invalid, /GGUF/)
+    await file.setInputFiles(path('q4_0'))
+    await page.waitForFunction(() => !document.querySelector('#run').disabled || document.querySelector('#status.error') &&
+      !document.querySelector('#file').disabled)
+    assert.equal(await page.locator('#run').isEnabled(), true, await page.locator('#status').textContent())
+    assert.match(await page.locator('#status').textContent(), /Ready · Q4_0/)
+    assert.equal(requests.length, 3)
+  }
+  const loaded = requests.length
   async function run(prompt, count, stop = false) {
     const index = await page.evaluate(() => {
       window.changes = []
@@ -136,7 +226,7 @@ async function e2e(browser, url) {
   assert.equal(await page.locator('#first').textContent(), Math.round(english.ttftMs) + ' ms')
   assert.equal(await page.locator('#rate').textContent(), english.decodeTokensPerSecond.toFixed(1))
   assert.equal(await page.locator('#memory').textContent(), await page.evaluate(n => n.toLocaleString(), english.gpuBufferBytes))
-  await page.screenshot({ path: 'artifacts/browser.png', fullPage: true })
+  await page.screenshot({ path: direct ? 'artifacts/download.png' : 'artifacts/browser.png', fullPage: true })
   const stopped = await run('List the numbers from 1 to 200, one per line.', 400, true)
   assert.equal(stopped.reason, 'stopped')
   assert.ok(stopped.generated < 400)
@@ -159,9 +249,36 @@ async function e2e(browser, url) {
     base: new URL(url).pathname, chrome: browser.version(), english, stopped, japanese, resetIds: reset.ids,
     requestsAfterLoad: requests.length - loaded, logs,
   })
-  console.log('Browser', JSON.stringify(report.browser))
+  if (direct) {
+    await page.reload()
+    await page.waitForSelector('#load:enabled')
+    assert.equal(requests.length, loaded + 3)
+    await page.evaluate(instrument)
+    report.browser.reuse = await clickLoad(page, requests, true)
+    const cached = await run(oracle.q4_0.prompt, 16)
+    assert.deepEqual(cached.ids, english.ids)
+    assert.equal(requests.length, loaded + 3)
+    await page.click('#clear')
+    await page.waitForSelector('#load:enabled')
+    assert.match(await page.textContent('#notice'), /cleared/)
+    await page.evaluate(() => {
+      FileSystemFileHandle.prototype.createWritable = async () => {
+        throw new DOMException('Full', 'QuotaExceededError')
+      }
+    })
+    report.browser.quota = await clickLoad(page, requests)
+    assert.match(report.browser.quota.notice, /download again/)
+    const afterRetry = requests.length
+    const memory = await run(oracle.q4_0.prompt, 16)
+    assert.deepEqual(memory.ids, english.ids)
+    assert.equal(requests.length, afterRetry)
+
+    await rejectCorruptCache(page, requests)
+    assert.deepEqual(faults, [])
+  }
+  console.log('Browser', JSON.stringify(english))
 }
 
 await withDemo('/Soku/', e2e)
-writeFileSync('artifacts/results.json', JSON.stringify(report, null, 2))
+writeFileSync(direct ? 'artifacts/download.json' : 'artifacts/results.json', JSON.stringify(report, null, 2))
 console.log('PASS', revision)
