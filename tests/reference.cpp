@@ -1,0 +1,59 @@
+// Offline oracle only. Build against llama.cpp bb4caa754.
+#include <llama.h>
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+int main(int argc, char **argv) {
+    if (argc != 3) return 1;
+    llama_backend_init();
+    auto params = llama_model_default_params();
+    params.n_gpu_layers = 0;
+    auto *model = llama_model_load_from_file(argv[1], params);
+    if (!model) return 2;
+    const auto *vocab = llama_model_get_vocab(model);
+    llama_chat_message messages[] = {
+        {"system", "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."},
+        {"user", argv[2]},
+    };
+    char text[8192];
+    int len = llama_chat_apply_template(llama_model_chat_template(model, nullptr),
+                                        messages, 2, true, text, sizeof(text));
+    if (len <= 0 || len >= int(sizeof(text))) return 3;
+    std::cout.write(text, len);
+    std::vector<llama_token> ids(512);
+    int count = llama_tokenize(vocab, text, len, ids.data(), ids.size(), false, true);
+    if (count <= 0 || count > 496) return 4;
+    std::cout << "IDS";
+    for (int i = 0; i < count; i++) std::cout << ' ' << ids[i];
+    std::cout << '\n';
+    auto options = llama_context_default_params();
+    options.n_ctx = 512;
+    auto *ctx = llama_init_from_model(model, options);
+    if (!ctx) return 5;
+    for (int step = 0; step < 16; step++) {
+        // Re-evaluate the entire prefix without reusing any previous KV.
+        llama_memory_clear(llama_get_memory(ctx), true);
+        auto batch = llama_batch_get_one(ids.data(), count);
+        llama_token token = -1;
+        if (llama_decode(ctx, batch) != 0) return 6;
+        auto *logits = llama_get_logits_ith(ctx, -1);
+        float best = -INFINITY, second = -INFINITY;
+        for (int i = 0; i < llama_vocab_n_tokens(vocab); i++) {
+            float x = logits[i];
+            if (!std::isfinite(x)) return 7;
+            if (x > best) {
+                second = best;
+                best = x;
+                token = i;
+            } else second = std::max(second, x);
+        }
+        std::cout << token << ' ' << best - second << '\n';
+        if (llama_vocab_is_eog(vocab, token)) break;
+        ids[count++] = token;
+    }
+    llama_free(ctx);
+    llama_model_free(model);
+    llama_backend_free();
+}
