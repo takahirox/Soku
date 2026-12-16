@@ -8,6 +8,8 @@
     "build": "node scripts/build.js",
     "start": "node scripts/serve.js",
     "test": "node --test tests/*.test.js",
+    "test:smoke": "node tests/smoke.js",
+    "test:browser": "node tests/integration.js --browser",
     "test:gpu": "node tests/operators.js",
     "test:real": "node tests/integration.js"
   },

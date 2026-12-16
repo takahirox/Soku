@@ -1,8 +1,17 @@
 # Soku
 
+[**Live Demo**](https://takahirox.github.io/Soku/) · [Local quickstart](#quickstart)
+
 Run Qwen2.5-0.5B-Instruct locally with a shared WebGPU inference core.
 Choose a GGUF in the browser or stream text from a native Node CLI.
-The demo serves static files on loopback. Prompts and weights stay on your device.
+Prompts and weights stay on your device.
+
+To try the demo in WebGPU-enabled Chrome, download the
+[official Q4_0 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_0.gguf)
+from Hugging Face. Click **Choose GGUF** in the demo and select the downloaded
+file. Once the status says **Ready**, enter a prompt and click **Generate**.
+GitHub Pages serves only the static app. The browser verifies the file's
+SHA-256 locally and runs inference on your GPU.
 
 ## Quickstart
 
@@ -22,7 +31,7 @@ The last command downloads the official [Qwen GGUF](https://huggingface.co/Qwen/
 and checks SHA-256. To reuse existing files, put them under `models/` with
 their original names. Run `npm run models` without arguments to fetch or
 verify both variants (about 1.7 GB combined). Both entry points also verify
-the selected file before uploading any weights.
+the selected file before copying weights to the GPU.
 
 ### Browser
 
@@ -48,8 +57,27 @@ tokens, temperature 0 and seed 42. A positive temperature enables sampling
 with an unsigned 32-bit seed. Allow 512 tokens total for the formatted
 prompt and requested output.
 
+## Deploy to GitHub Pages
+
+In **Settings → Pages → Build and deployment**, set **Source** to
+**GitHub Actions**. The [workflow](.github/workflows/ci.yml) builds and tests
+pushes and pull requests. Only a successful push to `main` or a successful
+manual run on `main` publishes `dist/web/` to the `github-pages` environment.
+The artifact contains only `index.html`, `app.js` and `style.css`.
+
+To deploy after enabling Pages or to redeploy, open **Actions → Build, test
+and deploy Pages → Run workflow**, select **main** and run it. Check the
+deployment URL in the run summary and try the [Live Demo](https://takahirox.github.io/Soku/)
+in a fresh browser session with the local GGUF.
+
 ## Verification and design
 
+- After building, run `npm run test:smoke` with Chrome installed. CI runs this
+  check at both `/` and `/Soku/` without downloading any models.
+- Run `npm run models -- q4_0` followed by `npm run test:browser` for the real
+  WebGPU test at `/Soku/` without localhost security headers. It checks
+  streaming, stop, reset, metrics and zero requests during file selection
+  and inference. See `artifacts/results.json` and `artifacts/browser.png`.
 - `npm run test:gpu` compares WebGPU operators with small CPU reference calculations.
 - After building and verifying both checkpoints, run `npm run test:real`
   with Chrome installed for native and browser integration and benchmarks.
