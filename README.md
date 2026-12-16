@@ -3,15 +3,24 @@
 [**Live Demo**](https://takahirox.github.io/Soku/) · [Local quickstart](#quickstart)
 
 Run Qwen2.5-0.5B-Instruct locally with a shared WebGPU inference core.
-Choose a GGUF in the browser or stream text from a native Node CLI.
-Prompts and weights stay on your device.
+Open the [demo](https://takahirox.github.io/Soku/) in WebGPU-enabled Chrome
+and click **Load model (~429 MB)**. When the status says **Ready**, enter a
+prompt and click **Generate**. GitHub Pages serves only the static app.
+Inference runs on your GPU with no network requests. Prompts, responses
+and files you select stay on your device.
 
-To try the demo in WebGPU-enabled Chrome, download the
-[official Q4_0 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_0.gguf)
-from Hugging Face. Click **Choose GGUF** in the demo and select the downloaded
-file. Once the status says **Ready**, enter a prompt and click **Generate**.
-GitHub Pages serves only the static app. The browser verifies the file's
-SHA-256 locally and runs inference on your GPU.
+The first click downloads the [official Q4_0 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf)
+(428,730,208 bytes) directly from Hugging Face. You can **Cancel download**
+and click **Load model** to restart. The browser verifies SHA-256 before
+saving the model in this site's origin-private file system. On later visits,
+the same button checks the cached bytes again before GPU upload.
+**Clear cached model** removes the stored copy without unloading the running model.
+Browser eviction, unavailable storage or a full quota may mean another
+download next time. You can still run from memory if saving fails.
+
+Already have a copy or can't reach Hugging Face from the demo? Click
+**Choose GGUF** and select the official Q4_0 or FP16 file. This checks the
+file locally without downloading or caching it.
 
 ## Quickstart
 
@@ -24,26 +33,27 @@ for reading, verifying and uploading the checkpoint.
 npm ci --ignore-scripts
 npm run build
 npm test
-npm run models -- q4_0
 ```
-
-The last command downloads the official [Qwen GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/main)
-and checks SHA-256. To reuse existing files, put them under `models/` with
-their original names. Run `npm run models` without arguments to fetch or
-verify both variants (about 1.7 GB combined). Both entry points also verify
-the selected file before copying weights to the GPU.
 
 ### Browser
 
-Run `npm start`, open [Soku on localhost](http://127.0.0.1:8080), click
-**Choose GGUF** and select `models/qwen2.5-0.5b-instruct-q4_0.gguf`.
+Run `npm start`, open [Soku on localhost](http://127.0.0.1:8080) and use
+**Load model** or **Choose GGUF**. Localhost and the live demo have separate
+caches. The download policy allows only `https://huggingface.co` and its
+[CDN redirect](https://huggingface.co/docs/hub/en/models-downloading)
+at `https://us.aws.cdn.hf.co`. The GET omits credentials and referrer.
 Wait for **Ready**, enter a prompt and choose **Generate**. **Stop** cancels
 generation. Every prompt starts a new conversation. Set temperature to 0
 for greedy decoding. The page shows timing and allocated GPU buffer bytes.
 
 ### Native CLI
 
+Download and verify Q4_0 with the first command below, or put the existing
+file in `models/` under its original name. Run `npm run models` without
+arguments to fetch or verify both variants (about 1.7 GB combined).
+
 ```sh
+npm run models -- q4_0
 ./dist/soku --model models/qwen2.5-0.5b-instruct-q4_0.gguf \
   --prompt 'Count from 1 to 20, separated by commas.' \
   --max-new-tokens 16 --temperature 0 --seed 42
@@ -68,12 +78,17 @@ The artifact contains only `index.html`, `app.js` and `style.css`.
 To deploy after enabling Pages or to redeploy, open **Actions → Build, test
 and deploy Pages → Run workflow**, select **main** and run it. Check the
 deployment URL in the run summary and try the [Live Demo](https://takahirox.github.io/Soku/)
-in a fresh browser session with the local GGUF.
+in a fresh WebGPU browser session. Load the model, generate, then reload
+and verify cached reuse and no requests during generation.
 
 ## Verification and design
 
 - After building, run `npm run test:smoke` with Chrome installed. CI runs this
   check at both `/` and `/Soku/` without downloading any models.
+- Run `npm run test:download` to exercise the real Hugging Face redirect,
+  progress, checksum, WebGPU generation, cache reuse after reload, clearing
+  and quota fallback at `/Soku/`. This transfers about 858 MB across two
+  downloads. See `artifacts/download.json` and `artifacts/download.png`.
 - Run `npm run models -- q4_0` followed by `npm run test:browser` for the real
   WebGPU test at `/Soku/` without localhost security headers. It checks
   streaming, stop, reset, metrics and zero requests during file selection

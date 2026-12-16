@@ -3,9 +3,16 @@ import { once } from 'node:events'
 import { readdir } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { serve } from '../scripts/serve.js'
+import { modelURL } from '../web/checkpoint.js'
 
 const assets = ['app.js', 'index.html', 'style.css']
-const download = 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_0.gguf'
+const download = modelURL.replace('/resolve/', '/blob/')
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src https://huggingface.co https://us.aws.cdn.hf.co; base-uri 'none'; form-action 'none'"
+
+// Never write a signed CDN redirect URL to a test report.
+function safeURL(url) {
+  return url.split('?')[0]
+}
 
 export async function withDemo(base, test) {
   // Pages serves static files without the local server's security headers.
@@ -26,33 +33,84 @@ export async function openDemo(browser, url, unsupported = false) {
   const faults = [], requests = [], logs = []
   page.on('pageerror', error => faults.push(error.message))
   page.on('console', msg => {
-    logs.push(msg.type() + ' ' + msg.text())
-    if (msg.type() === 'error') faults.push(msg.text())
+    const message = msg.text().replace(/https:\/\/[^\s]+/g, safeURL)
+    logs.push(msg.type() + ' ' + message)
+    if (msg.type() === 'error') faults.push(message)
   })
   page.on('websocket', socket => faults.push('Unexpected websocket ' + socket.url()))
-  page.on('request', request => requests.push(request.url()))
-  page.on('requestfailed', request => faults.push('Failed ' + request.url()))
+  page.on('request', request => requests.push(safeURL(request.url())))
+  page.on('requestfailed', request => faults.push('Failed ' + safeURL(request.url())))
   page.on('response', response => {
-    if (!response.ok()) faults.push(response.status() + ' ' + response.url())
+    if (!response.ok() && response.status() !== 302) faults.push(response.status() + ' ' + safeURL(response.url()))
   })
   if (unsupported) await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
-  await page.goto(url)
+  const document = await page.goto(url)
   await page.locator('#file:enabled, #status.error').waitFor()
   assert.deepEqual(faults, [])
   assert.deepEqual([...requests].sort(), [url, url + 'app.js', url + 'style.css'])
-  const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')
-  assert.match(policy, /connect-src 'none';/)
-  assert.match(policy, /form-action 'none'/)
-  for (const selector of ['.file', '#file', '#prompt', '#run', '.model a'])
+  assert.equal(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), policy)
+  assert.equal(document.headers()['content-security-policy'],
+    new URL(url).pathname === '/' ? policy + "; frame-ancestors 'none'" : undefined)
+  for (const selector of ['#load', '#clear', '.file', '#file', '#prompt', '#run', '.model a'])
     assert.ok(await page.locator(selector).isVisible(), selector)
+  assert.match(await page.locator('#load').textContent(), /429 MB/)
+  assert.equal(await page.isEnabled('#load'), await page.isEnabled('#file'))
   assert.equal(await page.locator('.model a').getAttribute('href'), download)
   assert.equal(await page.locator('#file').getAttribute('accept'), '.gguf')
   assert.ok(await page.locator('#run').isDisabled())
   if (unsupported) {
     assert.match(await page.locator('#status').textContent(), /WebGPU unavailable/)
     assert.ok(await page.locator('#file').isDisabled())
+    assert.ok(await page.isDisabled('#load'))
+    await page.evaluate(() => document.querySelector('#load').click())
+    assert.equal(requests.length, 3)
   }
   return { page, faults, requests, logs }
+}
+
+// Failure paths run on CI without a GPU or access to the model server.
+async function failures(browser, url) {
+  const page = await browser.newPage()
+  await page.addInitScript(() => {
+    window.adapters = 0
+    Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: async () => {
+      window.adapters++
+      return {}
+    } } })
+  })
+  let attempts = 0
+  let pending
+  await page.route(modelURL, route => {
+    attempts++
+    if (attempts === 1) { pending = route; return }
+    if (attempts === 2) return route.fulfill({ status: 503 })
+    if (attempts === 3) return route.abort()
+    return route.fulfill({ body: 'GGUF' })
+  })
+  await page.goto(url)
+  await Promise.all([page.waitForRequest(modelURL), page.click('#load')])
+  assert.ok(await page.isDisabled('#load') && await page.isDisabled('#file') && await page.isDisabled('#clear'))
+  await page.dispatchEvent('#load', 'click')
+  await page.click('#cancel')
+  await page.waitForSelector('#load:enabled')
+  await pending.abort()
+  assert.match(await page.textContent('#status'), /cancelled/)
+  assert.equal(attempts, 1)
+  for (const expected of [/HTTP 503/, /connection/, /Incomplete model/]) {
+    await page.click('#load')
+    await page.waitForSelector('#load:enabled')
+    assert.match(await page.textContent('#status'), expected)
+    assert.ok(await page.isEnabled('#file') && await page.isDisabled('#run') && await page.isHidden('#cancel'))
+  }
+  assert.equal(attempts, 4)
+  const rootEntries = await page.evaluate(async () => Array.fromAsync((await navigator.storage.getDirectory()).keys()))
+  assert.deepEqual(rootEntries, [])
+  await page.setInputFiles('#file', { name: 'bad.gguf', mimeType: 'application/octet-stream',
+    buffer: Buffer.from('GGUF' + 'x'.repeat(32)) })
+  await page.waitForSelector('#load:enabled')
+  assert.match(await page.textContent('#status'), /SHA-256 mismatch/)
+  assert.equal(await page.evaluate(() => window.adapters), 1, 'invalid data must not reach GPU initialization')
+  console.log('PASS cancel, duplicate click, retry, HTTP, network, truncation and manual integrity')
 }
 
 if (import.meta.main) {
@@ -66,6 +124,7 @@ if (import.meta.main) {
       if (base === '/Soku/') {
         await openDemo(browser, url, true)
         console.log('PASS unsupported WebGPU')
+        await failures(browser, url)
       }
     })
   }

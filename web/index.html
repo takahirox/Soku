@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src https://huggingface.co https://us.aws.cdn.hf.co; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Soku · Local inference</title>
   <link rel="icon" href="data:,">
@@ -18,13 +18,20 @@
   </header>
   <main hidden>
     <section class="model">
-      <div><h2>Qwen2.5-0.5B-Instruct</h2>
-        <p><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_0.gguf"
-              target="_blank" rel="noopener noreferrer">Download the official Q4_0 GGUF</a>
-          from Hugging Face, then use <strong>Choose GGUF</strong> to select the downloaded file.</p>
-        <div role="status" id="status">Checking WebGPU…</div>
+      <h2>Qwen2.5-0.5B-Instruct</h2>
+      <p>Load Q4_0 from Hugging Face or this browser’s cache. Prompts and responses stay on this device.</p>
+      <div class="actions">
+        <button id="load" disabled>Load model (~429 MB)</button>
+        <button id="cancel" hidden>Cancel download</button>
+        <label class="button file">Choose GGUF<input type="file" id="file" accept=".gguf" disabled></label>
+        <button id="clear" disabled>Clear cached model</button>
       </div>
-      <label class="button file">Choose GGUF<input type="file" id="file" accept=".gguf" disabled></label>
+      <progress id="progress" aria-label="Model download" hidden></progress>
+      <div role="status" id="status">Checking WebGPU…</div>
+      <div role="status" id="notice"></div>
+      <p>For manual loading, use <strong>Choose GGUF</strong> with a local
+        <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_0.gguf"
+           target="_blank" rel="noopener noreferrer">official GGUF</a>.</p>
     </section>
     <form autocomplete="off">
       <label for="prompt">Prompt</label>
