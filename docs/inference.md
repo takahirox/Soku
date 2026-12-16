@@ -47,8 +47,10 @@ use `unpack2x16float`. Accumulation and activations use f32 throughout.
 
 1. [The tokenizer](../src/tokenizer.js) implements the pinned template's
    single-user branch with its default system message and assistant prefix.
-   It uses Qwen2 segmentation, reversible byte encoding and the file's merge
-   ranks. A streaming UTF-8 decoder joins bytes split across tokens.
+   It matches the GGUF vocabulary's 20 control and two user-defined tokens
+   literally, including adjacent `<tool_call></tool_call>` tags. Remaining
+   text uses Qwen2 segmentation, reversible byte encoding and the file's
+   merge ranks. A streaming UTF-8 decoder joins bytes split across tokens.
 2. [The backend](../src/gpu.js) owns device selection, buffers, pipelines,
    bindings, dispatch and readback. [The forward pass](../src/qwen.js)
    builds an ordered list of these operations once. A future backend can

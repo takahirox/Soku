@@ -17,13 +17,18 @@ export function chat(prompt) {
 export function tokenizer(meta) {
   if (!meta['tokenizer.chat_template']?.includes(system)) throw Error('Unsupported chat template')
   const tokens = meta['tokenizer.ggml.tokens']
+  const types = meta['tokenizer.ggml.token_type']
   const index = new Map(tokens.map((token, i) => [token, i]))
   const ranks = new Map(meta['tokenizer.ggml.merges'].map((pair, i) => [pair, i]))
+  // GGUF control (3) and user-defined (4) tokens match literally before BPE.
+  const added = new Set(tokens.filter((_, id) => types[id] === 3 || types[id] === 4))
+  const literals = [...added].map(token => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const delimiters = new RegExp('(' + literals.join('|') + ')', 'u')
   function encode(prompt) {
     const ids = []
     if (encoder.encode(prompt).length > 8192) throw Error('Prompt too long for 512-token context')
-    for (const part of chat(prompt).split(/(<\|im_start\|>|<\|im_end\|>|<\|endoftext\|>)/)) {
-      if (part.startsWith('<|') && index.has(part)) {
+    for (const part of chat(prompt).split(delimiters)) {
+      if (added.has(part)) {
         ids.push(index.get(part))
         continue
       }
