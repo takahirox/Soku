@@ -1,7 +1,36 @@
 import { load, generate } from '../src/model.js'
+import { clearCache, loadQ4, modelSize } from './checkpoint.js'
 
 const $ = id => document.getElementById(id)
 let model, controller
+let supported = false, busy = false
+
+function setBusy(value) {
+  busy = value
+  $('load').disabled = $('file').disabled = busy || !supported
+  $('clear').disabled = busy
+  $('run').disabled = busy || !model
+}
+
+function notice(message) {
+  $('notice').textContent = message
+}
+
+let lastUpdate
+function progress(received) {
+  if (received === 0 || received === null) {
+    $('load').hidden = received === 0
+    $('cancel').hidden = $('progress').hidden = received === null
+    if (received === null) return
+    $('progress').max = modelSize
+  }
+  // Avoid updating the live region for every network chunk.
+  const now = performance.now()
+  if (received && received < modelSize && now - lastUpdate < 150) return
+  lastUpdate = now
+  $('progress').value = received
+  status(`Downloading · ${received.toLocaleString()} bytes (${Math.floor(100 * received / modelSize)}%)`)
+}
 
 function status(message, error = false) {
   $('status').textContent = message
@@ -12,9 +41,10 @@ function status(message, error = false) {
 if (window === window.top) {
   document.querySelector('main').hidden = false
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null)
-  if (adapter) {
-    $('file').disabled = false
-    status('Your file and prompts stay on this device.')
+  supported = !!adapter
+  setBusy(false)
+  if (supported) {
+    status('Load a model to begin.')
   } else {
     status('WebGPU unavailable. Try an up-to-date Chrome with graphics acceleration enabled on HTTPS or localhost.', true)
   }
@@ -25,33 +55,59 @@ function reset() {
   $('output').textContent = ''
   $('first').textContent = $('rate').textContent = '—'
 }
-$('file').onchange = async () => {
+
+$('clear').onclick = async () => {
+  if (busy) return
+  setBusy(true)
+  try {
+    notice(await clearCache() ? 'Cached model cleared.' : 'No cached model found.')
+  } catch {
+    notice('Cannot access the model cache. Check browser storage settings.')
+  } finally {
+    setBusy(false)
+  }
+}
+
+$('load').onclick = () => initialize()
+$('file').onchange = () => {
   const file = $('file').files[0]
-  if (!file) return
-  $('file').disabled = $('run').disabled = true
+  $('file').value = ''
+  if (file) initialize(file)
+}
+$('cancel').onclick = () => controller?.abort()
+
+async function initialize(file) {
+  if (busy || !supported) return
+  setBusy(true)
+  controller = new AbortController()
   model?.gpu.close()
   model = null
   reset()
+  notice('')
   $('memory').textContent = '—'
   try {
-    model = await load(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), status)
+    model = file
+      ? await load(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), status)
+      : await loadQ4(navigator.gpu, { signal: controller.signal, progress, status, notice })
     $('memory').textContent = model.info.gpuBufferBytes.toLocaleString()
     status(`Ready · ${model.info.variant.toUpperCase()} · loaded in ${Math.round(model.info.loadMs)} ms`)
-    $('run').disabled = false
   } catch (error) {
-    status(error.message, true)
+    if (controller.signal.aborted) status('Download cancelled. Click Load model to retry.')
+    else status(error.message + (file ? '' : ' Retry with Load model or choose a local GGUF.'), true)
   } finally {
-    $('file').value = ''
-    $('file').disabled = false
+    controller = null
+    setBusy(false)
   }
 }
+
 $('stop').onclick = () => controller?.abort()
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault()
-  if (!model || controller) return
+  if (!model || busy) return
+  setBusy(true)
   reset()
   controller = new AbortController()
-  $('file').disabled = $('run').hidden = true
+  $('run').hidden = true
   $('stop').hidden = false
   status('Reading prompt…')
   try {
@@ -73,6 +129,7 @@ document.querySelector('form').onsubmit = async event => {
   } finally {
     controller = null
     $('stop').hidden = true
-    $('file').disabled = $('run').hidden = false
+    $('run').hidden = false
+    setBusy(false)
   }
 }

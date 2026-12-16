@@ -66,21 +66,27 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   }
 }
 
-export async function load(api, read, status = () => {}) {
+export class IntegrityError extends Error {}
+
+export async function load(api, read, status = () => {}, { expectedVariant, onVerified } = {}) {
   const start = performance.now()
-  status('Reading local checkpoint')
+  status('Reading checkpoint')
   const bytes = await read()
   if (bytes.length < 24 || new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true) !== 0x46554747)
-    throw Error('Expected a GGUF model file')
+    throw new IntegrityError('Expected a GGUF model file')
   status('Verifying SHA-256')
   const digest = await crypto.subtle.digest('SHA-256', bytes)
   const sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('')
   const variant = Object.keys(hashes).find(k => hashes[k] === sha256)
-  if (!variant) throw Error('SHA-256 mismatch. Select the official Qwen2.5-0.5B-Instruct Q4_0 or FP16 GGUF.')
+  if (expectedVariant && expectedVariant !== variant)
+    throw new IntegrityError(`SHA-256 mismatch for the official ${expectedVariant.toUpperCase()} model.`)
+  if (!variant) throw new IntegrityError('SHA-256 mismatch. Select the official Qwen2.5-0.5B-Instruct Q4_0 or FP16 GGUF.')
+  await onVerified?.(bytes)
   status('Reading GGUF and tokenizer')
   const parsed = parseGGUF(bytes)
   validate(parsed, variant)
   const tokens = tokenizer(parsed.meta)
+  status('Initializing WebGPU')
   const gpu = await connect(api)
   try {
     const { forward, weightBytes } = await prepare(gpu, parsed.tensors, status)
