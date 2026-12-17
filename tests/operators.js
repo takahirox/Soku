@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { api } from '../src/native.js'
 import { connect } from '../src/gpu.js'
+import * as layout from '../bench/layout.js'
 import * as wgsl from '../src/kernels.js'
 
 const gpu = await connect(api)
@@ -67,7 +68,7 @@ function matrix(format, salt) {
     }
   }
   return {
-    buffer: input(packed), values,
+    buffer: input(packed), bytes: new Uint8Array(packed.buffer), values,
     multiply: x => vector(rows, r => dot(values.subarray(r*n, (r+1)*n), x)),
   }
 }
@@ -85,6 +86,23 @@ async function projections() {
     await compare(format + ' matvec', [
       kernel(wgsl.matvec(format, 64), [xb, w.buffer, y], 64),
     ], y, w.multiply(x))
+    if (format === 'q4_0') {
+      for (const split of [false, true]) {
+        const label = split ? 'split' : 'word control'
+        const buffer = split ? input(layout.splitQ4(w.bytes)) : w.buffer
+        await compare(label + ' unpack', [
+          kernel(layout.embedding(w.values.length, split), [uniform, buffer, all], 64),
+        ], all, w.values, 0)
+        for (const mode of ['write', 'bias', 'add']) {
+          const result = input(x)
+          const args = [xb, buffer, result]
+          if (mode === 'bias') args.push(input(x))
+          await compare(label + ' ' + mode, [
+            kernel(layout.matvec(64, mode, split), args, 8),
+          ], result, w.multiply(x).map((v, i) => mode === 'write' ? v : v + x[i]))
+        }
+      }
+    }
   }
   const scale = vector(64, i => (i+1)/64)
   const rms = Math.sqrt(dot(x, x) / x.length + 1e-6)

@@ -12,7 +12,9 @@
     "test:browser": "node tests/integration.js --browser",
     "test:download": "node tests/integration.js --browser --download",
     "test:gpu": "node tests/operators.js",
-    "test:real": "node tests/integration.js"
+    "test:real": "node tests/integration.js",
+    "test:layout": "node bench/verify.js",
+    "bench:layout": "node bench/run.js"
   },
   "dependencies": {
     "webgpu": "0.6.2"
