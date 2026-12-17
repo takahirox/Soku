@@ -1,0 +1,1574 @@
+{
+  "system": {"revision":"b7375e4cef884fdd2efece2b3426a800463c5a39","os":"darwin 27.2.0","node":"v26.12.1","webgpu":"0.6.2","macOS":"27.2.1 26B131","graphics":["Apple M4 Max"]},
+  "runtime": "native",
+  "config": {
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "apple-m4-max",
+      "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+      "fallback": false,
+      "maxBindingBytes": 134217728
+    },
+    "sha256": "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
+    "context": 512,
+    "settings": {"temperature":0,"seed":42,"maxNewTokens":16},
+    "continuation": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+    "short": [
+      151644, 8948, 198, 2610, 525, 1207, 16948, 11, 3465, 553, 54364, 14817, 13, 1446, 525, 264, 10950, 17847,
+      13, 151645, 198, 151644, 872, 198, 2507, 504, 220, 16, 311, 220, 17, 15, 11, 18663, 553, 76602,
+      13, 151645, 198, 151644, 77091, 198
+    ],
+    "long": [
+      151644, 8948, 198, 2610, 525, 1207, 16948, 11, 3465, 553, 54364, 14817, 13, 1446, 525, 264, 10950, 17847,
+      13, 151645, 198, 151644, 872, 198, 2507, 1493, 9492, 510, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658, 198, 151657, 151658,
+      198, 151657, 151658, 198, 151645, 198, 151644, 77091, 198
+    ]
+  },
+  "warmup": {
+    "control": {
+      "load": {"loadMs":1092.838084,"repackMs":0,"uploadMs":172.2327499999999,"setupMs":313.986666,"scratchBytes":0,"weightBytes":422782464,"steadyBytes":436635144,"peakBytes":436635144},
+      "generation": {
+        "short": {
+          "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "1, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 16569,
+          "ttftMs": 145.44620899999995,
+          "decodeTokensPerSecond": 177.70476665551547,
+          "totalMs": 229.973792
+        },
+        "shortFixed": {
+          "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "1, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 16569,
+          "ttftMs": 132.61279200000013,
+          "decodeTokensPerSecond": 179.30590612018554,
+          "totalMs": 216.29941700000018
+        },
+        "long": {
+          "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+          "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 69456,
+          "ttftMs": 910.7350000000001,
+          "decodeTokensPerSecond": 138.97730547853837,
+          "totalMs": 1018.7032090000002
+        },
+        "longFixed": {
+          "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "I, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 69456,
+          "ttftMs": 922.2092499999999,
+          "decodeTokensPerSecond": 140.0206145816549,
+          "totalMs": 1029.3688750000006
+        }
+      },
+      "microUs": {
+        "embeddingFull": 1.8972968750006203,
+        "embeddingTail": 1.9887695312519327,
+        "q": 6.120445312500777,
+        "k": 5.70686718750224,
+        "gate": 9.249511718749659,
+        "down": 23.186199218752535,
+        "outputFull": 167.03774999999155,
+        "outputTail": 109.00128125001629
+      }
+    },
+    "split": {
+      "load": {
+        "loadMs": 621.431791,
+        "repackMs": 84.32095800000116,
+        "uploadMs": 70.40599999999813,
+        "setupMs": 102.29416700000002,
+        "scratchBytes": 16515072,
+        "weightBytes": 422782464,
+        "steadyBytes": 436635144,
+        "peakBytes": 436635144
+      },
+      "generation": {
+        "short": {
+          "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "1, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 16569,
+          "ttftMs": 109.35420800000065,
+          "decodeTokensPerSecond": 218.66101498886417,
+          "totalMs": 177.9839579999998
+        },
+        "shortFixed": {
+          "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "1, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 16569,
+          "ttftMs": 106.11112500000036,
+          "decodeTokensPerSecond": 212.66628784657203,
+          "totalMs": 176.66383399999995
+        },
+        "long": {
+          "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+          "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 69456,
+          "ttftMs": 797.2911250000006,
+          "decodeTokensPerSecond": 148.42104791335305,
+          "totalMs": 898.3768330000003
+        },
+        "longFixed": {
+          "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "I, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 69456,
+          "ttftMs": 792.9044169999997,
+          "decodeTokensPerSecond": 105.81432055743002,
+          "totalMs": 934.7050829999998
+        }
+      },
+      "microUs": {
+        "embeddingFull": 2.0017929687519143,
+        "embeddingTail": 1.9602890624987879,
+        "q": 4.726402343749214,
+        "k": 19.559734375000914,
+        "gate": 12.219886718749962,
+        "down": 15.420734374998801,
+        "outputFull": 167.43359374999045,
+        "outputTail": 110.09243750001474
+      }
+    },
+    "baseline": {
+      "load": {
+        "loadMs": 456.1399170000004,
+        "repackMs": 0,
+        "uploadMs": 78.09237499999927,
+        "setupMs": 9.315542000000278,
+        "scratchBytes": 0,
+        "weightBytes": 422782464,
+        "steadyBytes": 436635144,
+        "peakBytes": 436635144
+      },
+      "generation": {
+        "short": {
+          "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "1, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 16569,
+          "ttftMs": 159.2174589999995,
+          "decodeTokensPerSecond": 161.99593506840048,
+          "totalMs": 251.85820799999965
+        },
+        "shortFixed": {
+          "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "1, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 16569,
+          "ttftMs": 174.90391699999964,
+          "decodeTokensPerSecond": 152.75791740976115,
+          "totalMs": 273.1234169999998
+        },
+        "long": {
+          "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+          "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 69456,
+          "ttftMs": 1280.5236249999998,
+          "decodeTokensPerSecond": 106.31960771296839,
+          "totalMs": 1421.6265830000002
+        },
+        "longFixed": {
+          "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+          "text": "I, 2, 3, 4, 5, 6",
+          "reason": "length",
+          "generated": 16,
+          "dispatches": 69456,
+          "ttftMs": 1323.766416999999,
+          "decodeTokensPerSecond": 108.03796480012113,
+          "totalMs": 1462.6209580000013
+        }
+      },
+      "microUs": {
+        "embeddingFull": 2.218261718752501,
+        "embeddingTail": 2.1256484374987394,
+        "q": 9.717285156249034,
+        "k": 7.241863281251426,
+        "gate": 34.780761718749886,
+        "down": 33.48551171875158,
+        "outputFull": 227.38021874999959,
+        "outputTail": 143.32162499999868
+      }
+    }
+  },
+  "pairs": [
+    {
+      "baseline": {
+        "load": {
+          "loadMs": 483.0282909999987,
+          "repackMs": 0,
+          "uploadMs": 63.987042000000656,
+          "setupMs": 7.509665999999925,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 178.87895800000115,
+            "decodeTokensPerSecond": 137.91111441117212,
+            "totalMs": 287.68183399999907
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 176.1537499999995,
+            "decodeTokensPerSecond": 131.8092759846522,
+            "totalMs": 289.9741670000003
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1265.5833749999983,
+            "decodeTokensPerSecond": 109.2282053703173,
+            "totalMs": 1402.9825
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1276.9860829999998,
+            "decodeTokensPerSecond": 107.49384373799015,
+            "totalMs": 1416.548917
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.161132812503297,
+          "embeddingTail": 2.1433906249939128,
+          "q": 10.133789062500398,
+          "k": 5.97851562499585,
+          "gate": 33.7983398437558,
+          "down": 33.058917968752155,
+          "outputFull": 215.3124999999818,
+          "outputTail": 142.29687499999955
+        }
+      },
+      "control": {
+        "load": {
+          "loadMs": 516.1839579999996,
+          "repackMs": 0,
+          "uploadMs": 74.13966600000094,
+          "setupMs": 9.231249999998909,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 131.47987499999908,
+            "decodeTokensPerSecond": 167.85517455539318,
+            "totalMs": 220.8752080000013
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 127.33874999999898,
+            "decodeTokensPerSecond": 192.80907996057266,
+            "totalMs": 205.15237499999967
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 904.6030419999988,
+            "decodeTokensPerSecond": 142.27202139224556,
+            "totalMs": 1010.0507500000003
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 900.8491250000006,
+            "decodeTokensPerSecond": 138.9267824551591,
+            "totalMs": 1008.8362500000003
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.0504570312454007,
+          "embeddingTail": 2.6614609375030795,
+          "q": 5.938964843750227,
+          "k": 5.806476562497664,
+          "gate": 9.40153124999199,
+          "down": 23.838867187507162,
+          "outputFull": 165.65234375002547,
+          "outputTail": 109.93878124997991
+        }
+      },
+      "split": {
+        "load": {
+          "loadMs": 464.4526249999981,
+          "repackMs": 81.86187400000199,
+          "uploadMs": 63.73170999999638,
+          "setupMs": 7.134666000001744,
+          "scratchBytes": 16515072,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 106.39112499999828,
+            "decodeTokensPerSecond": 221.64894610432995,
+            "totalMs": 174.10333300000275
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 104.79641699999775,
+            "decodeTokensPerSecond": 227.07547093976459,
+            "totalMs": 170.87066600000253
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 776.4300409999996,
+            "decodeTokensPerSecond": 153.70466672985765,
+            "totalMs": 874.0323330000028
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 776.9095000000016,
+            "decodeTokensPerSecond": 152.32311795267591,
+            "totalMs": 875.3998329999995
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.0506171875069867,
+          "embeddingTail": 1.9464531250008577,
+          "q": 4.801593750002553,
+          "k": 4.692871093737949,
+          "gate": 8.03401562500028,
+          "down": 15.10725781250244,
+          "outputFull": 165.49478125000405,
+          "outputTail": 108.13803125006416
+        }
+      }
+    },
+    {
+      "split": {
+        "load": {
+          "loadMs": 447.7458750000005,
+          "repackMs": 74.96183399998336,
+          "uploadMs": 61.36266600001909,
+          "setupMs": 6.926625000000058,
+          "scratchBytes": 16515072,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 118.58233299999847,
+            "decodeTokensPerSecond": 218.30367132199274,
+            "totalMs": 187.32220900000175
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 105.18033300000025,
+            "decodeTokensPerSecond": 224.80554095901965,
+            "totalMs": 171.92704199999935
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 776.6990420000002,
+            "decodeTokensPerSecond": 153.72035226309902,
+            "totalMs": 874.2953339999985
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 774.4286670000001,
+            "decodeTokensPerSecond": 154.88174401965065,
+            "totalMs": 871.291459
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.014972656240843,
+          "embeddingTail": 1.8652343750034106,
+          "q": 4.7197265624987494,
+          "k": 4.672687500004713,
+          "gate": 7.855792968754827,
+          "down": 15.785808593747674,
+          "outputFull": 166.20962499996494,
+          "outputTail": 107.77603124995494
+        }
+      },
+      "baseline": {
+        "load": {"loadMs":368.507834,"repackMs":0,"uploadMs":59.61083299999882,"setupMs":6.640666999999667,"scratchBytes":0,"weightBytes":422782464,"steadyBytes":436635144,"peakBytes":436635144},
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 167.4475420000017,
+            "decodeTokensPerSecond": 171.86970301156506,
+            "totalMs": 254.7522080000017
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 158.2307499999988,
+            "decodeTokensPerSecond": 156.00150909619396,
+            "totalMs": 254.40699999999924
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1219.7892079999983,
+            "decodeTokensPerSecond": 103.80577938676694,
+            "totalMs": 1364.315666999999
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1371.1296660000007,
+            "decodeTokensPerSecond": 108.1972649938616,
+            "totalMs": 1509.7955419999998
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.110675781239024,
+          "embeddingTail": 2.2454414062451633,
+          "q": 10.244957031247282,
+          "k": 6.084472656240791,
+          "gate": 35.547039062507224,
+          "down": 33.39827343749846,
+          "outputFull": 217.4622500000396,
+          "outputTail": 142.61590625005738
+        }
+      },
+      "control": {
+        "load": {
+          "loadMs": 376.12062499999956,
+          "repackMs": 0,
+          "uploadMs": 66.32533300000068,
+          "setupMs": 8.008582999998907,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 134.4856660000005,
+            "decodeTokensPerSecond": 189.04574434398987,
+            "totalMs": 213.85683400000198
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 132.79654200000004,
+            "decodeTokensPerSecond": 192.40266028745546,
+            "totalMs": 210.78104099999837
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 918.1715839999997,
+            "decodeTokensPerSecond": 140.26797504643957,
+            "totalMs": 1025.1292909999975
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 901.944875000001,
+            "decodeTokensPerSecond": 140.36264204488637,
+            "totalMs": 1008.8300830000007
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.063312499998915,
+          "embeddingTail": 1.9720039062463002,
+          "q": 5.8260078125016435,
+          "k": 6.358398437498636,
+          "gate": 9.490234375007844,
+          "down": 152.65803906250142,
+          "outputFull": 166.25521875005234,
+          "outputTail": 109.06900000009045
+        }
+      }
+    },
+    {
+      "control": {
+        "load": {
+          "loadMs": 353.8569580000003,
+          "repackMs": 0,
+          "uploadMs": 65.21025000000009,
+          "setupMs": 7.7207909999997355,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 130.8027089999996,
+            "decodeTokensPerSecond": 194.24243914219082,
+            "totalMs": 208.05166699999972
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 127.70612500000061,
+            "decodeTokensPerSecond": 184.75731689167523,
+            "totalMs": 208.91445899999962
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 900.1232920000002,
+            "decodeTokensPerSecond": 141.70555980441335,
+            "totalMs": 1005.9956659999989
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 901.7234170000011,
+            "decodeTokensPerSecond": 113.78042085481643,
+            "totalMs": 1033.5873329999995
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.093261718755457,
+          "embeddingTail": 1.921710937494936,
+          "q": 7.439128906241876,
+          "k": 6.01399609374198,
+          "gate": 9.622722656246196,
+          "down": 23.2260742187691,
+          "outputFull": 165.7317812500878,
+          "outputTail": 107.11459375011145
+        }
+      },
+      "baseline": {
+        "load": {
+          "loadMs": 357.9257499999949,
+          "repackMs": 0,
+          "uploadMs": 66.6552920000031,
+          "setupMs": 7.524582999998529,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 169.30637500000012,
+            "decodeTokensPerSecond": 171.77752520119947,
+            "totalMs": 256.65874999999505
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 158.7802090000041,
+            "decodeTokensPerSecond": 155.449744714217,
+            "totalMs": 255.2967079999944
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1209.709084000002,
+            "decodeTokensPerSecond": 111.16456644563202,
+            "totalMs": 1344.6658749999988
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1348.608666,
+            "decodeTokensPerSecond": 103.42708472234315,
+            "totalMs": 1493.6650829999999
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.36669921875432,
+          "embeddingTail": 2.226886718744936,
+          "q": 10.41487500000926,
+          "k": 6.421062499981645,
+          "gate": 37.433757812493695,
+          "down": 34.00667187500517,
+          "outputFull": 227.73959375012964,
+          "outputTail": 149.71746874994096
+        }
+      },
+      "split": {
+        "load": {
+          "loadMs": 568.8479999999981,
+          "repackMs": 103.89115899996978,
+          "uploadMs": 81.01229900002363,
+          "setupMs": 9.154334000006202,
+          "scratchBytes": 16515072,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 110.56054199999926,
+            "decodeTokensPerSecond": 213.77659616011397,
+            "totalMs": 180.7624999999971
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 105.79708400000527,
+            "decodeTokensPerSecond": 218.5536263794546,
+            "totalMs": 174.44137499999488
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 787.2039999999979,
+            "decodeTokensPerSecond": 154.0607850113897,
+            "totalMs": 884.5850419999988
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 784.1381249999977,
+            "decodeTokensPerSecond": 153.800802327511,
+            "totalMs": 881.6804579999953
+          }
+        },
+        "microUs": {
+          "embeddingFull": 1.9902343750004547,
+          "embeddingTail": 2.421226562518086,
+          "q": 4.728515625004093,
+          "k": 4.697753906242497,
+          "gate": 8.016929687499896,
+          "down": 15.711261718735159,
+          "outputFull": 166.61849999991318,
+          "outputTail": 107.46484374999454
+        }
+      }
+    },
+    {
+      "split": {
+        "load": {
+          "loadMs": 455.7201669999995,
+          "repackMs": 76.93758900002285,
+          "uploadMs": 63.55053599998064,
+          "setupMs": 7.269416999995883,
+          "scratchBytes": 16515072,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 108.78008399999817,
+            "decodeTokensPerSecond": 217.78874355393555,
+            "totalMs": 177.68037500000355
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 109.34920799999963,
+            "decodeTokensPerSecond": 223.106384561044,
+            "totalMs": 176.60175000000163
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 783.2810420000023,
+            "decodeTokensPerSecond": 153.46786264785655,
+            "totalMs": 881.0351250000022
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 781.9628339999981,
+            "decodeTokensPerSecond": 148.90745409669657,
+            "totalMs": 882.7085000000006
+          }
+        },
+        "microUs": {
+          "embeddingFull": 1.897136718753245,
+          "embeddingTail": 1.9464531249866468,
+          "q": 4.930339843753018,
+          "k": 4.6858710937556225,
+          "gate": 7.918132812505974,
+          "down": 15.210777343753534,
+          "outputFull": 165.23046874999636,
+          "outputTail": 110.37759374994494
+        }
+      },
+      "control": {
+        "load": {
+          "loadMs": 376.9060000000027,
+          "repackMs": 0,
+          "uploadMs": 63.30533400000422,
+          "setupMs": 8.00829099999828,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 128.6041669999977,
+            "decodeTokensPerSecond": 196.2064580100033,
+            "totalMs": 205.0761249999996
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 127.76737499999581,
+            "decodeTokensPerSecond": 198.98275505339714,
+            "totalMs": 203.16370800000004
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 907.3687920000011,
+            "decodeTokensPerSecond": 139.89753326420418,
+            "totalMs": 1014.6207080000022
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 904.854250000004,
+            "decodeTokensPerSecond": 115.48310915174635,
+            "totalMs": 1034.7651250000054
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.183433593756945,
+          "embeddingTail": 1.9889296875135187,
+          "q": 5.8834609374969205,
+          "k": 5.786296875015751,
+          "gate": 9.291175781271477,
+          "down": 23.081707031252563,
+          "outputFull": 170.53646875001505,
+          "outputTail": 110.97006249997321
+        }
+      },
+      "baseline": {
+        "load": {
+          "loadMs": 355.7061660000036,
+          "repackMs": 0,
+          "uploadMs": 66.9174170000042,
+          "setupMs": 6.780957999995735,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 157.32720799999515,
+            "decodeTokensPerSecond": 172.85536903180608,
+            "totalMs": 244.13370900000155
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 160.63400000000547,
+            "decodeTokensPerSecond": 157.65120721411944,
+            "totalMs": 255.80249999999796
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1247.125,
+            "decodeTokensPerSecond": 107.61321606228115,
+            "totalMs": 1386.5295000000042
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1314.894207999998,
+            "decodeTokensPerSecond": 111.38189948493363,
+            "totalMs": 1449.5910419999927
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.2263984375001655,
+          "embeddingTail": 2.1350898437617616,
+          "q": 9.509117187519678,
+          "k": 7.380371093773874,
+          "gate": 34.27116015626552,
+          "down": 32.48274999998557,
+          "outputFull": 213.54296875006185,
+          "outputTail": 143.3190312500301
+        }
+      }
+    },
+    {
+      "baseline": {
+        "load": {
+          "loadMs": 366.11787500000355,
+          "repackMs": 0,
+          "uploadMs": 66.56670799999847,
+          "setupMs": 6.830167000000074,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 164.229499999994,
+            "decodeTokensPerSecond": 164.5956564501069,
+            "totalMs": 255.38824999999633
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 168.88345900000422,
+            "decodeTokensPerSecond": 150.78521400192,
+            "totalMs": 268.3854580000043
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1212.2982499999998,
+            "decodeTokensPerSecond": 116.14150870343909,
+            "totalMs": 1341.4699579999942
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1200.6577919999982,
+            "decodeTokensPerSecond": 118.6452684599142,
+            "totalMs": 1327.1080419999998
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.1295546874853244,
+          "embeddingTail": 2.025714843739479,
+          "q": 9.07584765624847,
+          "k": 5.436687499980053,
+          "gate": 31.933593749982947,
+          "down": 31.691570312489148,
+          "outputFull": 193.10675000019728,
+          "outputTail": 126.34634375012865
+        }
+      },
+      "split": {
+        "load": {
+          "loadMs": 450.8820829999968,
+          "repackMs": 77.84116000009817,
+          "uploadMs": 63.94025699990016,
+          "setupMs": 7.316750000005413,
+          "scratchBytes": 16515072,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 108.84216600000218,
+            "decodeTokensPerSecond": 214.0669317652587,
+            "totalMs": 178.93787500000326
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 104.23854200000642,
+            "decodeTokensPerSecond": 224.23829055678158,
+            "totalMs": 171.1417500000025
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 785.1816659999968,
+            "decodeTokensPerSecond": 152.01932283154437,
+            "totalMs": 883.8711250000051
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 776.3201670000053,
+            "decodeTokensPerSecond": 152.4861602798504,
+            "totalMs": 874.7045829999988
+          }
+        },
+        "microUs": {
+          "embeddingFull": 1.9516601562656888,
+          "embeddingTail": 1.962890625009095,
+          "q": 4.867675781241587,
+          "k": 4.787433593747892,
+          "gate": 8.085777343751488,
+          "down": 15.261394531250971,
+          "outputFull": 169.44140624991633,
+          "outputTail": 109.20443750001141
+        }
+      },
+      "control": {
+        "load": {
+          "loadMs": 381.14591700000165,
+          "repackMs": 0,
+          "uploadMs": 65.91187500000524,
+          "setupMs": 7.3587919999990845,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 141.46458300000086,
+            "decodeTokensPerSecond": 197.67794309512522,
+            "totalMs": 217.37224999999307
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 126.58512500000506,
+            "decodeTokensPerSecond": 201.2819405253898,
+            "totalMs": 201.1319169999988
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 897.6545420000039,
+            "decodeTokensPerSecond": 142.28765346316888,
+            "totalMs": 1003.0911669999987
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 917.3197079999954,
+            "decodeTokensPerSecond": 141.87354304146834,
+            "totalMs": 1023.0752500000017
+          }
+        },
+        "microUs": {
+          "embeddingFull": 1.9811171874835054,
+          "embeddingTail": 1.9654960937316446,
+          "q": 5.863769531259777,
+          "k": 5.931476562494709,
+          "gate": 9.319335937505002,
+          "down": 23.122886718766722,
+          "outputFull": 166.19793750010103,
+          "outputTail": 109.6744999999828
+        }
+      }
+    },
+    {
+      "control": {
+        "load": {
+          "loadMs": 361.7348750000019,
+          "repackMs": 0,
+          "uploadMs": 63.97374999999738,
+          "setupMs": 7.833250000003318,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 138.9387910000005,
+            "decodeTokensPerSecond": 196.48542074247885,
+            "totalMs": 215.30716699999903
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 127.81754199999705,
+            "decodeTokensPerSecond": 173.61337170189057,
+            "totalMs": 214.23649999999907
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 900.5691250000018,
+            "decodeTokensPerSecond": 139.9420173574714,
+            "totalMs": 1007.7752079999991
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 911.8532090000008,
+            "decodeTokensPerSecond": 135.8885416091133,
+            "totalMs": 1022.2628750000003
+          }
+        },
+        "microUs": {
+          "embeddingFull": 1.9700507812387968,
+          "embeddingTail": 1.9882812500213731,
+          "q": 6.170734374990161,
+          "k": 5.970214843756594,
+          "gate": 9.839679687502212,
+          "down": 23.54850000000397,
+          "outputFull": 169.529937499874,
+          "outputTail": 111.11718749998545
+        }
+      },
+      "split": {
+        "load": {
+          "loadMs": 445.1914579999939,
+          "repackMs": 77.84287599995878,
+          "uploadMs": 67.36387400004605,
+          "setupMs": 8.054166999994777,
+          "scratchBytes": 16515072,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 107.94270900000265,
+            "decodeTokensPerSecond": 220.84020097282354,
+            "totalMs": 175.8927909999984
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 104.87391699999716,
+            "decodeTokensPerSecond": 226.17895668079888,
+            "totalMs": 171.203125
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 779.2119999999995,
+            "decodeTokensPerSecond": 153.75948396184953,
+            "totalMs": 876.784332999996
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 782.0301250000048,
+            "decodeTokensPerSecond": 117.4883730373053,
+            "totalMs": 909.7282500000001
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.379394531260459,
+          "embeddingTail": 1.9855117187432825,
+          "q": 4.7360039062596115,
+          "k": 4.729003906248863,
+          "gate": 8.0450859374821,
+          "down": 15.169921874985448,
+          "outputFull": 166.5872500000205,
+          "outputTail": 108.00259374991583
+        }
+      },
+      "baseline": {
+        "load": {
+          "loadMs": 362.07254100000137,
+          "repackMs": 0,
+          "uploadMs": 73.05816699999559,
+          "setupMs": 7.033916000000318,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 157.4332499999946,
+            "decodeTokensPerSecond": 173.44056323134504,
+            "totalMs": 243.94845799999894
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 160.9765830000033,
+            "decodeTokensPerSecond": 167.92211772180784,
+            "totalMs": 250.32545799999934
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1216.2928749999992,
+            "decodeTokensPerSecond": 100.13234157811507,
+            "totalMs": 1366.1204160000052
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1284.8365419999973,
+            "decodeTokensPerSecond": 92.57997257077406,
+            "totalMs": 1446.8907499999987
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.7828749999798674,
+          "embeddingTail": 2.2288398437240176,
+          "q": 9.838539062513973,
+          "k": 6.1263046874842075,
+          "gate": 34.88981249995504,
+          "down": 33.36523437502592,
+          "outputFull": 215.18359375022555,
+          "outputTail": 143.40234375004002
+        }
+      }
+    },
+    {
+      "baseline": {
+        "load": {
+          "loadMs": 383.8557090000104,
+          "repackMs": 0,
+          "uploadMs": 67.22250000000349,
+          "setupMs": 7.093917000005604,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 182.83679099999426,
+            "decodeTokensPerSecond": 152.65168649532353,
+            "totalMs": 281.1290000000008
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 178.567584000004,
+            "decodeTokensPerSecond": 140.04817657274134,
+            "totalMs": 285.7007500000036
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1279.8008339999942,
+            "decodeTokensPerSecond": 110.28844103612494,
+            "totalMs": 1415.8315409999923
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 1278.2239580000023,
+            "decodeTokensPerSecond": 110.07827761723426,
+            "totalMs": 1414.5169579999929
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.0870742187639735,
+          "embeddingTail": 2.091636718716927,
+          "q": 10.162109375016826,
+          "k": 6.062664062483236,
+          "gate": 36.19873046875455,
+          "down": 32.53808593746044,
+          "outputFull": 216.667968749789,
+          "outputTail": 157.79815624955518
+        }
+      },
+      "control": {
+        "load": {
+          "loadMs": 393.14170799999556,
+          "repackMs": 0,
+          "uploadMs": 74.1620830000029,
+          "setupMs": 8.491332999998122,
+          "scratchBytes": 0,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 157.4609999999957,
+            "decodeTokensPerSecond": 187.80106858810106,
+            "totalMs": 237.35812499999884
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 131.966499999995,
+            "decodeTokensPerSecond": 187.4207374273626,
+            "totalMs": 212.01262500000303
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 927.4012080000102,
+            "decodeTokensPerSecond": 138.11100169038104,
+            "totalMs": 1036.0346659999923
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 913.9072500000038,
+            "decodeTokensPerSecond": 137.658776435747,
+            "totalMs": 1022.8963340000046
+          }
+        },
+        "microUs": {
+          "embeddingFull": 1.9894218750096115,
+          "embeddingTail": 1.8831367187317483,
+          "q": 5.931316406247333,
+          "k": 5.8909492187240176,
+          "gate": 9.671710937482203,
+          "down": 23.503093750036896,
+          "outputFull": 168.19009375012683,
+          "outputTail": 116.07812500005821
+        }
+      },
+      "split": {
+        "load": {
+          "loadMs": 506.2171660000022,
+          "repackMs": 89.4749109998811,
+          "uploadMs": 78.4512560001167,
+          "setupMs": 8.304749999995693,
+          "scratchBytes": 16515072,
+          "weightBytes": 422782464,
+          "steadyBytes": 436635144,
+          "peakBytes": 436635144
+        },
+        "generation": {
+          "short": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 111.70620900001086,
+            "decodeTokensPerSecond": 215.20687657706182,
+            "totalMs": 181.43520800000988
+          },
+          "shortFixed": {
+            "ids": [16,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "1, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 16569,
+            "ttftMs": 106.24220799999603,
+            "decodeTokensPerSecond": 220.93588440635702,
+            "totalMs": 174.14837499998976
+          },
+          "long": {
+            "ids": [40,2776,14589,11,714,358,1513,944,614,279,5726,311,1760,9492,476,23643],
+            "text": "I'm sorry, but I don't have the ability to count tags or analyze",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 795.064750000005,
+            "decodeTokensPerSecond": 152.02092821445265,
+            "totalMs": 893.750165999998
+          },
+          "longFixed": {
+            "ids": [40,11,220,17,11,220,18,11,220,19,11,220,20,11,220,21],
+            "text": "I, 2, 3, 4, 5, 6",
+            "reason": "length",
+            "generated": 16,
+            "dispatches": 69456,
+            "ttftMs": 801.7074160000047,
+            "decodeTokensPerSecond": 151.73950373594786,
+            "totalMs": 900.5798749999958
+          }
+        },
+        "microUs": {
+          "embeddingFull": 2.0079765625382606,
+          "embeddingTail": 2.0004882812258984,
+          "q": 5.062664062506883,
+          "k": 4.958496093706799,
+          "gate": 8.555664062498636,
+          "down": 16.087402343771373,
+          "outputFull": 169.4466249996367,
+          "outputTail": 107.5064999999995
+        }
+      }
+    }
+  ]
+}

@@ -96,6 +96,8 @@ and verify cached reuse and no requests during generation.
 - `npm run test:gpu` compares WebGPU operators with small CPU reference calculations.
 - After building and verifying both checkpoints, run `npm run test:real`
   with Chrome installed for native and browser integration and benchmarks.
+- With the official Q4 checkpoint, run `npm run test:layout` for exact
+  unpacking and `npm run bench:layout` for the [hardware comparison](docs/layout.md).
 - See [architecture and limitations](docs/inference.md) and
   [verification and baseline measurements](docs/validation.md).
 
