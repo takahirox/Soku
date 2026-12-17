@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict'
 import { api } from '../src/native.js'
 import { connect } from '../src/gpu.js'
+import { split } from '../src/q4.js'
+import { control } from '../bench/control.js'
 import * as wgsl from '../src/kernels.js'
 
 const gpu = await connect(api)
@@ -40,8 +42,8 @@ function dot(a, b) {
   for (let i = 0; i < a.length; i++) sum = f32(sum + f32(a[i] * b[i]))
   return sum
 }
-function matrix(format, salt) {
-  const rows = 64, n = 64
+function matrix(format, salt, n = 64) {
+  const rows = 64
   const values = new Float32Array(rows * n)
   const stride = { f16: 64, q4_0: 18, q8_0: 34 }[format]
   const packed = new DataView(new ArrayBuffer(values.length / 32 * stride))
@@ -67,7 +69,7 @@ function matrix(format, salt) {
     }
   }
   return {
-    buffer: input(packed), values,
+    buffer: input(packed), bytes: new Uint8Array(packed.buffer), values,
     multiply: x => vector(rows, r => dot(values.subarray(r*n, (r+1)*n), x)),
   }
 }
@@ -85,6 +87,31 @@ async function projections() {
     await compare(format + ' matvec', [
       kernel(wgsl.matvec(format, 64), [xb, w.buffer, y], 64),
     ], y, w.multiply(x))
+    if (format === 'q4_0') {
+      for (const layout of [control, split]) {
+        const label = layout.pack ? 'split' : 'word control'
+        const buffer = layout.pack ? input(layout.pack(w.bytes)) : w.buffer
+        await compare(label + ' unpack', [
+          kernel(layout.embedding(w.values.length), [uniform, buffer, all], 64),
+        ], all, w.values, 0)
+        for (const mode of ['write', 'bias', 'add']) {
+          const result = input(x)
+          const args = [xb, buffer, result]
+          if (mode === 'bias') args.push(input(x))
+          await compare(label + ' ' + mode, [
+            kernel(layout.matvec(64, mode), args, 8),
+          ], result, w.multiply(x).map((v, i) => mode === 'write' ? v : v + x[i]))
+        }
+      }
+    }
+  }
+  for (const n of [896, 4864]) {
+    const w = matrix('q4_0', 7, n)
+    const values = vector(n, i => Math.sin(i * 0.8) / 8)
+    const weights = input(split.pack(w.bytes))
+    await compare('split matvec ' + n, [
+      kernel(split.matvec(n, 'write'), [input(values), weights, y], 8),
+    ], y, w.multiply(values))
   }
   const scale = vector(64, i => (i+1)/64)
   const rms = Math.sqrt(dot(x, x) / x.length + 1e-6)
