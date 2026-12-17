@@ -39,9 +39,20 @@ Q4 has 169 Q4_0 matrices, one Q8_0 matrix and 121 F32 vectors.
 FP16 has 170 F16 matrices and the same vector types. Each quantized
 block starts with a half scale followed by 32 values. Q4_0 uses low and
 high nibbles for the first and second groups of 16, offset by 8. Q8_0
-uses signed bytes. The shaders read the original 18- and 34-byte blocks
-from u32 storage and unpack only the terms in use. F16 weights and scales
+uses signed bytes. The original path reads the 18- and 34-byte blocks
+from u32 storage and unpacks only the terms in use. F16 weights and scales
 use `unpack2x16float`. Accumulation and activations use f32 throughout.
+
+For verified Q4 checkpoints, [the split layout](layout.md) is selected on
+non-fallback WebGPU adapters reporting vendor `apple`, architecture
+`metal-3` and device `apple-m4-max` or an empty device string (as observed
+in Chrome). Chrome can group multiple chips under that signature. Only
+one M4 Max was measured. Other signatures retain the original path.
+The shared loader reports `weightLayout` as `split` or `gguf`. It copies
+each Q4 shard's codes and raw scale bits into two planes before upload.
+Eight lanes now read a 64-channel slice with one packed word per lane.
+The Q8 head and F16/F32 tensors retain their GGUF bytes. Downloads,
+verification, manual inputs and browser cache entries still use GGUF.
 
 ## Execution
 

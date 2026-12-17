@@ -1,8 +1,8 @@
 // Only the benchmark bundle redirects model.js's prepare import here.
 // Delegate all allocations, sharding, setup and dispatch to the shared core.
 import { prepare as original } from '../src/qwen.js'
-import * as wgsl from '../src/kernels.js'
-import * as layout from './layout.js'
+import { split } from '../src/q4.js'
+import { control } from './control.js'
 
 let experiment
 export function select(variant) {
@@ -18,36 +18,22 @@ const cases = new Map([
 
 export async function prepare(gpu, tensors, status) {
   const stats = experiment
-  const split = stats.variant === 'split'
-  const replacements = new Map()
-  if (stats.variant !== 'baseline') {
-    replacements.set(wgsl.embedding('q4_0', 896), layout.embedding(896, split))
-    for (const [n, mode] of [[896, 'write'], [896, 'bias'], [896, 'add'], [4864, 'add']])
-      replacements.set(wgsl.matvec('q4_0', n, mode), layout.matvec(n, mode, split))
-  }
-
-  let scratch, uploaded = 0, replaced = 0
-  const { buffer, kernel } = gpu
-  gpu.buffer = (name, size, data, usage) => {
-    if (split && data && tensors.get(name)?.format === 'q4_0') {
+  let uploaded = 0, projections = 0
+  const measured = {
+    ...split,
+    pack(bytes, scratch) {
       const start = performance.now()
-      // Reuse one maximum-size Q4 shard. buffer() copies before returning.
-      scratch ??= new Uint8Array(32768 * 896 / 32 * 18)
-      stats.scratchBytes = scratch.length
-      data = layout.splitQ4(data, scratch)
+      const data = split.pack(bytes, scratch)
       stats.repackMs += performance.now() - start
+      stats.scratchBytes = scratch.length
       uploaded++
-    }
-    return buffer.call(gpu, name, size, data, usage)
+      return data
+    },
   }
+  const layout = { baseline: null, split: measured, control }[stats.variant]
+  const { kernel } = gpu
   gpu.kernel = (label, source, bindings, groups) => {
-    if (stats.variant !== 'baseline' && label.endsWith('.q4_0')) {
-      source = replacements.get(source)
-      if (!source) throw Error('Unknown Q4 kernel: ' + label)
-      if (label === 'matvec.q4_0') groups /= 8
-      if (!Number.isInteger(groups)) throw Error('Partial row group')
-      replaced++
-    }
+    if (label.endsWith('.q4_0')) projections++
     const run = kernel.call(gpu, label, source, bindings, groups)
     const name = cases.get(bindings[1].label)
     if (name) {
@@ -65,15 +51,13 @@ export async function prepare(gpu, tensors, status) {
     const model = await original(gpu, tensors, message => {
       if (message === 'Compiling WebGPU kernels') compiled = performance.now()
       status(message)
-    })
+    }, layout)
     stats.setupMs = performance.now() - compiled
     stats.uploadMs = compiled - start - stats.repackMs
-    if (uploaded !== (split ? 173 : 0) || replaced !== (stats.variant === 'baseline' ? 0 : 173) ||
+    if (uploaded !== (layout?.pack ? 173 : 0) || projections !== 173 ||
         stats.micro.size !== 8 || !compiled) throw Error('Unexpected model or kernel coverage')
     return model
   } finally {
-    scratch = null
-    gpu.buffer = buffer
     gpu.kernel = kernel
   }
 }

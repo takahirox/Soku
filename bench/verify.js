@@ -6,7 +6,7 @@ import { api } from '../src/native.js'
 import { connect } from '../src/gpu.js'
 import { parseGGUF, validate } from '../src/gguf.js'
 import * as original from '../src/kernels.js'
-import { splitQ4, embedding } from './layout.js'
+import { splitQ4, split } from '../src/q4.js'
 
 const bytes = await readFile('models/' + filename('q4_0'))
 assert.equal(createHash('sha256').update(bytes).digest('hex'), hashes.q4_0)
@@ -39,7 +39,7 @@ async function compare(source, n, rows) {
   const output = gpu.buffer('unpacked', width * 4)
   const stage = gpu.staging(output.size)
   const buffers = [source, packed].map(data => gpu.buffer('shard', data.length, data))
-  const kernels = [original.embedding('q4_0', width), embedding(width, true)].map((code, i) =>
+  const kernels = [original.embedding('q4_0', width), split.embedding(width)].map((code, i) =>
     gpu.kernel('unpack', code, [step, buffers[i], output], width / 64))
   async function read(run) {
     const encoder = device.createCommandEncoder()

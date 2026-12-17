@@ -89,11 +89,11 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   status('Initializing WebGPU')
   const gpu = await connect(api)
   try {
-    const { forward, weightBytes } = await prepare(gpu, parsed.tensors, status)
+    const { forward, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status)
     const formats = {}
     for (const { format } of parsed.tensors.values()) formats[format] = (formats[format] ?? 0) + 1
     const info = {
-      variant, sha256, formats, context, adapter: gpu.info, weightBytes,
+      variant, sha256, formats, context, adapter: gpu.info, weightBytes, weightLayout,
       gpuBufferBytes: gpu.bytes, loadMs: performance.now() - start,
     }
     return { gpu, forward, tokens, info }

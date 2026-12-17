@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { filename, hashes } from '../src/artifacts.js'
 import { modelURL, modelSize } from '../web/checkpoint.js'
+import { selectQ4 } from '../src/q4.js'
 import { chat } from '../src/tokenizer.js'
 import { openDemo, withDemo } from './smoke.js'
 import oracle from './oracle.json' with { type: 'json' }
@@ -23,6 +24,7 @@ function checkPrompt(metrics, expected) {
 function check(metrics, variant, expected) {
   assert.equal(metrics.sha256, hashes[variant])
   assert.equal(metrics.context, 512)
+  assert.equal(metrics.weightLayout, variant === 'q4_0' && selectQ4(metrics.adapter) ? 'split' : 'gguf')
   assert.equal(metrics.generated, 16)
   assert.equal(metrics.ids.length, 16)
   assert.equal(metrics.reason, 'length')

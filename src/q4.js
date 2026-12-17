@@ -14,30 +14,38 @@ export function splitQ4(bytes, destination = new Uint8Array(bytes.length)) {
 }
 
 // Each lane expands one aligned word (four columns and their +16 partners).
-// The control reconstructs the same word from the original GGUF bytes.
-function unpack(split) {
-  return `
+export function wordLayout(read, pack) {
+  const unpack = `
 @group(0) @binding(1) var<storage, read> w: array<u32>;
 struct Terms { lo: vec4f, hi: vec4f }
 fn terms(b: u32, word: u32) -> Terms {
-  ${split ? `
-  let codes = w[b * 4u + word];
-  let scales = w[arrayLength(&w) / 9u * 8u + b / 2u];` : `
-  let base = b * 9u / 2u;
-  let scales = w[base];
-  let i = base + word;
-  var codes = w[i + 1u];
-  if (b % 2u == 0u) { codes = (w[i] >> 16u) | (codes << 16u); }`}
+  ${read}
   let scale = unpack2x16float(scales)[b % 2u];
   let bytes = vec4u(codes) >> vec4u(0, 8, 16, 24);
   return Terms((vec4f(bytes & vec4u(15)) - 8.0) * scale,
                (vec4f((bytes >> vec4u(4)) & vec4u(15)) - 8.0) * scale);
 }`
+  return {
+    pack,
+    embedding: n => embedding(n, unpack),
+    matvec: (n, mode) => matvec(n, mode, unpack),
+  }
 }
 
-export function embedding(n, split) {
+export const split = wordLayout(`
+  let codes = w[b * 4u + word];
+  let scales = w[arrayLength(&w) / 9u * 8u + b / 2u];`, splitQ4)
+
+// Chrome reports an empty device string. Dawn identifies the chip. Keep
+// unknown architectures, fallback adapters and other named GPUs on GGUF.
+export function selectQ4({ vendor, architecture, fallback, device }) {
+  return vendor === 'apple' && architecture === 'metal-3' && fallback === false &&
+    (device === '' || device === 'apple-m4-max') ? split : null
+}
+
+function embedding(n, unpack) {
   return `
-${unpack(split)}
+${unpack}
 @group(0) @binding(0) var<uniform> step: vec2u;
 @group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
 @compute @workgroup_size(8) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -51,9 +59,9 @@ ${unpack(split)}
 
 // Eight lanes per row, eight rows per workgroup. Each component still sums
 // columns 64 apart. Reduce offsets 32, 16, 8, 4, 2, 1 as in sum64.
-export function matvec(n, mode, split) {
+function matvec(n, mode, unpack) {
   return `
-${unpack(split)}
+${unpack}
 @group(0) @binding(0) var<storage, read> x: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> y: array<f32>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<f32>;' : ''}

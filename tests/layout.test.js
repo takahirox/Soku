@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { splitQ4 } from '../bench/layout.js'
+import { splitQ4, selectQ4, split } from '../src/q4.js'
 
 test('Q4 planes preserve independent code bytes and every half bit pattern', () => {
   const codes = new Uint8Array(65536 * 16)
@@ -22,4 +22,13 @@ test('Q4 planes preserve independent code bytes and every half bit pattern', () 
   assert.deepEqual(source, copy)
   assert.throws(() => splitQ4(source.subarray(18)), /block pairs/)
   assert.throws(() => splitQ4(source, new Uint8Array(36)), /staging/)
+})
+
+test('only measured hardware signatures use split Q4', () => {
+  const apple = { vendor: 'apple', architecture: 'metal-3', fallback: false, device: '' }
+  assert.equal(selectQ4(apple), split)
+  assert.equal(selectQ4({ ...apple, device: 'apple-m4-max' }), split)
+  for (const other of [{ vendor: 'other' }, { architecture: '' }, { fallback: true },
+    { device: 'apple-m2' }, { device: undefined }, { fallback: undefined }])
+    assert.equal(selectQ4({ ...apple, ...other }), null)
 })

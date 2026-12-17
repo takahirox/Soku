@@ -1,31 +1,39 @@
 import { layers, width, hidden, kv, vocab, context } from './gguf.js'
+import { selectQ4 } from './q4.js'
 import * as wgsl from './kernels.js'
 
 // Even the largest FP16 shard fits in 56 MiB. Shards also keep each
 // one-workgroup-per-row dispatch within WebGPU's 65535 group limit.
 const rowsPerShard = 32768
 
-export async function prepare(gpu, tensors, status) {
+export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
   const weights = new Map()
-  let uploaded = 0
+  let uploaded = 0, scratch
   for (const { name, shape, data, format } of tensors.values()) {
     const rows = shape[1] ?? 1, stride = data.length / rows
+    const layout = format === 'q4_0' ? q4 : null
     const parts = []
     for (let first = 0; first < rows; first += rowsPerShard) {
       const count = Math.min(rowsPerShard, rows - first)
-      const bytes = data.subarray(first * stride, (first + count) * stride)
+      let bytes = data.subarray(first * stride, (first + count) * stride)
+      if (layout?.pack) {
+        // The embedding is the largest Q4 shard. buffer() copies synchronously.
+        scratch ??= new Uint8Array(rowsPerShard * width / 32 * 18)
+        bytes = layout.pack(bytes, scratch)
+      }
       const buffer = gpu.buffer(name, bytes.length, bytes, GPUBufferUsage.STORAGE)
       parts.push({ buffer, first, count })
     }
-    weights.set(name, { parts, format, n: shape[0] })
+    weights.set(name, { parts, format, layout, n: shape[0] })
     if (++uploaded % 32 === 0) {
       status(`Uploading tensors · ${uploaded} of ${tensors.size}`)
       await new Promise(resolve => setTimeout(resolve, 0))
     }
   }
+  scratch = null
   const weightBytes = gpu.bytes
   status('Compiling WebGPU kernels')
   const vector = (name, n) => gpu.buffer(name, n * 4)
@@ -39,17 +47,19 @@ export async function prepare(gpu, tensors, status) {
 
   const table = weights.get('token_embd.weight')
   const embed = table.parts.map(({ buffer }) => gpu.kernel('embedding.' + table.format,
-    wgsl.embedding(table.format, width), [step, buffer, x], width / 64))
+    table.layout ? table.layout.embedding(width) : wgsl.embedding(table.format, width),
+    [step, buffer, x], width / 64))
   const body = [], head = []
   function normalize(list, name) {
     list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
   }
   function project(list, name, input, output, mode = 'write') {
-    const { n, format, parts } = weights.get(name + '.weight')
+    const { n, format, parts, layout } = weights.get(name + '.weight')
     for (const { buffer, first, count } of parts) {
       const bindings = [input, buffer, { buffer: output, offset: first * 4, size: count * 4 }]
       if (mode === 'bias') bindings.push(single(name + '.bias'))
-      list.push(gpu.kernel('matvec.' + format, wgsl.matvec(format, n, mode), bindings, count))
+      const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
+      list.push(gpu.kernel('matvec.' + format, code, bindings, layout ? count / 8 : count))
     }
   }
   for (let i = 0; i < layers; i++) {
@@ -93,5 +103,5 @@ export async function prepare(gpu, tensors, status) {
     if (predict) return gpu.read(staging)
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
-  return { forward, weightBytes }
+  return { forward, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf' }
 }
