@@ -16,10 +16,13 @@ npm run bench:prefill
 ```
 
 The [runner](../bench/prefill/run.js) bundles one [workload](../bench/prefill/workload.js)
-for Node/Dawn and Chrome. It writes per-runtime JSON to
-`artifacts/{verify-prefill,prefill}-{native,chrome}.json`. The benchmark
-requires committed sources and rejects fallback or software adapters.
-Keep the machine idle and use the same physical GPU for both runtimes.
+for Node/Dawn and Chrome. A [test-only override](../bench/prefill/prepare.js)
+runs the shared loader twice, once with original GGUF and once with split
+weights. It preserves the adapter report. Production builds keep the
+[layout selector](layout.md). Both checks require hardware. The benchmark
+also requires committed sources. Keep the machine idle and use the same
+physical GPU for both runtimes. The output files are
+`artifacts/{verify-prefill,prefill}-{gguf,split}-{native,chrome}.json`.
 
 ## Execution and memory
 
@@ -28,7 +31,26 @@ Keep the machine idle and use the same physical GPU for both runtimes.
 with sufficient limits exposes `prefill(ids, signal, chunkSize)`, which
 starts at position zero and returns one vector of logits. Both runtimes
 use [the same graph](../src/qwen.js) for each layer, with shared weights,
-cache, step uniform and output projection. FP16 uses serial generation.
+cache, step uniform and output projection.
+
+Automatic mode selects batch from **225 prompt IDs** for both Q4_0
+layouts. A missing or redacted GPU name leaves the original GGUF path
+eligible. Shorter prompts and FP16 stay serial. The backend requires
+64 invocations in X, five storage buffers per stage, 32,768 workgroups
+per dimension and 2 KiB of workgroup storage. It checks each shared
+buffer and binding during model setup. Batch additionally requires
+8 KiB of workgroup storage in total and a 622,592-byte activation
+buffer and storage binding. If those extra limits are unavailable, even
+a batch request uses serial. A device unable to run the serial graph
+cannot load the model.
+
+Before the first batch submission, the backend captures validation,
+allocation and internal errors. On setup failure it destroys new buffers,
+restores the byte count and pipeline cache and checks device health.
+Automatic mode records the reason in `prefillFallback`, reports `serial`
+and processes every ID from position zero. A later request can retry
+setup. Forced batch reports the setup failure. Device loss, invalid
+requests and errors during dispatch or readback propagate to the caller.
 
 * Each submission processes up to 32 prompt IDs. Five gather dispatches
   select the appropriate embedding shard by ID. For each of 24 layers,
@@ -72,13 +94,25 @@ steps with identical feedback at chunk sizes 13 and 32, checks the pinned
 matching prefixes, and exercises stop, reset, EOS, invalid inputs and
 the 511 + 1 budget boundary.
 
+For 225 and 480 IDs, automatic generation must dispatch the expected
+gathers and tiled projections and match serial decode. A separate pass
+feeds the pinned llama.cpp continuation to check every high-margin
+decision, even after a low-margin disagreement. See the [oracle rebuild
+instructions](validation.md#numerical-tests-and-oracle). The test injects
+a gather setup failure with a previous prefix in KV, checks rollback and
+serial replay, then exercises batch again. After interrupting a 480-ID
+request it checks that a fresh 42-ID request uses serial and matches its
+reference. [Unit tests](../tests/prefill.test.js) simulate NVIDIA, AMD,
+Intel, Apple and unknown or redacted identities to check selection policy.
+Only real adapter runs provide correctness or timing evidence for a GPU.
+
 ## Measurement protocol
 
 The three prompts are the pinned English counting request (42 IDs), the
 64 tag pairs in the repeated-tags fixture (225) and the same text with
 another 85 pairs and newlines (480). The raw records include every input
 and output ID. Use 512 slots, 16 new tokens, temperature zero and seed 42.
-Run fresh-model first use for each path on short and long inputs. Load
+Run fresh-model first use for each path at all three lengths. Load
 includes local read through queue completion. Setup includes allocation,
 binding and pipeline creation after upload. Lazy batch setup is charged
 to first prefill and TTFT. These runs do not flush OS or driver caches.
@@ -96,15 +130,80 @@ queue submissions. Buffer totals sum requested sizes, excluding driver
 overhead. The stop probe aborts immediately after the first submission
 and times through queue drain on a warmed model.
 
-## Validation of the selected path
+## Both layouts on one adapter for #15
 
-The measured source is `e9735150aa12b6205df3c570656d089264f179ec`.
-The evidence commit changes documentation only. To check equivalence,
-run the following from the repository root.
+The [pinned Q4 checkpoint](inference.md#pinned-inputs) ran on one Apple
+M4 Max, macOS 27.2.1 (26B131), Node 26.12.1, webgpu 0.6.2 and Chrome
+159.0.8154.108. Dawn identified the M4 Max. Chrome reported Apple Metal 3
+with a blank device name. Both reported hardware adapters. No other
+physical GPU was available. These measurements apply only to this setup.
+
+The linked JSON files contain every pair, warmup, ID, operation count,
+allocation and timing for source `d29295beacd7eccc079338498510ed531c955feb`.
+To check whether a later documentation commit uses identical code, run
 
 ```sh
-git diff --exit-code e9735150aa12b6205df3c570656d089264f179ec HEAD -- src web scripts bench tests package.json package-lock.json .github/workflows
+git diff --exit-code d29295beacd7eccc079338498510ed531c955feb HEAD -- src web scripts bench tests package.json package-lock.json .github/workflows
 ```
+
+### Correctness
+
+The verification records cover [native GGUF](evidence/prefill/verify-prefill-gguf-native.json),
+[native split](evidence/prefill/verify-prefill-split-native.json),
+[Chrome GGUF](evidence/prefill/verify-prefill-gguf-chrome.json) and
+[Chrome split](evidence/prefill/verify-prefill-split-chrome.json).
+All four runs matched serial greedy decode. Maximum absolute logit
+errors were 0.00003434 for GGUF and 0.00003386 for split, rounded up.
+The eight high-margin decisions at 225 IDs and three at 480 IDs matched
+llama.cpp at identical prefixes. Low-margin tokens can differ from
+llama.cpp. Regenerating the oracle with build 10566 reproduced the fixture.
+
+Automatic prefill used 8 submissions and 1,344 tiled projections at
+225 IDs, then 15 and 2,520 at 480 IDs. After interruption, the fresh
+42-ID prompt used 42 serial submissions. The injected setup failure
+returned the serial IDs and restored the original allocation count.
+
+### Paired results
+
+All measured serial and batch pairs generated the same 16 greedy IDs
+for each prompt. The tables use **serial / batch** order. The first
+table reports warmed medians and paired TTFT wins for batch.
+
+| Runtime | Layout and records | IDs | TTFT ms | Prefill ms | Decode IDs/s | Wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| native | [gguf](evidence/prefill/prefill-gguf-native.json) | 225 | 1020.9 / 99.2 | 1020.5 / 98.8 | 136.1 / 138.2 | 7/7 |
+| native | [gguf](evidence/prefill/prefill-gguf-native.json) | 480 | 2811.7 / 220.2 | 2811.3 / 218.9 | 100.6 / 100.9 | 7/7 |
+| native | [split](evidence/prefill/prefill-split-native.json) | 225 | 749.1 / 117.1 | 748.7 / 116.7 | 163.4 / 164.3 | 7/7 |
+| native | [split](evidence/prefill/prefill-split-native.json) | 480 | 2229.2 / 257.8 | 2228.8 / 257.3 | 114.4 / 114.6 | 7/7 |
+| chrome | [gguf](evidence/prefill/prefill-gguf-chrome.json) | 225 | 1053.2 / 101.5 | 1052.9 / 101.2 | 135.4 / 135.1 | 7/7 |
+| chrome | [gguf](evidence/prefill/prefill-gguf-chrome.json) | 480 | 2864.3 / 221.8 | 2864.0 / 221.3 | 100.3 / 99.7 | 7/7 |
+| chrome | [split](evidence/prefill/prefill-split-chrome.json) | 225 | 752.5 / 119.8 | 752.2 / 119.4 | 164.5 / 161.5 | 7/7 |
+| chrome | [split](evidence/prefill/prefill-split-chrome.json) | 480 | 2257.2 / 260.9 | 2257.0 / 260.4 | 114.3 / 115.7 | 7/7 |
+
+First use on fresh models, in milliseconds. TTFT and prefill include
+the lazy batch setup time. Each arm loads 422,782,464 bytes of weights.
+The serial graph requests 436,635,144 bytes in total. Batch adds
+1,736,832 bytes for a peak of 438,371,976 bytes on both layouts.
+
+| Runtime | Layout | IDs | Load | Batch setup | TTFT | Prefill |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| native | gguf | 225 | 332.8 / 375.1 | 8.2 | 1021.7 / 117.9 | 1021.4 / 117.6 |
+| native | gguf | 480 | 329.8 / 381.2 | 8.1 | 2838.5 / 236.9 | 2838.1 / 236.6 |
+| native | split | 225 | 403.0 / 407.7 | 7.6 | 754.2 / 134.4 | 753.8 / 134.1 |
+| native | split | 480 | 402.7 / 427.4 | 7.5 | 2211.5 / 277.7 | 2211.1 / 277.3 |
+| chrome | gguf | 225 | 477.6 / 459.7 | 2.2 | 1044.3 / 116.3 | 1042.8 / 116.2 |
+| chrome | gguf | 480 | 465.5 / 438.2 | 2.3 | 2830.5 / 233.6 | 2830.2 / 233.2 |
+| chrome | split | 225 | 538.2 / 525.8 | 2.0 | 768.2 / 131.3 | 767.9 / 131.1 |
+| chrome | split | 480 | 546.4 / 534.2 | 2.3 | 2269.8 / 272.3 | 2269.4 / 272.0 |
+
+The 42-ID control remains serial in automatic mode. Forced short batch
+timings are included in the raw records. The cutoff, tile size,
+production layout selector and decode kernel are unchanged.
+
+## Historical split-layout baseline for #13
+
+The following records measured `e9735150aa12b6205df3c570656d089264f179ec`
+before automatic GGUF selection and the expanded two-layout protocol.
 
 On an Apple M4 Max with macOS 27.2.1, Node 26.12.1, webgpu 0.6.2 and
 Chrome 159.0.8154.108, both adapters reported Apple Metal 3 hardware.
@@ -128,12 +227,7 @@ Packed gathers were exact, and the largest new operator error was below
 | Browser dispatch instrumentation | 225 IDs used eight submissions and 1,344 tiled projections, 62 output tokens before EOS, zero inference requests. Stopping after the first submission produced no output and the next prompt matched the original |
 | Diff inspection | Checked against the Issue base `0f7cde3774e240d0db08c919e2d402da78c7b8f9` as `main` in the clean checkout |
 
-The hosted workflow still needs a PR head. After merge and Issue closure,
-verify the deployed revision on [Pages](https://takahirox.github.io/Soku/)
-with download and cached loads, both prompt lengths, stop/reset, metrics,
-network and console checks.
-
-## Hardware results and decision
+### Original hardware results and cutoff
 
 The [native records](evidence/prefill/prefill-native.json) and
 [Chrome records](evidence/prefill/prefill-chrome.json) contain the raw
@@ -174,16 +268,16 @@ in Chrome and 6.43× in Dawn. At 480 IDs the prefill speedups were 8.74×
 and 8.66× respectively. No median decode rate fell more than 0.23%.
 The short control retained its serial path in production.
 
-Use 32-row chunks **from 225 prompt IDs** on the validated split Q4
-signature. This is the lowest measured long workload. The 42-ID batch
+The original split Q4 experiment selected 32-row chunks from 225
+prompt IDs, the lowest measured long workload. The 42-ID batch
 also won on a warm driver, but first pipeline creation can cost more
 than its entire serial prompt. In an exploratory native run before
 the paired experiment, lazy batch setup alone took 163 ms. Keep short
 prompts serial to avoid that exposure. This cutoff is conservative.
 Intermediate lengths were not benchmarked. Chrome reports a blank device
 name, so the existing Apple Metal 3 signature can include other chips.
-The speedups above apply only to the M4 Max tested. Other signatures,
-FP16 and insufficient compute limits keep serial prefill.
+The speedups above apply only to the M4 Max tested. The same cutoff
+now applies to the original GGUF layout on capable devices.
 
 Tracked buffers increased from 436,635,144 to 438,371,976 bytes on first
 batch use (also the peak), with 422,782,464 bytes of unchanged weights.

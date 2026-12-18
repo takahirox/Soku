@@ -92,8 +92,14 @@ creation still follows validation in both runtimes. See the
    projection adds to the residual. A second RMSNorm feeds a SwiGLU gate
    and up projection, then a down projection with residual addition.
 4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
-   Q4 prompts of at least 225 IDs on the measured split-layout adapter
-   class. Other prompts use serial prefill. Both paths run the final norm
+   verified Q4_0 prompts of at least 225 IDs when the device supports
+   the 32-row graph. Both original GGUF and split weights qualify, even
+   when adapter identity is unavailable. The signature above only selects
+   the weight layout. Shorter prompts, FP16 and devices with insufficient
+   batch limits use serial prefill. If lazy batch setup fails on a healthy
+   device, automatic mode releases the temporary resources, records
+   `prefillFallback` and processes the prompt serially from position zero.
+   Device loss and execution errors propagate. Both paths run the final norm
    and vocabulary projection only at the last prompt position.
    Each subsequent step uses the newest ID and previously written KV.
    Only logits cross back for a finite-value check and greedy or seeded
