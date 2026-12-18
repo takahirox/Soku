@@ -12,7 +12,7 @@ export async function bundle(arm, browser) {
     entryPoints: [browser ? 'web/app.js' : 'src/model.js'],
     format: 'esm', bundle: true, write: false, target: 'es2022',
     plugins: [{ name: 'loading', setup(builder) {
-      builder.onLoad({ filter: /\/(app|cache|checkpoint|model|gpu|qwen)\.js$/ }, async ({ path }) => {
+      builder.onLoad({ filter: /\/(app|download|serial|checkpoint|model|gpu|qwen)\.js$/ }, async ({ path }) => {
         let contents = await readFile(path, 'utf8')
         function edit(from, to) {
           assert.equal(contents.split(from).length, 2, path + ' ' + from)
@@ -21,29 +21,27 @@ export async function bundle(arm, browser) {
         const mark = (from, label) => edit(from, `performance.mark('${label}'); ${from}`)
         switch (basename(path)) {
           case 'app.js':
-            if (arm.includes('A')) {
-              edit("'./checkpoint.js'", "'../bench/loading/cache.js'")
-              edit('let model, controller', 'let model, controller, currentNotice')
-              edit("notice('')", "notice(''); const update = currentNotice = text => { if (update === currentNotice) notice(text) }")
-              edit('progress, status, notice }', 'progress, status, notice: update }')
-            }
+            if (!arm.includes('A')) edit("'./checkpoint.js'", "'../bench/loading/serial.js'")
             break
-          case 'checkpoint.js':
+          case 'download.js':
             edit('fetch(modelURL,', "fetch('/model',")
             edit('progress(received)', "if (received === modelSize) performance.mark('lastByte'); progress(received)")
-            contents += '\nexport { cacheName, download, unavailable }'
+            break
+          case 'serial.js':
+          case 'checkpoint.js':
             if (arm.includes('B')) {
               edit('async function read()', 'async function read(failure)')
               edit('return download(signal, progress)', `const stop = AbortSignal.any([signal, failure])
                 stop.throwIfAborted()
                 return download(stop, progress)`)
             }
-            mark('const handle = await root.getFileHandle(cacheName, { create: true })', 'save')
-            edit('await writer.close()', "await writer.close(); performance.mark('commit')")
-            break
-          case 'cache.js':
-            mark('const handle = await root.getFileHandle(staging, { create: true })', 'save')
-            edit('await handle.move(cacheName)', "await handle.move(cacheName); performance.mark('commit')")
+            if (arm.includes('A')) {
+              mark('const handle = await root.getFileHandle(staging, { create: true })', 'save')
+              edit('await handle.move(cacheName)', "await handle.move(cacheName); performance.mark('commit')")
+            } else {
+              mark('const handle = await root.getFileHandle(cacheName, { create: true })', 'save')
+              edit('await writer.close()', "await writer.close(); performance.mark('commit')")
+            }
             break
           case 'model.js':
             if (arm.includes('B')) {

@@ -7,7 +7,7 @@ export function summarize({ pairs }) {
   const summary = {}
   for (const [workload, arms] of Object.entries(pairs[0])) {
     const table = summary[workload] = {}
-    for (const arm of Object.keys(arms).sort((a, b) => (b === 'base') - (a === 'base'))) {
+    for (const arm of ['base', ...Object.keys(arms).filter(name => name !== 'base')]) {
       const rows = pairs.map(pair => pair[workload][arm])
       const metrics = table[arm] = {}
       for (const name of Object.keys(rows[0])) {

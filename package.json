@@ -15,7 +15,8 @@
     "test:real": "node tests/integration.js",
     "test:layout": "node bench/verify.js",
     "bench:layout": "node bench/run.js",
-    "bench:loading": "node bench/loading/run.js"
+    "bench:loading": "node bench/loading/run.js",
+    "test:loading": "node tests/loading.js"
   },
   "dependencies": {
     "webgpu": "0.6.2"
