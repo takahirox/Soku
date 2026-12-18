@@ -12,7 +12,9 @@ and files you select stay on your device.
 The first click downloads the [official Q4_0 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf)
 (428,730,208 bytes) directly from Hugging Face. You can **Cancel download**
 and click **Load model** to restart. The browser verifies SHA-256 before
-saving the model in this site's origin-private file system. On later visits,
+saving the model in this site's origin-private file system. You can generate
+as soon as **Ready** appears, even while saving continues. Wait for **Model
+saved** before leaving the page if you want to reuse the download. On later visits,
 the same button checks the cached bytes again before GPU upload.
 **Clear cached model** removes the stored copy without unloading the running model.
 Browser eviction, unavailable storage or a full quota may mean another
@@ -93,6 +95,9 @@ and verify cached reuse and no requests during generation.
   WebGPU test at `/Soku/` without localhost security headers. It checks
   streaming, stop, reset, metrics and zero requests during file selection
   and inference. See `artifacts/results.json` and `artifacts/browser.png`.
+- With the local Q4 checkpoint, run `npm run test:loading` for browser cache
+  and device lifecycle tests and `npm run bench:loading` for the
+  [paired loading and inference experiment](docs/loading.md).
 - `npm run test:gpu` compares WebGPU operators with small CPU reference calculations.
 - After building and verifying both checkpoints, run `npm run test:real`
   with Chrome installed for native and browser integration and benchmarks.

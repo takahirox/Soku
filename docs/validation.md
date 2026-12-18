@@ -121,3 +121,17 @@ and last samples. Rates are unavailable with fewer than two samples.
 GPU bytes sum requested buffer sizes including weights, cache, scratch,
 uniform and readback. This excludes driver overhead, other processes and
 host allocations. Q4 weights occupy 422,782,464 bytes in original formats.
+
+## Issue #11 loading validation
+
+See [the protocol, decision and raw timings](loading.md). After the
+ordinary build and model verification, run `npm run test:loading` for the
+[Chrome lifecycle suite](../tests/loading.js). It injects failures around
+real model reads, WebGPU and OPFS. It checks cancellation, duplicate
+clicks, truncated and corrupt responses, device failure during I/O, denied
+and incomplete writes, quota failure, clear, retry, file selection and
+navigation during a pending save. The benchmark also checks real committed
+reuse with no network transfer. Run `npm run test:download` separately for
+upstream download, inference, durable reuse, quota fallback and damaged
+cache rejection. Keep `npm run test:real`, `npm run test:gpu` and
+`npm run test:layout` for native, browser, operator and Q4 layout regressions.

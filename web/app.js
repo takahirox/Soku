@@ -2,7 +2,7 @@ import { load, generate } from '../src/model.js'
 import { clearCache, loadQ4, modelSize } from './checkpoint.js'
 
 const $ = id => document.getElementById(id)
-let model, controller
+let model, controller, currentNotice
 let supported = false, busy = false
 
 function setBusy(value) {
@@ -83,12 +83,16 @@ async function initialize(file) {
   model?.gpu.close()
   model = null
   reset()
+  // A previous load may still be saving when a new file is selected.
+  const update = currentNotice = text => {
+    if (update === currentNotice) notice(text)
+  }
   notice('')
   $('memory').textContent = '—'
   try {
     model = file
       ? await load(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), status)
-      : await loadQ4(navigator.gpu, { signal: controller.signal, progress, status, notice })
+      : await loadQ4(navigator.gpu, { signal: controller.signal, progress, status, notice: update })
     $('memory').textContent = model.info.gpuBufferBytes.toLocaleString()
     status(`Ready · ${model.info.variant.toUpperCase()} · loaded in ${Math.round(model.info.loadMs)} ms`)
   } catch (error) {

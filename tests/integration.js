@@ -182,7 +182,7 @@ async function e2e(browser, url) {
   if (direct) {
     report.browser.url = url
     report.browser.download = await clickLoad(page, requests)
-    assert.match(report.browser.download.notice, /saved/)
+    assert.match(report.browser.download.notice, /Saving|saved/)
   } else {
     const file = page.locator('#file')
     await file.setInputFiles({ name: 'bad.gguf', mimeType: 'application/octet-stream', buffer: Buffer.alloc(32) })
@@ -252,6 +252,9 @@ async function e2e(browser, url) {
     requestsAfterLoad: requests.length - loaded, logs,
   })
   if (direct) {
+    await page.waitForFunction(() => !document.querySelector('#notice').textContent.includes('Saving'))
+    assert.match(await page.textContent('#notice'), /saved/)
+    report.browser.committed = await page.textContent('#notice')
     await page.reload()
     await page.waitForSelector('#load:enabled')
     assert.equal(requests.length, loaded + 3)
@@ -269,7 +272,8 @@ async function e2e(browser, url) {
       }
     })
     report.browser.quota = await clickLoad(page, requests)
-    assert.match(report.browser.quota.notice, /download again/)
+    await page.waitForFunction(() => !document.querySelector('#notice').textContent.includes('Saving'))
+    assert.match(await page.textContent('#notice'), /download again/)
     const afterRetry = requests.length
     const memory = await run(oracle.q4_0.prompt, 16)
     assert.deepEqual(memory.ids, english.ids)
