@@ -14,6 +14,8 @@ export function splitQ4(bytes, destination = new Uint8Array(bytes.length)) {
 }
 
 // Each lane expands one aligned word (four columns and their +16 partners).
+export const tileRows = 4
+
 export function wordLayout(read, pack) {
   const unpack = `
 @group(0) @binding(1) var<storage, read> w: array<u32>;
@@ -28,13 +30,23 @@ fn terms(b: u32, word: u32) -> Terms {
   return {
     pack,
     embedding: n => embedding(n, unpack),
-    matvec: (n, mode) => matvec(n, mode, unpack),
+    matvec: (n, mode) => projection(n, mode, unpack, 1),
+    matmul: (n, mode) => projection(n, mode, unpack, tileRows),
+    gather: (n, first, count) => gather(n, first, count, unpack),
   }
 }
 
 export const split = wordLayout(`
   let codes = w[b * 4u + word];
   let scales = w[arrayLength(&w) / 9u * 8u + b / 2u];`, splitQ4)
+
+// Same lanes and arithmetic as split, reconstructing words from GGUF.
+export const gguf = wordLayout(`
+  let base = b * 9u / 2u;
+  let scales = w[base];
+  let i = base + word;
+  var codes = w[i + 1u];
+  if (b % 2u == 0u) { codes = (w[i] >> 16u) | (codes << 16u); }`)
 
 // Chrome reports an empty device string. Dawn identifies the chip. Keep
 // unknown architectures, fallback adapters and other named GPUs on GGUF.
@@ -57,40 +69,73 @@ ${unpack}
 }`
 }
 
+// Each shard writes only the positions whose IDs it owns.
+function gather(n, first, count, unpack) {
+  return `
+${unpack}
+@group(0) @binding(0) var<storage, read> ids: array<u32>;
+@group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
+@compute @workgroup_size(8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let row = ids[id.y] - ${first}u;
+  if (row >= ${count}u) { return; }
+  let b = id.x / 4u;
+  let word = id.x % 4u;
+  let t = terms(row * ${n / 32}u + b, word);
+  let dst = id.y * ${n / 4}u + b * 8u + word;
+  x[dst] = t.lo;
+  x[dst + 4u] = t.hi;
+}`
+}
+
 // Eight lanes per row, eight rows per workgroup. Each component still sums
 // columns 64 apart. Reduce offsets 32, 16, 8, 4, 2, 1 as in sum64.
-function matvec(n, mode, unpack) {
+// Unroll the token tile to keep independent accumulators in registers.
+// A single terms() fetch and unpack feeds every token in this tile.
+function projection(n, mode, unpack, rows) {
+  const each = fn => Array.from({ length: rows }, (_, i) => fn(i)).join('\n')
   return `
 ${unpack}
 @group(0) @binding(0) var<storage, read> x: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> y: array<f32>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<f32>;' : ''}
-var<workgroup> low: array<vec4f, 64>;
-var<workgroup> high: array<vec4f, 64>;
-@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u,
+var<workgroup> low: array<vec4f, ${64 * rows}>;
+var<workgroup> high: array<vec4f, ${64 * rows}>;
+@compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,
+                                      @builtin(workgroup_id) group: vec3u,
                                       @builtin(local_invocation_index) lane: u32) {
   let row = group.x * 8u + lane / 8u;
   let block = lane % 8u / 4u;
   let word = lane % 4u;
-  var lo = vec4f(0);
-  var hi = vec4f(0);
+  let token = group.y * ${rows}u;
+  ${each(i => `
+  var lo${i} = vec4f(0);
+  var hi${i} = vec4f(0);`)}
   for (var b = block; b < ${n / 32}u; b += 2u) {
     let t = terms(row * ${n / 32}u + b, word);
-    lo += x[b * 8u + word] * t.lo;
-    hi += x[b * 8u + word + 4u] * t.hi;
+    ${each(i => `
+    let src${i} = (token + ${i}u) * ${n / 4}u + b * 8u + word;
+    lo${i} += x[src${i}] * t.lo;
+    hi${i} += x[src${i} + 4u] * t.hi;`)}
   }
-  low[lane] = lo;
-  high[lane] = hi;
+  ${each(i => `
+  let offset${i} = lane + ${64 * i}u;
+  low[offset${i}] = lo${i};
+  high[offset${i}] = hi${i};`)}
   workgroupBarrier();
   if (block == 0u) {
-    low[lane] = (lo + low[lane + 4u]) + (hi + high[lane + 4u]);
+    ${each(i => `
+    low[offset${i}] = (lo${i} + low[offset${i} + 4u]) + (hi${i} + high[offset${i} + 4u]);`)}
   }
   workgroupBarrier();
   if (lane % 8u == 0u) {
-    let v = (low[lane] + low[lane + 2u]) + (low[lane + 1u] + low[lane + 3u]);
-    let pair = v.xy + v.zw;
-    let dot = pair.x + pair.y;
-    y[row] ${mode === 'add' ? '+=' : '='} dot ${mode === 'bias' ? '+ bias[row]' : ''};
+    ${each(i => `{
+      let j = offset${i};
+      let v = (low[j] + low[j + 2u]) + (low[j + 1u] + low[j + 3u]);
+      let pair = v.xy + v.zw;
+      let dot = pair.x + pair.y;
+      let dst = (token + ${i}u) * (groups.x * 8u) + row;
+      y[dst] ${mode === 'add' ? '+=' : '='} dot ${mode === 'bias' ? '+ bias[row]' : ''};
+    }`)}
   }
 }`
 }

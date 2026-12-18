@@ -68,20 +68,24 @@ ${reduce}
 @group(0) @binding(0) var<storage, read> x: array<f32>;
 @group(0) @binding(1) var<storage, read> w: array<f32>;
 @group(0) @binding(2) var<storage, read_write> y: array<f32>;
-@compute @workgroup_size(64) fn main(@builtin(local_invocation_index) lane: u32) {
-  let n = arrayLength(&x);
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u,
+                                     @builtin(local_invocation_index) lane: u32) {
+  let n = arrayLength(&w);
+  let base = group.y * n;
   var acc = 0.0;
-  for (var i = lane; i < n; i += 64u) { acc += x[i] * x[i]; }
+  for (var i = lane; i < n; i += 64u) { acc += x[base+i] * x[base+i]; }
   let factor = inverseSqrt(sum64(lane, acc) / f32(n) + 1e-6);
-  for (var i = lane; i < n; i += 64u) { y[i] = x[i] * factor * w[i]; }
+  for (var i = lane; i < n; i += 64u) { y[base+i] = x[base+i] * factor * w[i]; }
 }`
 
 export const swiglu = `
 @group(0) @binding(0) var<storage, read_write> gate: array<f32>;
 @group(0) @binding(1) var<storage, read> up: array<f32>;
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let g = gate[id.x];
-  gate[id.x] = g / (1.0 + exp(-g)) * up[id.x];
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u,
+                                     @builtin(num_workgroups) groups: vec3u) {
+  let i = id.y * groups.x * 64u + id.x;
+  let g = gate[i];
+  gate[i] = g / (1.0 + exp(-g)) * up[i];
 }`
 
 // Rotate split halves (NeoX layout). Only the two KV heads write to cache.
@@ -94,20 +98,22 @@ ${step}
 @group(0) @binding(5) var<storage, read_write> values: array<f32>;
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
-  let theta = f32(step.y) * pow(1000000.0, -f32(lane) / 32.0);
+  let position = step.y + group.y;
+  let theta = f32(position) * pow(1000000.0, -f32(lane) / 32.0);
   let c = cos(theta);
   let s = sin(theta);
-  let i = group.x * 64u + lane;
+  let i = (group.y * 14u + group.x) * 64u + lane;
   let a = q[i];
   let b = q[i+32u];
   q[i] = c*a - s*b;
   q[i+32u] = s*a + c*b;
   if (group.x < 2u) {
-    let j = step.y * 128u + i;
-    keys[j] = c*k[i] - s*k[i+32u];
-    keys[j+32u] = s*k[i] + c*k[i+32u];
-    values[j] = v[i];
-    values[j+32u] = v[i+32u];
+    let j = position * 128u + group.x * 64u + lane;
+    let source = group.y * 128u + group.x * 64u + lane;
+    keys[j] = c*k[source] - s*k[source+32u];
+    keys[j+32u] = s*k[source] + c*k[source+32u];
+    values[j] = v[source];
+    values[j+32u] = v[source+32u];
   }
 }`
 
@@ -120,9 +126,10 @@ ${step}
 var<workgroup> scores: array<f32, 512>;
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
-  let head = group.x * 64u;
+  let position = step.y + group.y;
+  let head = (group.y * 14u + group.x) * 64u;
   let kv = (group.x / 7u) * 64u;
-  for (var t = lane; t <= step.y; t += 64u) {
+  for (var t = lane; t <= position; t += 64u) {
     var score = 0.0;
     for (var j = 0u; j < 64u; j++) {
       score += q[head+j] * keys[t*128u + kv+j];
@@ -131,10 +138,10 @@ var<workgroup> scores: array<f32, 512>;
   }
   workgroupBarrier();
   var peak = scores[0];
-  for (var t = 1u; t <= step.y; t++) { peak = max(peak, scores[t]); }
+  for (var t = 1u; t <= position; t++) { peak = max(peak, scores[t]); }
   var total = 0.0;
   var result = 0.0;
-  for (var t = 0u; t <= step.y; t++) {
+  for (var t = 0u; t <= position; t++) {
     let p = exp(scores[t] - peak);
     result += p * values[t*128u + kv+lane];
     total += p;

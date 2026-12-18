@@ -1,5 +1,5 @@
 import { layers, width, hidden, kv, vocab, context } from './gguf.js'
-import { selectQ4 } from './q4.js'
+import { gguf, selectQ4, tileRows } from './q4.js'
 import * as wgsl from './kernels.js'
 
 // Even the largest FP16 shard fits in 56 MiB. Shards also keep each
@@ -38,59 +38,82 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
   status('Compiling WebGPU kernels')
   const vector = (name, n) => gpu.buffer(name, n * 4)
   const step = gpu.buffer('step', 8, null, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
-  const x = vector('residual', width), norm = vector('normalized', width)
-  const q = vector('query', width), k = vector('key', kv), v = vector('value', kv)
-  const attn = vector('attention', width)
-  const gate = vector('gate', hidden), up = vector('up', hidden)
   const logits = vector('logits', vocab), staging = gpu.staging(logits.size)
   const single = name => weights.get(name).parts[0].buffer
-
   const table = weights.get('token_embd.weight')
+  const cache = Array.from({ length: layers }, (_, i) => [
+    vector('blk.' + i + '.keys', kv * context), vector('blk.' + i + '.values', kv * context),
+  ])
+
+  // Bind the same layer graph to one row for decode or a reusable slab for
+  // prefill. Only the packed projections round up the dispatch to whole tiles.
+  function graph(rows) {
+    const batch = rows > 1
+    const activation = (name, n) => vector(name, n * rows)
+    const x = gpu.buffer('residual', width * rows * 4, null,
+      GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
+    const norm = activation('normalized', width)
+    const q = activation('query', width), k = activation('key', kv), v = activation('value', kv)
+    const attn = activation('attention', width)
+    const gate = activation('gate', hidden), up = activation('up', hidden)
+    const body = [], head = []
+    function normalize(list, name) {
+      list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
+    }
+    function project(list, name, input, output, mode = 'write') {
+      const { n, format, parts, layout } = weights.get(name + '.weight')
+      for (const { buffer, first, count } of parts) {
+        const bindings = [input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]
+        if (mode === 'bias') bindings.push(single(name + '.bias'))
+        if (batch) {
+          const run = gpu.kernel('matmul.q4_0', (layout ?? gguf).matmul(n, mode), bindings, count / 8)
+          list.push((pass, length) => run(pass, Math.ceil(length / tileRows)))
+        } else {
+          const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
+          list.push(gpu.kernel('matvec.' + format, code, bindings, layout ? count / 8 : count))
+        }
+      }
+    }
+    for (let i = 0; i < layers; i++) {
+      const prefix = 'blk.' + i + '.'
+      const [keys, values] = cache[i]
+      normalize(body, prefix + 'attn_norm')
+      project(body, prefix + 'attn_q', norm, q, 'bias')
+      project(body, prefix + 'attn_k', norm, k, 'bias')
+      project(body, prefix + 'attn_v', norm, v, 'bias')
+      body.push(gpu.kernel('rope', wgsl.rotate, [step, q, k, v, keys, values], 14))
+      body.push(gpu.kernel('attention', wgsl.attention, [step, q, keys, values, attn], 14))
+      project(body, prefix + 'attn_output', attn, x, 'add')
+      normalize(body, prefix + 'ffn_norm')
+      project(body, prefix + 'ffn_gate', norm, gate)
+      project(body, prefix + 'ffn_up', norm, up)
+      body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
+      project(body, prefix + 'ffn_down', gate, x, 'add')
+    }
+    if (!batch) {
+      normalize(head, 'output_norm')
+      project(head, 'output', norm, logits)
+    }
+    return { x, body, head }
+  }
+  const { x, body, head } = graph(1)
   const embed = table.parts.map(({ buffer }) => gpu.kernel('embedding.' + table.format,
     table.layout ? table.layout.embedding(width) : wgsl.embedding(table.format, width),
     [step, buffer, x], width / 64))
-  const body = [], head = []
-  function normalize(list, name) {
-    list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
+  async function checkSetup() {
+    const validation = await device.popErrorScope()
+    const allocation = await device.popErrorScope()
+    if (validation || allocation) throw Error('WebGPU setup failed: ' + (validation ?? allocation).message)
+    gpu.check()
   }
-  function project(list, name, input, output, mode = 'write') {
-    const { n, format, parts, layout } = weights.get(name + '.weight')
-    for (const { buffer, first, count } of parts) {
-      const bindings = [input, buffer, { buffer: output, offset: first * 4, size: count * 4 }]
-      if (mode === 'bias') bindings.push(single(name + '.bias'))
-      const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
-      list.push(gpu.kernel('matvec.' + format, code, bindings, layout ? count / 8 : count))
-    }
-  }
-  for (let i = 0; i < layers; i++) {
-    const prefix = 'blk.' + i + '.'
-    const keys = vector(prefix + 'keys', kv * context)
-    const values = vector(prefix + 'values', kv * context)
-    normalize(body, prefix + 'attn_norm')
-    project(body, prefix + 'attn_q', norm, q, 'bias')
-    project(body, prefix + 'attn_k', norm, k, 'bias')
-    project(body, prefix + 'attn_v', norm, v, 'bias')
-    body.push(gpu.kernel('rope', wgsl.rotate, [step, q, k, v, keys, values], 14))
-    body.push(gpu.kernel('attention', wgsl.attention, [step, q, keys, values, attn], 14))
-    project(body, prefix + 'attn_output', attn, x, 'add')
-    normalize(body, prefix + 'ffn_norm')
-    project(body, prefix + 'ffn_gate', norm, gate)
-    project(body, prefix + 'ffn_up', norm, up)
-    body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
-    project(body, prefix + 'ffn_down', gate, x, 'add')
-  }
-  normalize(head, 'output_norm')
-  project(head, 'output', norm, logits)
-  const validation = await device.popErrorScope()
-  const allocation = await device.popErrorScope()
-  if (validation || allocation) throw Error('WebGPU setup failed: ' + (validation ?? allocation).message)
-  gpu.check()
+  await checkSetup()
 
   // Position zero starts a new sequence. Each step overwrites its cache
   // slot before attention and can only read the current sequence's prefix.
   async function forward(id, position, predict) {
     gpu.check()
-    if (position >= context || id < 0 || id >= vocab) throw Error('Token or position out of range')
+    if (!Number.isInteger(position) || position < 0 || position >= context || !validToken(id))
+      throw Error('Token or position out of range')
     const encoder = device.createCommandEncoder()
     device.queue.writeBuffer(step, 0, new Uint32Array([id % rowsPerShard, position]))
     const pass = encoder.beginComputePass()
@@ -99,9 +122,65 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
     if (predict) for (const run of head) run(pass)
     pass.end()
     if (predict) encoder.copyBufferToBuffer(logits, 0, staging, 0, logits.size)
-    device.queue.submit([encoder.finish()])
+    gpu.submit(encoder)
     if (predict) return gpu.read(staging)
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
-  return { forward, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf' }
+
+  let batch
+  async function setupBatch() {
+    const start = performance.now()
+    device.pushErrorScope('out-of-memory')
+    device.pushErrorScope('validation')
+    const { x, body } = graph(chunkRows)
+    const ids = gpu.buffer('prompt', chunkRows * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+    const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
+      (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
+    await checkSetup()
+    gpu.batchSetupMs = performance.now() - start
+    return { x, body, ids, gather }
+  }
+
+  async function prefill(ids, signal, chunk = chunkRows) {
+    if (!Number.isInteger(chunk) || chunk < 1 || chunk > chunkRows ||
+        !ids.length || ids.length > context) throw Error('Invalid prefill length or chunk size')
+    for (const id of ids) if (!validToken(id)) throw Error('Token out of range')
+    if (signal?.aborted) return
+    gpu.check()
+    batch ??= await setupBatch()
+    const upload = new Uint32Array(chunkRows)
+    for (let start = 0; start < ids.length && !signal?.aborted; start += chunk) {
+      const length = Math.min(chunk, ids.length - start)
+      for (let i = 0; i < length; i++) upload[i] = ids[start + i]
+      device.queue.writeBuffer(batch.ids, 0, upload, 0, length)
+      device.queue.writeBuffer(step, 0, new Uint32Array([0, start]))
+      const encoder = device.createCommandEncoder()
+      const pass = encoder.beginComputePass()
+      for (const run of batch.gather) run(pass, length)
+      for (const run of batch.body) run(pass, length)
+      pass.end()
+      const final = start + length === ids.length
+      if (final) {
+        encoder.copyBufferToBuffer(batch.x, (length - 1) * x.size, x, 0, x.size)
+        const predict = encoder.beginComputePass()
+        for (const run of head) run(predict)
+        predict.end()
+        encoder.copyBufferToBuffer(logits, 0, staging, 0, logits.size)
+      }
+      gpu.submit(encoder)
+      if (final) return gpu.read(staging)
+      await device.queue.onSubmittedWorkDone()
+      gpu.check()
+    }
+  }
+  return { forward, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf',
+    prefill: supportsBatch(table.format, device.limits) ? prefill : undefined }
+}
+
+export const chunkRows = 32
+const validToken = id => Number.isInteger(id) && id >= 0 && id < vocab
+export function supportsBatch(format, limits) {
+  const largest = chunkRows * hidden * 4
+  return format === 'q4_0' && limits.maxComputeWorkgroupStorageSize >= tileRows * 2048 &&
+    limits.maxStorageBufferBindingSize >= largest && limits.maxBufferSize >= largest
 }

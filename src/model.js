@@ -27,27 +27,42 @@ export function sampler(temperature, seed) {
   }
 }
 
-export async function generate(model, { prompt, maxNewTokens = 64, temperature = 0, seed = 42 },
+export async function generate(model, { prompt, maxNewTokens = 64, temperature = 0, seed = 42,
+                                        prefill = 'auto', chunkSize },
                                onToken, signal) {
   const start = performance.now()
   const { forward, tokens, gpu } = model
   if (!prompt?.trim()) throw Error('Enter a prompt')
   const promptIds = tokens.encode(prompt)
+  const tokenizationMs = performance.now() - start
+  if (!['auto', 'serial', 'batch'].includes(prefill)) throw Error('Invalid prefill mode')
   if (!Number.isInteger(maxNewTokens) || maxNewTokens < 1 || promptIds.length + maxNewTokens > context)
     throw Error(`Prompt uses ${promptIds.length} tokens. Request at least 1 new token and stay within ${context} total.`)
   const sample = sampler(temperature, seed)
   const decoder = new TextDecoder()
   const ids = []
   let first, last, reason = 'length'
-  let position = 0
+  const batch = model.prefill && prefill === 'batch'
   gpu.dispatches = {}
-  for (const id of promptIds.slice(0, -1)) {
-    if (signal?.aborted) break
-    await forward(id, position++, false)
+  gpu.submissions = 0
+  const prefillStart = performance.now()
+  let position = 0, logits
+  if (batch) {
+    logits = await model.prefill(promptIds, signal, chunkSize)
+    position = promptIds.length
+  } else {
+    for (const id of promptIds) {
+      if (signal?.aborted) break
+      logits = await forward(id, position, position + 1 === promptIds.length)
+      position++
+    }
   }
-  let input = promptIds.at(-1)
+  const prefillMs = performance.now() - prefillStart
+  const prefillSubmissions = gpu.submissions
+  const prefillDispatches = Object.values(gpu.dispatches).reduce((a, b) => a + b, 0)
+  let input
   while (ids.length < maxNewTokens && !signal?.aborted) {
-    const logits = await forward(input, position++, true)
+    if (ids.length) logits = await forward(input, position++, true)
     if (signal?.aborted) break
     input = sample(logits)
     if (tokens.eos.has(input)) { reason = 'eos'; break }
@@ -62,7 +77,8 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
     ...model.info, promptIds, promptTokens: promptIds.length, ids, generated: ids.length,
     reason: signal?.aborted ? 'stopped' : reason, ttftMs: first == null ? null : first - start,
     decodeTokensPerSecond: last > first ? (ids.length - 1) * 1000 / (last - first) : null,
-    dispatches: gpu.dispatches,
+    dispatches: gpu.dispatches, submissions: gpu.submissions, gpuBufferBytes: gpu.bytes,
+    prefill: batch ? 'batch' : 'serial', tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
   }
 }
 
@@ -89,14 +105,14 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   status('Initializing WebGPU')
   const gpu = await connect(api)
   try {
-    const { forward, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status)
+    const { forward, prefill, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status)
     const formats = {}
     for (const { format } of parsed.tensors.values()) formats[format] = (formats[format] ?? 0) + 1
     const info = {
       variant, sha256, formats, context, adapter: gpu.info, weightBytes, weightLayout,
       gpuBufferBytes: gpu.bytes, loadMs: performance.now() - start,
     }
-    return { gpu, forward, tokens, info }
+    return { gpu, forward, prefill, tokens, info }
   } catch (error) {
     gpu.close()
     throw error
