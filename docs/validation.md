@@ -67,7 +67,9 @@ Soku reuses KV between steps. Every sampled vocabulary vector is checked
 for finite logits. Exact ID comparisons require an oracle margin above
 1.0 logit at each of the first three English prefixes.
 
-The two tag fixtures use the oracle's `--tokenize-only` mode. The native
+The single-tag fixture uses the oracle's `--tokenize-only` mode. The
+[prefill suite](prefill.md) also checks greedy decisions for the repeated
+tags and a 480-ID extension with 149 pairs. The native
 CLI and browser both matched all 35 prompt IDs for `What does <tool_call> mean?`,
 including ID 151657. For `"Count these tags:\n" + "<tool_call></tool_call>\n".repeat(64)`,
 both matched all 225 IDs, including adjacent 151657 and 151658. With the

@@ -58,7 +58,7 @@ function native(variant, prompt, ...options) {
 const tagCases = ['toolCall', 'repeatedTags']
 function checkTags(metrics, expected) {
   checkPrompt(metrics, expected)
-  const batch = metrics.promptTokens >= 225 && selectQ4(metrics.adapter)
+  const batch = metrics.promptTokens >= 225
   assert.equal(metrics.prefill, batch ? 'batch' : 'serial')
   if (batch) {
     assert.equal(metrics.prefillSubmissions, Math.ceil(metrics.promptTokens / 32))

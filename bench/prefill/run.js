@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { platform, release } from 'node:os'
 import { build } from 'esbuild'
 import { api } from '../../src/native.js'
@@ -25,16 +26,28 @@ const file = 'models/' + filename('q4_0')
 const name = verify ? 'verify-prefill' : 'prefill'
 const bundle = 'artifacts/' + name + '.mjs'
 await mkdir('artifacts', { recursive: true })
-await build({ entryPoints: ['bench/prefill/workload.js'], bundle: true, format: 'esm', outfile: bundle })
+await build({
+  entryPoints: ['bench/prefill/workload.js'], bundle: true, format: 'esm', outfile: bundle,
+  plugins: [{ name: 'prefill-layout', setup(builder) {
+    builder.onResolve({ filter: /^\.\/qwen\.js$/ }, ({ importer }) => {
+      if (importer === resolve('src/model.js')) return { path: resolve('bench/prefill/prepare.js') }
+    })
+  } }],
+})
 
 async function save(runtime, data) {
   const result = { system, runtime, ...data }
-  await writeFile('artifacts/' + name + '-' + runtime + '.json', JSON.stringify(result) + '\n')
-  console.log(runtime, system.revision, data.config.adapter, data.summary)
+  const layout = data.config.weightLayout
+  await writeFile('artifacts/' + name + '-' + layout + '-' + runtime + '.json', JSON.stringify(result) + '\n')
+  console.log(runtime, layout, system.revision, data.config.adapter, data.summary)
 }
 const { run } = await import('../../' + bundle)
-const native = await run(api, () => readFile(file), verify)
-await save('native', native)
+const layouts = ['gguf', 'split']
+const native = {}
+for (const layout of layouts) {
+  native[layout] = await run(api, () => readFile(file), verify, layout)
+  await save('native', native[layout])
+}
 await withDemo('/', async (browser, url) => {
   system.chrome = browser.version()
   const page = await browser.newPage()
@@ -44,11 +57,13 @@ await withDemo('/', async (browser, url) => {
     route.fulfill({ contentType: 'text/javascript', path: bundle }))
   await page.goto(url)
   await page.setInputFiles('input', file)
-  const chrome = await page.evaluate(async verify => {
-    const { run } = await import('/workload.mjs')
-    const file = document.querySelector('input').files[0]
-    return run(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), verify)
-  }, verify)
-  await save('chrome', chrome)
-  assert.deepEqual(native.config.prompts, chrome.config.prompts)
+  for (const layout of layouts) {
+    const chrome = await page.evaluate(async ({ verify, layout }) => {
+      const { run } = await import('/workload.mjs')
+      const file = document.querySelector('input').files[0]
+      return run(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), verify, layout)
+    }, { verify, layout })
+    await save('chrome', chrome)
+    assert.deepEqual(native[layout].config.prompts, chrome.config.prompts)
+  }
 })
