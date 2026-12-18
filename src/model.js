@@ -1,6 +1,6 @@
 import { hashes } from './artifacts.js'
 import { context, parseGGUF, validate } from './gguf.js'
-import { connect } from './gpu.js'
+import { BatchSetupError, connect } from './gpu.js'
 import { prepare } from './qwen.js'
 import { tokenizer } from './tokenizer.js'
 
@@ -42,18 +42,24 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   const decoder = new TextDecoder()
   const ids = []
   let first, last, reason = 'length'
-  // Split is restricted to the measured Apple Metal signature. Keep
-  // smaller prompts off the lazy compilation path (see docs/prefill.md).
-  const batch = model.prefill && (prefill === 'batch' ||
-    (prefill === 'auto' && model.info.weightLayout === 'split' && promptIds.length >= 225))
+  // Both Q4 layouts expose prefill when the device can run the graph.
+  let batch = model.prefill && (prefill === 'batch' || (prefill === 'auto' && promptIds.length >= 225))
   gpu.dispatches = {}
   gpu.submissions = 0
   const prefillStart = performance.now()
-  let position = 0, logits
+  let position = 0, logits, prefillFallback
   if (batch) {
-    logits = await model.prefill(promptIds, signal, chunkSize)
-    position = promptIds.length
-  } else {
+    try {
+      logits = await model.prefill(promptIds, signal, chunkSize)
+      position = promptIds.length
+    } catch (error) {
+      if (prefill !== 'auto' || !(error instanceof BatchSetupError)) throw error
+      gpu.check()
+      prefillFallback = error.message
+      batch = false
+    }
+  }
+  if (!batch) {
     for (const id of promptIds) {
       if (signal?.aborted) break
       logits = await forward(id, position, position + 1 === promptIds.length)
@@ -81,7 +87,7 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
     reason: signal?.aborted ? 'stopped' : reason, ttftMs: first == null ? null : first - start,
     decodeTokensPerSecond: last > first ? (ids.length - 1) * 1000 / (last - first) : null,
     dispatches: gpu.dispatches, submissions: gpu.submissions, gpuBufferBytes: gpu.bytes,
-    prefill: batch ? 'batch' : 'serial', tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
+    prefill: batch ? 'batch' : 'serial', prefillFallback, tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
   }
 }
 

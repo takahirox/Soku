@@ -1,6 +1,7 @@
 import { generate, load, sampler } from '../../src/model.js'
 import { chunkRows } from '../../src/qwen.js'
 import { vocab } from '../../src/gguf.js'
+import { select } from './prepare.js'
 import oracle from '../../tests/oracle.json' with { type: 'json' }
 
 const prompts = {
@@ -43,6 +44,27 @@ async function stop(model, prefill) {
   }
 }
 
+async function verifyFallback(model, config) {
+  // Leave a different prefix in KV and fail after allocating the slab and
+  // compiling the projections, just before the first gather is bound.
+  await trial(model, config, 'short', 'serial')
+  const { gpu } = model
+  const { kernel, bytes, pipelines } = gpu
+  gpu.kernel = function (label, ...args) {
+    if (label === 'gather.q4_0') throw Error('injected gather failure')
+    return kernel.call(this, label, ...args)
+  }
+  try {
+    const result = await generate(model, { ...settings, prompt: prompts.long }, () => {})
+    check(result.prefill === 'serial' && result.prefillFallback?.includes('injected gather failure') &&
+      result.prefillSubmissions === config.prompts.long.length && !result.dispatches['matmul.q4_0'] &&
+      gpu.bytes === bytes && gpu.pipelines === pipelines, 'Batch setup rollback failed')
+    return result.ids
+  } finally {
+    gpu.kernel = kernel
+  }
+}
+
 async function verifyModel(model, config) {
   const { tokens, forward, prefill } = model
   for (const [ids, chunk] of [[[]], [[1.5]], [[-1]], [[vocab]], [Array(513).fill(0)],
@@ -51,6 +73,7 @@ async function verifyModel(model, config) {
     try { await prefill(ids, undefined, chunk) } catch (e) { rejected = /range|length/.test(e.message) }
     check(rejected, 'Invalid prefill accepted')
   }
+  const fallbackIds = await verifyFallback(model, config)
   const cases = {}
   for (const [name, ids] of Object.entries({ ...config.prompts, japanese: oracle.japanese.promptIds,
     single: [0], max: [...config.prompts.near, ...config.prompts.short.slice(0, 31)] })) {
@@ -90,17 +113,32 @@ async function verifyModel(model, config) {
     }
     cases[name] = { promptTokens: ids.length, predictions, maxAbsoluteError: errors }
   }
-  const stopMs = await stop(model, 'batch')
-  const fresh = await generate(model, { ...settings, prompt: prompts.short, prefill: 'batch' }, () => {})
+  check(String(fallbackIds) === String(cases.long.predictions), 'Fallback decode mismatch')
+  for (const [name, steps] of [['long', oracle.repeatedTags.steps], ['near', oracle.nearSteps]]) {
+    const ids = config.prompts[name]
+    const auto = cases[name].auto = await trial(model, config, name, 'auto')
+    check(String(auto.ids) === String(cases[name].predictions), name + ' automatic decode mismatch')
+    // Feed the reference IDs even after low-margin differences so every
+    // high-margin decision is checked at the exact llama.cpp prefix.
+    let logits = await prefill(ids)
+    for (const [i, [id, margin]] of steps.entries()) {
+      if (i) logits = await forward(steps[i-1][0], ids.length+i-1, true)
+      const predicted = greedy(logits)
+      if (margin > 1) check(predicted === id, name + ' oracle mismatch at ' + i)
+    }
+  }
+  const stopMs = await stop(model, 'auto')
+  const fresh = cases.short.auto = await trial(model, config, 'short', 'auto')
   check(String(fresh.ids) === String(cases.short.predictions), 'Fresh prompt mismatch')
   const japanese = await generate(model, { ...settings, prompt: oracle.japanese.prompt, prefill: 'batch' }, () => {})
   check(japanese.reason === 'eos' && String(japanese.ids) === String(cases.japanese.predictions.slice(0,-1)),
     'EOS generation mismatch')
-  return { config, stopMs, cases, summary: Object.fromEntries(Object.entries(cases)
+  return { config, stopMs, fallbackIds, cases, summary: Object.fromEntries(Object.entries(cases)
     .map(([name, entry]) => [name, entry.maxAbsoluteError])) }
 }
 
-export async function run(api, read, verify) {
+export async function run(api, read, verify, layout) {
+  select(layout)
   let model, config
   async function open() {
     const start = performance.now()
@@ -111,7 +149,8 @@ export async function run(api, read, verify) {
     await model.gpu.device.queue.onSubmittedWorkDone()
     const end = performance.now()
     const { adapter, sha256, weightBytes, weightLayout, context, gpuBufferBytes } = model.info
-    if (!verify) check(adapter.fallback === false && !/swiftshader|llvmpipe|software/i.test(JSON.stringify(adapter)),
+    check(weightLayout === layout, 'Wrong weight layout')
+    check(adapter.fallback === false && !/swiftshader|llvmpipe|software/i.test(JSON.stringify(adapter)),
       'Hardware required')
     const ids = Object.fromEntries(Object.entries(prompts).map(([k, p]) => [k, model.tokens.encode(p)]))
     check(String(ids.short) === String(oracle.q4_0.promptIds) &&
@@ -143,14 +182,15 @@ async function trial(model, config, name, prefill, fixed = false) {
   const totalMs = performance.now() - start
   const { ids, reason, generated, tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
     ttftMs, decodeTokensPerSecond, dispatches, submissions, gpuBufferBytes } = result
-  check(String(result.promptIds) === String(promptIds) && prefill === result.prefill, 'Wrong input or path')
+  const expected = prefill === 'auto' ? (n >= 225 ? 'batch' : 'serial') : prefill
+  check(String(result.promptIds) === String(promptIds) && expected === result.prefill, 'Wrong input or path')
   if (name === 'short') decisions(ids, oracle.q4_0)
-  if (prefill === 'batch') {
+  if (result.prefill === 'batch') {
     const chunks = Math.ceil(n / chunkRows)
     check(prefillSubmissions === chunks && dispatches['matmul.q4_0'] === chunks * 24 * 7 &&
       dispatches['gather.q4_0'] === chunks * 5, 'Unexpected batch graph')
   } else check(prefillSubmissions === n && !dispatches['matmul.q4_0'], 'Unexpected serial graph')
-  return { promptTokens: n, ids, text, reason, generated, tokenizationMs, prefillMs, prefillDispatches,
+  return { promptTokens: n, prefill: result.prefill, ids, text, reason, generated, tokenizationMs, prefillMs, prefillDispatches,
     prefillSubmissions, promptTokensPerSecond: n * 1000 / prefillMs, ttftMs, decodeTokensPerSecond,
     dispatches, submissions, gpuBufferBytes, totalMs }
 }
@@ -174,7 +214,7 @@ function summarize(pairs) {
 async function measure(config, initial, current, open) {
   const firstUse = {}, cases = {}, summary = {}
   let load = initial
-  for (const name of ['short', 'long']) {
+  for (const name of Object.keys(prompts)) {
     firstUse[name] = {}
     for (const mode of ['serial', 'batch']) {
       if (!load) {

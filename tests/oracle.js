@@ -14,9 +14,11 @@ function run(variant, prompt, ...options) {
   if (steps.length) fixture.steps = steps.map(numbers)
   return fixture
 }
+const tags = count => 'Count these tags:\n' + '<tool_call></tool_call>\n'.repeat(count)
 console.log(JSON.stringify({
   revision: 'llama.cpp bb4caa754', q4_0: run('q4_0', english),
   fp16: run('fp16', english), japanese: run('q4_0', japanese),
   toolCall: run('q4_0', 'What does <tool_call> mean?', '--tokenize-only'),
-  repeatedTags: run('q4_0', 'Count these tags:\n' + '<tool_call></tool_call>\n'.repeat(64), '--tokenize-only'),
+  repeatedTags: run('q4_0', tags(64)),
+  nearSteps: run('q4_0', tags(149)).steps,
 }, null, 2))

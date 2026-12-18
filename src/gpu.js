@@ -1,13 +1,21 @@
+// The output shards dispatch up to 32768 groups. RoPE binds five storage
+// buffers and the step uniform. All kernels use at most 64 lanes in X.
+export function supportsCompute(limits) {
+  return limits.maxStorageBuffersPerShaderStage >= 5 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
+    limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeWorkgroupsPerDimension >= 32768 &&
+    limits.maxComputeWorkgroupStorageSize >= 2048
+}
+
+export class BatchSetupError extends Error {}
+
 // The backend owns the device and its allocations for exactly one model.
 export async function connect(api) {
   const adapter = await api?.requestAdapter({ powerPreference: 'high-performance' })
   if (!adapter) throw Error('No WebGPU adapter. Check GPU drivers and use a WebGPU browser on localhost.')
-  const info = adapter.info
+  const info = adapter.info ?? {}
   const device = await adapter.requestDevice({ label: 'Soku' })
   const limits = device.limits
-  if (limits.maxStorageBuffersPerShaderStage < 5 || limits.maxComputeInvocationsPerWorkgroup < 64 ||
-      limits.maxComputeWorkgroupSizeX < 64 || limits.maxComputeWorkgroupsPerDimension < 32768 ||
-      limits.maxComputeWorkgroupStorageSize < 2048) {
+  if (!supportsCompute(limits)) {
     device.destroy()
     throw Error('Insufficient WebGPU compute limits for Soku')
   }
@@ -32,6 +40,38 @@ class Backend {
   }
   check() {
     if (this.error) throw Error(this.error)
+  }
+  // Only the synchronous build is optional. No commands may be submitted
+  // until all error scopes have resolved and the device is still healthy.
+  async setupBatch(build) {
+    const { device, bytes, pipelines } = this
+    const buffers = []
+    const allocate = (...args) => {
+      const buffer = this.buffer(...args)
+      buffers.push(buffer)
+      return buffer
+    }
+    const scopes = ['internal', 'out-of-memory', 'validation']
+    this.pipelines = new Map(pipelines)
+    try {
+      for (const scope of scopes) device.pushErrorScope(scope)
+      let graph, failure
+      try {
+        graph = build(allocate)
+      } catch (error) {
+        failure = error instanceof Error ? error : Error(String(error))
+      }
+      const errors = await Promise.all(scopes.map(() => device.popErrorScope()))
+      this.check()
+      failure ??= errors.find(Boolean)
+      if (failure) throw new BatchSetupError('WebGPU batch setup failed: ' + failure.message, { cause: failure })
+      return graph
+    } catch (error) {
+      for (const buffer of buffers) buffer.destroy()
+      this.bytes = bytes
+      this.pipelines = pipelines
+      throw error
+    }
   }
   buffer(label, size, data, usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC) {
     const { limits } = this.device

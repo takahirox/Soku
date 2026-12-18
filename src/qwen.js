@@ -1,5 +1,6 @@
 import { layers, width, hidden, kv, vocab, context } from './gguf.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
+import { supportsCompute } from './gpu.js'
 import * as wgsl from './kernels.js'
 
 // Even the largest FP16 shard fits in 56 MiB. Shards also keep each
@@ -47,10 +48,10 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
 
   // Bind the same layer graph to one row for decode or a reusable slab for
   // prefill. Only the packed projections round up the dispatch to whole tiles.
-  function graph(rows) {
+  function graph(rows, allocate = gpu.buffer.bind(gpu)) {
     const batch = rows > 1
-    const activation = (name, n) => vector(name, n * rows)
-    const x = gpu.buffer('residual', width * rows * 4, null,
+    const activation = (name, n) => allocate(name, n * rows * 4)
+    const x = allocate('residual', width * rows * 4, null,
       GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
     const norm = activation('normalized', width)
     const q = activation('query', width), k = activation('key', kv), v = activation('value', kv)
@@ -130,15 +131,15 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
   let batch
   async function setupBatch() {
     const start = performance.now()
-    device.pushErrorScope('out-of-memory')
-    device.pushErrorScope('validation')
-    const { x, body } = graph(chunkRows)
-    const ids = gpu.buffer('prompt', chunkRows * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
-    const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
-      (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-    await checkSetup()
+    const result = await gpu.setupBatch(allocate => {
+      const { x, body } = graph(chunkRows, allocate)
+      const ids = allocate('prompt', chunkRows * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+      const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
+        (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
+      return { x, body, ids, gather }
+    })
     gpu.batchSetupMs = performance.now() - start
-    return { x, body, ids, gather }
+    return result
   }
 
   async function prefill(ids, signal, chunk = chunkRows) {
@@ -180,7 +181,9 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
 export const chunkRows = 32
 const validToken = id => Number.isInteger(id) && id >= 0 && id < vocab
 export function supportsBatch(format, limits) {
+  // The serial graph already checked all shared weights and KV buffers.
+  // Its dispatch limit also covers the 32 rows in Y and hidden / 8 in X.
   const largest = chunkRows * hidden * 4
-  return format === 'q4_0' && limits.maxComputeWorkgroupStorageSize >= tileRows * 2048 &&
+  return format === 'q4_0' && supportsCompute(limits) && limits.maxComputeWorkgroupStorageSize >= tileRows * 2048 &&
     limits.maxStorageBufferBindingSize >= largest && limits.maxBufferSize >= largest
 }
