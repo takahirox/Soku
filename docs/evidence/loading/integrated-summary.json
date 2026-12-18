@@ -1,0 +1,1046 @@
+{
+  "first": {
+    "base": {
+      "ready": {
+        "min": 930.3,
+        "median": 969.1,
+        "max": 979.9
+      },
+      "io": {
+        "min": 114.2,
+        "median": 118.9,
+        "max": 134.2
+      },
+      "hash": {
+        "min": 152.5,
+        "median": 159.5,
+        "max": 171.5
+      },
+      "adapter": {
+        "min": 0.4,
+        "median": 0.5,
+        "max": 0.6
+      },
+      "device": {
+        "min": 1,
+        "median": 1,
+        "max": 1.1
+      },
+      "parse": {
+        "min": 76,
+        "median": 113.2,
+        "max": 121.8
+      },
+      "upload": {
+        "min": 133.7,
+        "median": 135,
+        "max": 135.5
+      },
+      "setup": {
+        "min": 57.7,
+        "median": 60.7,
+        "max": 63.5
+      },
+      "ttft": {
+        "min": 108.5,
+        "median": 115.6,
+        "max": 119.1
+      },
+      "generation": {
+        "min": 170.4,
+        "median": 180.5,
+        "max": 184.1
+      },
+      "transferEnd": {
+        "min": 113.9,
+        "median": 118.7,
+        "max": 134.2
+      },
+      "afterDownload": {
+        "min": 810.4,
+        "median": 845.1,
+        "max": 855.2
+      },
+      "write": {
+        "min": 367.7,
+        "median": 375.5,
+        "max": 384.4
+      },
+      "commit": {
+        "min": 634.8,
+        "median": 659.4,
+        "max": 666.5
+      },
+      "pending": 0
+    },
+    "A": {
+      "ready": {
+        "min": 612.1,
+        "median": 619.7,
+        "max": 635.6,
+        "wins": 7,
+        "deltaPct": -36.054
+      },
+      "io": {
+        "min": 97.6,
+        "median": 102.3,
+        "max": 119.7,
+        "wins": 6,
+        "deltaPct": -13.961
+      },
+      "hash": {
+        "min": 151.4,
+        "median": 158.6,
+        "max": 172.5,
+        "wins": 4,
+        "deltaPct": -0.564
+      },
+      "adapter": {
+        "min": 0.9,
+        "median": 3.9,
+        "max": 6.8,
+        "wins": 0,
+        "deltaPct": 680
+      },
+      "device": {
+        "min": 0.3,
+        "median": 0.7,
+        "max": 1,
+        "wins": 6,
+        "deltaPct": -30
+      },
+      "parse": {
+        "min": 112.9,
+        "median": 119.5,
+        "max": 124,
+        "wins": 2,
+        "deltaPct": 5.565
+      },
+      "upload": {
+        "min": 139.5,
+        "median": 142.7,
+        "max": 149,
+        "wins": 0,
+        "deltaPct": 5.704
+      },
+      "setup": {
+        "min": 68,
+        "median": 70.3,
+        "max": 71.1,
+        "wins": 0,
+        "deltaPct": 15.815
+      },
+      "ttft": {
+        "min": 111.1,
+        "median": 113.1,
+        "max": 115.5,
+        "wins": 5,
+        "deltaPct": -2.163
+      },
+      "generation": {
+        "min": 176.7,
+        "median": 179.3,
+        "max": 182.7,
+        "wins": 3,
+        "deltaPct": -0.665
+      },
+      "transferEnd": {
+        "min": 95.5,
+        "median": 117,
+        "max": 137,
+        "wins": 4,
+        "deltaPct": -1.432
+      },
+      "afterDownload": {
+        "min": 482.2,
+        "median": 499.4,
+        "max": 524.2,
+        "wins": 7,
+        "deltaPct": -40.906
+      },
+      "write": {
+        "min": 604.6,
+        "median": 619.2,
+        "max": 623,
+        "wins": 0,
+        "deltaPct": 64.9
+      },
+      "commit": {
+        "min": 890.7,
+        "median": 902.8,
+        "max": 915.6,
+        "wins": 0,
+        "deltaPct": 36.912
+      },
+      "pending": 7
+    },
+    "B": {
+      "ready": {
+        "min": 952,
+        "median": 967.1,
+        "max": 1134.5,
+        "wins": 3,
+        "deltaPct": -0.206
+      },
+      "io": {
+        "min": 110.9,
+        "median": 125.8,
+        "max": 132.1,
+        "wins": 3,
+        "deltaPct": 5.803
+      },
+      "hash": {
+        "min": 160.5,
+        "median": 165.9,
+        "max": 186.7,
+        "wins": 2,
+        "deltaPct": 4.013
+      },
+      "adapter": {
+        "min": 0.3,
+        "median": 0.3,
+        "max": 0.4,
+        "wins": 6,
+        "deltaPct": -40
+      },
+      "device": {
+        "min": 0.2,
+        "median": 0.3,
+        "max": 0.4,
+        "wins": 7,
+        "deltaPct": -70
+      },
+      "parse": {
+        "min": 110.2,
+        "median": 113.3,
+        "max": 136.8,
+        "wins": 4,
+        "deltaPct": 0.088
+      },
+      "upload": {
+        "min": 132.3,
+        "median": 134.8,
+        "max": 155.4,
+        "wins": 4,
+        "deltaPct": -0.148
+      },
+      "setup": {
+        "min": 57.4,
+        "median": 59.4,
+        "max": 65.7,
+        "wins": 4,
+        "deltaPct": -2.142
+      },
+      "ttft": {
+        "min": 111.5,
+        "median": 118.7,
+        "max": 121.6,
+        "wins": 0,
+        "deltaPct": 2.682
+      },
+      "generation": {
+        "min": 176,
+        "median": 184.1,
+        "max": 186.1,
+        "wins": 1,
+        "deltaPct": 1.994
+      },
+      "transferEnd": {
+        "min": 110.9,
+        "median": 125.7,
+        "max": 132.1,
+        "wins": 3,
+        "deltaPct": 5.897
+      },
+      "afterDownload": {
+        "min": 831,
+        "median": 842.5,
+        "max": 1004.3,
+        "wins": 4,
+        "deltaPct": -0.308
+      },
+      "write": {
+        "min": 367.7,
+        "median": 370.9,
+        "max": 459.4,
+        "wins": 3,
+        "deltaPct": -1.225
+      },
+      "commit": {
+        "min": 641.4,
+        "median": 663.5,
+        "max": 776.5,
+        "wins": 3,
+        "deltaPct": 0.622
+      },
+      "pending": 0
+    },
+    "AB": {
+      "ready": {
+        "min": 612.2,
+        "median": 617.2,
+        "max": 651,
+        "wins": 7,
+        "deltaPct": -36.312
+      },
+      "io": {
+        "min": 100.2,
+        "median": 105.6,
+        "max": 121.6,
+        "wins": 6,
+        "deltaPct": -11.186
+      },
+      "hash": {
+        "min": 152.2,
+        "median": 160.1,
+        "max": 186.4,
+        "wins": 5,
+        "deltaPct": 0.376
+      },
+      "adapter": {
+        "min": 0.8,
+        "median": 0.9,
+        "max": 1.1,
+        "wins": 0,
+        "deltaPct": 80
+      },
+      "device": {
+        "min": 0.3,
+        "median": 0.3,
+        "max": 0.4,
+        "wins": 7,
+        "deltaPct": -70
+      },
+      "parse": {
+        "min": 113.2,
+        "median": 118.5,
+        "max": 124.4,
+        "wins": 2,
+        "deltaPct": 4.682
+      },
+      "upload": {
+        "min": 142.2,
+        "median": 144.5,
+        "max": 154.1,
+        "wins": 0,
+        "deltaPct": 7.037
+      },
+      "setup": {
+        "min": 66.9,
+        "median": 68.3,
+        "max": 70.3,
+        "wins": 0,
+        "deltaPct": 12.521
+      },
+      "ttft": {
+        "min": 110.7,
+        "median": 113.9,
+        "max": 115,
+        "wins": 5,
+        "deltaPct": -1.471
+      },
+      "generation": {
+        "min": 176.7,
+        "median": 178.7,
+        "max": 181.5,
+        "wins": 4,
+        "deltaPct": -0.997
+      },
+      "transferEnd": {
+        "min": 115.6,
+        "median": 121.9,
+        "max": 137.6,
+        "wins": 2,
+        "deltaPct": 2.696
+      },
+      "afterDownload": {
+        "min": 480.8,
+        "median": 493.5,
+        "max": 532.5,
+        "wins": 7,
+        "deltaPct": -41.605
+      },
+      "write": {
+        "min": 599.3,
+        "median": 608.4,
+        "max": 650.4,
+        "wins": 0,
+        "deltaPct": 62.024
+      },
+      "commit": {
+        "min": 887.6,
+        "median": 894.8,
+        "max": 955.5,
+        "wins": 0,
+        "deltaPct": 35.699
+      },
+      "pending": 7
+    }
+  },
+  "cached": {
+    "base": {
+      "ready": {
+        "min": 582.1,
+        "median": 602.7,
+        "max": 663
+      },
+      "io": {
+        "min": 149.1,
+        "median": 155,
+        "max": 162
+      },
+      "hash": {
+        "min": 151.5,
+        "median": 160.5,
+        "max": 172.3
+      },
+      "adapter": {
+        "min": 0.7,
+        "median": 0.7,
+        "max": 8.5
+      },
+      "device": {
+        "min": 0.5,
+        "median": 1.2,
+        "max": 1.8
+      },
+      "parse": {
+        "min": 72.4,
+        "median": 76.7,
+        "max": 141.7
+      },
+      "upload": {
+        "min": 132,
+        "median": 136.2,
+        "max": 140.8
+      },
+      "setup": {
+        "min": 56,
+        "median": 58.1,
+        "max": 60.6
+      },
+      "ttft": {
+        "min": 111.6,
+        "median": 116.4,
+        "max": 121.2
+      },
+      "generation": {
+        "min": 173.7,
+        "median": 181.6,
+        "max": 190
+      }
+    },
+    "A": {
+      "ready": {
+        "min": 580.5,
+        "median": 605,
+        "max": 654,
+        "wins": 4,
+        "deltaPct": 0.382
+      },
+      "io": {
+        "min": 138,
+        "median": 141.5,
+        "max": 143.5,
+        "wins": 7,
+        "deltaPct": -8.71
+      },
+      "hash": {
+        "min": 153.8,
+        "median": 160.7,
+        "max": 165.4,
+        "wins": 3,
+        "deltaPct": 0.125
+      },
+      "adapter": {
+        "min": 0.6,
+        "median": 0.8,
+        "max": 5.9,
+        "wins": 3,
+        "deltaPct": 14.286
+      },
+      "device": {
+        "min": 0.2,
+        "median": 1,
+        "max": 1.6,
+        "wins": 4,
+        "deltaPct": -16.667
+      },
+      "parse": {
+        "min": 73.3,
+        "median": 76.4,
+        "max": 144.9,
+        "wins": 3,
+        "deltaPct": -0.391
+      },
+      "upload": {
+        "min": 132.1,
+        "median": 138.2,
+        "max": 139.9,
+        "wins": 5,
+        "deltaPct": 1.468
+      },
+      "setup": {
+        "min": 54.8,
+        "median": 58,
+        "max": 64.1,
+        "wins": 4,
+        "deltaPct": -0.172
+      },
+      "ttft": {
+        "min": 110.3,
+        "median": 115.9,
+        "max": 118.8,
+        "wins": 5,
+        "deltaPct": -0.43
+      },
+      "generation": {
+        "min": 171.6,
+        "median": 180,
+        "max": 183.4,
+        "wins": 5,
+        "deltaPct": -0.881
+      }
+    },
+    "B": {
+      "ready": {
+        "min": 582.1,
+        "median": 613.6,
+        "max": 676.2,
+        "wins": 2,
+        "deltaPct": 1.809
+      },
+      "io": {
+        "min": 146.7,
+        "median": 154.2,
+        "max": 171.9,
+        "wins": 4,
+        "deltaPct": -0.516
+      },
+      "hash": {
+        "min": 153.7,
+        "median": 168.4,
+        "max": 190.6,
+        "wins": 0,
+        "deltaPct": 4.922
+      },
+      "adapter": {
+        "min": 0.1,
+        "median": 0.3,
+        "max": 0.3,
+        "wins": 7,
+        "deltaPct": -57.143
+      },
+      "device": {
+        "min": 0.3,
+        "median": 0.3,
+        "max": 0.4,
+        "wins": 7,
+        "deltaPct": -75
+      },
+      "parse": {
+        "min": 75,
+        "median": 81.2,
+        "max": 141.7,
+        "wins": 3,
+        "deltaPct": 5.867
+      },
+      "upload": {
+        "min": 136.6,
+        "median": 139.1,
+        "max": 152.6,
+        "wins": 1,
+        "deltaPct": 2.129
+      },
+      "setup": {
+        "min": 54.9,
+        "median": 60.9,
+        "max": 63.3,
+        "wins": 1,
+        "deltaPct": 4.819
+      },
+      "ttft": {
+        "min": 109.4,
+        "median": 116.2,
+        "max": 120,
+        "wins": 5,
+        "deltaPct": -0.172
+      },
+      "generation": {
+        "min": 174.4,
+        "median": 179.6,
+        "max": 184,
+        "wins": 5,
+        "deltaPct": -1.101
+      }
+    },
+    "AB": {
+      "ready": {
+        "min": 578,
+        "median": 595.2,
+        "max": 710.9,
+        "wins": 3,
+        "deltaPct": -1.244
+      },
+      "io": {
+        "min": 134.1,
+        "median": 137.3,
+        "max": 139.4,
+        "wins": 7,
+        "deltaPct": -11.419
+      },
+      "hash": {
+        "min": 154.2,
+        "median": 164.2,
+        "max": 190,
+        "wins": 1,
+        "deltaPct": 2.305
+      },
+      "adapter": {
+        "min": 0.9,
+        "median": 1.2,
+        "max": 1.3,
+        "wins": 3,
+        "deltaPct": 71.429
+      },
+      "device": {
+        "min": 0.2,
+        "median": 0.3,
+        "max": 0.4,
+        "wins": 7,
+        "deltaPct": -75
+      },
+      "parse": {
+        "min": 73.3,
+        "median": 75.2,
+        "max": 156.6,
+        "wins": 3,
+        "deltaPct": -1.956
+      },
+      "upload": {
+        "min": 134.6,
+        "median": 136.1,
+        "max": 147,
+        "wins": 4,
+        "deltaPct": -0.073
+      },
+      "setup": {
+        "min": 55.4,
+        "median": 60.3,
+        "max": 64.4,
+        "wins": 3,
+        "deltaPct": 3.787
+      },
+      "ttft": {
+        "min": 110.6,
+        "median": 116.3,
+        "max": 122.1,
+        "wins": 4,
+        "deltaPct": -0.086
+      },
+      "generation": {
+        "min": 172,
+        "median": 180.3,
+        "max": 186,
+        "wins": 4,
+        "deltaPct": -0.716
+      }
+    }
+  },
+  "manual": {
+    "base": {
+      "ready": {
+        "min": 535.9,
+        "median": 598.7,
+        "max": 643.3
+      },
+      "io": {
+        "min": 114.4,
+        "median": 116.9,
+        "max": 119.7
+      },
+      "hash": {
+        "min": 148.7,
+        "median": 161.2,
+        "max": 182.9
+      },
+      "adapter": {
+        "min": 0.5,
+        "median": 2.6,
+        "max": 11.1
+      },
+      "device": {
+        "min": 0.4,
+        "median": 1,
+        "max": 5.9
+      },
+      "parse": {
+        "min": 74.9,
+        "median": 134.2,
+        "max": 139.4
+      },
+      "upload": {
+        "min": 131.3,
+        "median": 133.4,
+        "max": 134.7
+      },
+      "setup": {
+        "min": 56.2,
+        "median": 56.9,
+        "max": 59.3
+      },
+      "ttft": {
+        "min": 109.2,
+        "median": 116.2,
+        "max": 120.5
+      },
+      "generation": {
+        "min": 170.9,
+        "median": 180.8,
+        "max": 184.9
+      }
+    },
+    "A": {
+      "ready": {
+        "min": 538.5,
+        "median": 594.5,
+        "max": 626.8,
+        "wins": 4,
+        "deltaPct": -0.702
+      },
+      "io": {
+        "min": 113.6,
+        "median": 116.2,
+        "max": 117.5,
+        "wins": 5,
+        "deltaPct": -0.599
+      },
+      "hash": {
+        "min": 152.1,
+        "median": 162.6,
+        "max": 171.3,
+        "wins": 5,
+        "deltaPct": 0.868
+      },
+      "adapter": {
+        "min": 0.5,
+        "median": 3.6,
+        "max": 9.3,
+        "wins": 3,
+        "deltaPct": 38.462
+      },
+      "device": {
+        "min": 0.2,
+        "median": 0.8,
+        "max": 5.6,
+        "wins": 6,
+        "deltaPct": -20
+      },
+      "parse": {
+        "min": 74.2,
+        "median": 134.8,
+        "max": 140,
+        "wins": 3,
+        "deltaPct": 0.447
+      },
+      "upload": {
+        "min": 130.1,
+        "median": 133.8,
+        "max": 135.7,
+        "wins": 2,
+        "deltaPct": 0.3
+      },
+      "setup": {
+        "min": 56.2,
+        "median": 58.1,
+        "max": 59.8,
+        "wins": 4,
+        "deltaPct": 2.109
+      },
+      "ttft": {
+        "min": 110.9,
+        "median": 116.5,
+        "max": 117.3,
+        "wins": 4,
+        "deltaPct": 0.258
+      },
+      "generation": {
+        "min": 176.5,
+        "median": 181.1,
+        "max": 182.5,
+        "wins": 4,
+        "deltaPct": 0.166
+      }
+    },
+    "B": {
+      "ready": {
+        "min": 543.1,
+        "median": 604.6,
+        "max": 623.7,
+        "wins": 3,
+        "deltaPct": 0.985
+      },
+      "io": {
+        "min": 115.2,
+        "median": 117.2,
+        "max": 122.4,
+        "wins": 3,
+        "deltaPct": 0.257
+      },
+      "hash": {
+        "min": 157.5,
+        "median": 164.2,
+        "max": 186.6,
+        "wins": 3,
+        "deltaPct": 1.861
+      },
+      "adapter": {
+        "min": 0.2,
+        "median": 0.3,
+        "max": 0.7,
+        "wins": 6,
+        "deltaPct": -88.462
+      },
+      "device": {
+        "min": 0.2,
+        "median": 0.3,
+        "max": 1.2,
+        "wins": 6,
+        "deltaPct": -70
+      },
+      "parse": {
+        "min": 74.7,
+        "median": 88.3,
+        "max": 135.4,
+        "wins": 6,
+        "deltaPct": -34.203
+      },
+      "upload": {
+        "min": 134.9,
+        "median": 144.8,
+        "max": 151,
+        "wins": 0,
+        "deltaPct": 8.546
+      },
+      "setup": {
+        "min": 56.8,
+        "median": 57.3,
+        "max": 66,
+        "wins": 4,
+        "deltaPct": 0.703
+      },
+      "ttft": {
+        "min": 108.9,
+        "median": 117.4,
+        "max": 120.9,
+        "wins": 3,
+        "deltaPct": 1.033
+      },
+      "generation": {
+        "min": 171.5,
+        "median": 182.4,
+        "max": 186.1,
+        "wins": 3,
+        "deltaPct": 0.885
+      }
+    },
+    "AB": {
+      "ready": {
+        "min": 534.5,
+        "median": 603.5,
+        "max": 634.7,
+        "wins": 4,
+        "deltaPct": 0.802
+      },
+      "io": {
+        "min": 115.7,
+        "median": 116.8,
+        "max": 123.9,
+        "wins": 3,
+        "deltaPct": -0.086
+      },
+      "hash": {
+        "min": 151.1,
+        "median": 161,
+        "max": 175.4,
+        "wins": 3,
+        "deltaPct": -0.124
+      },
+      "adapter": {
+        "min": 0.2,
+        "median": 0.2,
+        "max": 0.3,
+        "wins": 7,
+        "deltaPct": -92.308
+      },
+      "device": {
+        "min": 0.3,
+        "median": 0.3,
+        "max": 1.1,
+        "wins": 7,
+        "deltaPct": -70
+      },
+      "parse": {
+        "min": 74.5,
+        "median": 135.6,
+        "max": 141.8,
+        "wins": 3,
+        "deltaPct": 1.043
+      },
+      "upload": {
+        "min": 133.7,
+        "median": 137.5,
+        "max": 148.6,
+        "wins": 1,
+        "deltaPct": 3.073
+      },
+      "setup": {
+        "min": 56.7,
+        "median": 58,
+        "max": 58.8,
+        "wins": 4,
+        "deltaPct": 1.933
+      },
+      "ttft": {
+        "min": 114.2,
+        "median": 119.2,
+        "max": 119.8,
+        "wins": 3,
+        "deltaPct": 2.582
+      },
+      "generation": {
+        "min": 176.6,
+        "median": 183.6,
+        "max": 184.6,
+        "wins": 3,
+        "deltaPct": 1.549
+      }
+    }
+  },
+  "native": {
+    "base": {
+      "ready": {
+        "min": 382.958,
+        "median": 390.758,
+        "max": 419.684
+      },
+      "io": {
+        "min": 29.427,
+        "median": 32.712,
+        "max": 34.618
+      },
+      "hash": {
+        "min": 132.242,
+        "median": 137.554,
+        "max": 159.554
+      },
+      "adapter": {
+        "min": 0.044,
+        "median": 0.045,
+        "max": 0.057
+      },
+      "device": {
+        "min": 0.279,
+        "median": 0.289,
+        "max": 0.339
+      },
+      "parse": {
+        "min": 85.198,
+        "median": 86.466,
+        "max": 93.249
+      },
+      "upload": {
+        "min": 123.718,
+        "median": 126.814,
+        "max": 131.997
+      },
+      "setup": {
+        "min": 6.555,
+        "median": 6.742,
+        "max": 6.925
+      },
+      "ttft": {
+        "min": 109.235,
+        "median": 112.201,
+        "max": 113.734
+      },
+      "generation": {
+        "min": 171.699,
+        "median": 174.012,
+        "max": 175.808
+      }
+    },
+    "B": {
+      "ready": {
+        "min": 383.129,
+        "median": 389.206,
+        "max": 410.568,
+        "wins": 2,
+        "deltaPct": -0.397
+      },
+      "io": {
+        "min": 29.985,
+        "median": 32.09,
+        "max": 34.684,
+        "wins": 5,
+        "deltaPct": -1.901
+      },
+      "hash": {
+        "min": 135.042,
+        "median": 136.203,
+        "max": 155.891,
+        "wins": 2,
+        "deltaPct": -0.982
+      },
+      "adapter": {
+        "min": 0.07,
+        "median": 0.094,
+        "max": 0.101,
+        "wins": 0,
+        "deltaPct": 108.889
+      },
+      "device": {
+        "min": 0.169,
+        "median": 0.229,
+        "max": 0.237,
+        "wins": 7,
+        "deltaPct": -20.761
+      },
+      "parse": {
+        "min": 86.852,
+        "median": 87.815,
+        "max": 98.879,
+        "wins": 0,
+        "deltaPct": 1.56
+      },
+      "upload": {
+        "min": 120.244,
+        "median": 126.309,
+        "max": 126.949,
+        "wins": 5,
+        "deltaPct": -0.398
+      },
+      "setup": {
+        "min": 6.57,
+        "median": 6.684,
+        "max": 6.782,
+        "wins": 6,
+        "deltaPct": -0.86
+      },
+      "ttft": {
+        "min": 109.453,
+        "median": 111.21,
+        "max": 115.076,
+        "wins": 2,
+        "deltaPct": -0.883
+      },
+      "generation": {
+        "min": 170.836,
+        "median": 174.038,
+        "max": 178.778,
+        "wins": 2,
+        "deltaPct": 0.015
+      }
+    }
+  }
+}

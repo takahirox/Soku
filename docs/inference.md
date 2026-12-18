@@ -54,6 +54,24 @@ Eight lanes now read a 64-channel slice with one packed word per lane.
 The Q8 head and F16/F32 tensors retain their GGUF bytes. Downloads,
 verification, manual inputs and browser cache entries still use GGUF.
 
+## Browser loading
+
+[The cache coordinator](../web/checkpoint.js) takes an exclusive Web Lock
+named for the pinned OPFS file. Reads, retries and clearing wait for
+pending persistence across tabs. An explicit load with inaccessible
+storage can still run from memory. Only a verified download starts a save.
+The writer streams views of the same GGUF into a temporary entry, closes
+it, checks its size and moves it to the established name. The UI reports
+success only after publication. A page hide signals cancellation and the
+next lock holder removes abandoned staging data. Committed files undergo
+the usual size and SHA-256 checks on every load.
+
+The caller gets the model once the ordinary loader finishes GPU setup.
+The lock holder awaits the save independently and reports failure without
+invalidating inference. A new selection ignores older notices. Device
+creation still follows validation in both runtimes. See the
+[loading experiment](loading.md) for the measured tradeoff.
+
 ## Execution
 
 1. [The tokenizer](../src/tokenizer.js) implements the pinned template's
