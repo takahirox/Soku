@@ -192,7 +192,8 @@ async function trial(model, config, name, prefill, fixed = false) {
   } else check(prefillSubmissions === n && !dispatches['matmul.q4_0'], 'Unexpected serial graph')
   return { promptTokens: n, prefill: result.prefill, ids, text, reason, generated, tokenizationMs, prefillMs, prefillDispatches,
     prefillSubmissions, promptTokensPerSecond: n * 1000 / prefillMs, ttftMs, decodeTokensPerSecond,
-    dispatches, submissions, gpuBufferBytes, totalMs }
+    // Direct oracle calls after a trial keep incrementing the live counters.
+    dispatches: { ...dispatches }, submissions, gpuBufferBytes, totalMs }
 }
 
 function summarize(pairs) {
