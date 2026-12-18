@@ -143,7 +143,7 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
 
   async function prefill(ids, signal, chunk = chunkRows) {
     if (!Number.isInteger(chunk) || chunk < 1 || chunk > chunkRows ||
-        !ids.length || ids.length > context) throw Error('Invalid prefill length or chunk size')
+        !Number.isInteger(ids?.length) || ids.length < 1 || ids.length > context) throw Error('Invalid prefill length or chunk size')
     for (const id of ids) if (!validToken(id)) throw Error('Token out of range')
     if (signal?.aborted) return
     gpu.check()

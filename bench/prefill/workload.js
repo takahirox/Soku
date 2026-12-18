@@ -51,7 +51,6 @@ async function verifyModel(model, config) {
     try { await prefill(ids, undefined, chunk) } catch (e) { rejected = /range|length/.test(e.message) }
     check(rejected, 'Invalid prefill accepted')
   }
-  const stopMs = await stop(model, 'batch')
   const cases = {}
   for (const [name, ids] of Object.entries({ ...config.prompts, japanese: oracle.japanese.promptIds,
     single: [0], max: [...config.prompts.near, ...config.prompts.short.slice(0, 31)] })) {
@@ -91,6 +90,7 @@ async function verifyModel(model, config) {
     }
     cases[name] = { promptTokens: ids.length, predictions, maxAbsoluteError: errors }
   }
+  const stopMs = await stop(model, 'batch')
   const fresh = await generate(model, { ...settings, prompt: prompts.short, prefill: 'batch' }, () => {})
   check(String(fresh.ids) === String(cases.short.predictions), 'Fresh prompt mismatch')
   const japanese = await generate(model, { ...settings, prompt: oracle.japanese.prompt, prefill: 'batch' }, () => {})

@@ -103,6 +103,9 @@ and verify cached reuse and no requests during generation.
   with Chrome installed for native and browser integration and benchmarks.
 - With the official Q4 checkpoint, run `npm run test:layout` for exact
   unpacking and `npm run bench:layout` for the [hardware comparison](docs/layout.md).
+- Run `npm run test:prefill` with Q4 to compare final logits and cached decode
+  on Dawn and Chrome. Run `npm run bench:prefill` on hardware to repeat the
+  [paired prefill measurements](docs/prefill.md).
 - See [architecture and limitations](docs/inference.md) and
   [verification and baseline measurements](docs/validation.md).
 

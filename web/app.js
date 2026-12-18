@@ -123,6 +123,7 @@ document.querySelector('form').onsubmit = async event => {
       $('output').append(text)
       $('count').textContent = count
     }, controller.signal)
+    $('memory').textContent = result.gpuBufferBytes.toLocaleString()
     $('first').textContent = result.ttftMs == null ? '—' : Math.round(result.ttftMs) + ' ms'
     $('rate').textContent = result.decodeTokensPerSecond?.toFixed(1) ?? '—'
     status(`${result.reason === 'stopped' ? 'Stopped' : 'Done'} · ${result.promptTokens} prompt tokens`)

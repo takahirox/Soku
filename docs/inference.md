@@ -91,8 +91,10 @@ creation still follows validation in both runtimes. See the
    through the current position with scaled, max-shifted softmax. Output
    projection adds to the residual. A second RMSNorm feeds a SwiGLU gate
    and up projection, then a down projection with residual addition.
-4. [Generation](../src/model.js) prefills one token at a time, skipping the
-   final norm and vocabulary projection until a prediction is needed.
+4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
+   Q4 prompts of at least 225 IDs on the measured split-layout adapter
+   class. Other prompts use serial prefill. Both paths run the final norm
+   and vocabulary projection only at the last prompt position.
    Each subsequent step uses the newest ID and previously written KV.
    Only logits cross back for a finite-value check and greedy or seeded
    softmax sampling. Generation ends at the requested limit, cancellation,
@@ -105,11 +107,11 @@ creation still follows validation in both runtimes. See the
   A new prompt overwrites cache entries from zero before reading them.
   Each layer reserves two 512 × 128 f32 buffers, totaling 12 MiB across
   the model. Stop takes effect between submissions, with up to eight
-  prefill steps queued at once.
+  serial prefill steps or one 32-token chunk queued at once.
 - Matrices split at 32,768 rows, so each binding is at most 56 MiB.
   Soku checks compute and buffer limits and reports setup or device errors.
   Available device memory can still limit loading. The browser target is Q4.
-- Serial prefill, full vocabulary readback and synchronous pipeline creation
+- Full vocabulary readback and synchronous pipeline creation
   favor simplicity. File reading, hashing and GPU upload can temporarily
   require several copies of the file. Measurements depend on the adapter,
   browser timing resolution, shader cache and system load.

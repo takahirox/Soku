@@ -42,7 +42,10 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   const decoder = new TextDecoder()
   const ids = []
   let first, last, reason = 'length'
-  const batch = model.prefill && prefill === 'batch'
+  // Split is restricted to the measured Apple Metal signature. Keep
+  // smaller prompts off the lazy compilation path (see docs/prefill.md).
+  const batch = model.prefill && (prefill === 'batch' ||
+    (prefill === 'auto' && model.info.weightLayout === 'split' && promptIds.length >= 225))
   gpu.dispatches = {}
   gpu.submissions = 0
   const prefillStart = performance.now()

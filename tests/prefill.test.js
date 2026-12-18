@@ -49,3 +49,17 @@ test('invalid budget or mode never starts prefill', async () => {
     await assert.rejects(generate(model, { prompt: 'x', prefill: 'batch', ...options }), /512|mode/)
   assert.deepEqual(model.calls, [])
 })
+
+test('automatic prefill keeps short prompts, unknown GPUs and forced serial runs on the control', async () => {
+  for (const [length, weightLayout, prefill, expected] of [
+    [224, 'split', 'auto', 'serial'], [225, 'split', 'auto', 'batch'],
+    [225, 'gguf', 'auto', 'serial'], [225, 'split', 'serial', 'serial'],
+  ]) {
+    const model = mock(length)
+    model.info.weightLayout = weightLayout
+    model.prefill = async () => [0, 1, 0]
+    const result = await generate(model, { prompt: 'x', prefill, maxNewTokens: 1 }, () => {})
+    assert.equal(result.prefill, expected)
+    assert.equal(model.calls.length, expected === 'serial' ? length : 0)
+  }
+})
