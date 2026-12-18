@@ -23,6 +23,7 @@ class Backend {
   bytes = 0
   pipelines = new Map()
   dispatches = {}
+  submissions = 0
   constructor(device, info) {
     this.device = device
     this.info = info
@@ -57,12 +58,16 @@ class Backend {
       label, layout: pipeline.getBindGroupLayout(0),
       entries: bindings.map((b, binding) => ({ binding, resource: b.buffer ? b : { buffer: b } })),
     })
-    return pass => {
+    return (pass, rows = 1) => {
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, bindGroup)
-      pass.dispatchWorkgroups(groups)
+      pass.dispatchWorkgroups(groups, rows)
       this.dispatches[label] = (this.dispatches[label] ?? 0) + 1
     }
+  }
+  submit(encoder) {
+    this.device.queue.submit([encoder.finish()])
+    this.submissions++
   }
   staging(size) {
     return this.buffer('readback', size, null, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)

@@ -6,6 +6,9 @@ import { api } from '../src/native.js'
 import { connect } from '../src/gpu.js'
 import { parseGGUF, validate } from '../src/gguf.js'
 import * as original from '../src/kernels.js'
+import { prepare } from '../src/qwen.js'
+import { sampler } from '../src/model.js'
+import oracle from '../tests/oracle.json' with { type: 'json' }
 import { splitQ4, split } from '../src/q4.js'
 
 const bytes = await readFile('models/' + filename('q4_0'))
@@ -76,4 +79,30 @@ try {
   console.log('PASS exact bytes and GPU unpack', { matrices, shards, weights })
 } finally {
   gpu.close()
+}
+
+// Exercise the unmodified GGUF storage on hardware that normally repacks.
+const originalGpu = await connect(api)
+try {
+  const model = await prepare(originalGpu, parsed.tensors, () => {}, null)
+  assert.equal(model.weightLayout, 'gguf')
+  assert.equal(model.weightBytes, 422782464)
+  if (model.prefill) {
+    const ids = oracle.q4_0.promptIds
+    let serial
+    for (const [i, id] of ids.entries()) serial = await model.forward(id, i, i === ids.length - 1)
+    const batched = await model.prefill(ids)
+    const greedy = sampler(0, 42)
+    assert.equal(greedy(serial), oracle.q4_0.steps[0][0])
+    assert.equal(greedy(batched), greedy(serial))
+    let max = 0
+    for (const [i, ref] of serial.entries()) {
+      const delta = Math.abs(ref - batched[i])
+      assert.ok(delta <= 2e-4 * (1 + Math.abs(ref)), 'GGUF prefill logit ' + i)
+      max = Math.max(max, delta)
+    }
+    console.log('PASS original GGUF prefill max absolute error', max)
+  }
+} finally {
+  originalGpu.close()
 }

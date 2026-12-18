@@ -25,6 +25,7 @@ function check(metrics, variant, expected) {
   assert.equal(metrics.sha256, hashes[variant])
   assert.equal(metrics.context, 512)
   assert.equal(metrics.weightLayout, variant === 'q4_0' && selectQ4(metrics.adapter) ? 'split' : 'gguf')
+  assert.equal(metrics.prefill, 'serial')
   assert.equal(metrics.generated, 16)
   assert.equal(metrics.ids.length, 16)
   assert.equal(metrics.reason, 'length')
@@ -57,6 +58,12 @@ function native(variant, prompt, ...options) {
 const tagCases = ['toolCall', 'repeatedTags']
 function checkTags(metrics, expected) {
   checkPrompt(metrics, expected)
+  const batch = metrics.promptTokens >= 225 && selectQ4(metrics.adapter)
+  assert.equal(metrics.prefill, batch ? 'batch' : 'serial')
+  if (batch) {
+    assert.equal(metrics.prefillSubmissions, Math.ceil(metrics.promptTokens / 32))
+    assert.equal(metrics.dispatches['matmul.q4_0'], metrics.prefillSubmissions * 24 * 7)
+  }
   assert.ok(metrics.generated > 0 && metrics.generated <= 64)
   assert.ok(metrics.reason === 'eos' || (metrics.reason === 'length' && metrics.generated === 64))
 }
@@ -240,8 +247,30 @@ async function e2e(browser, url) {
   for (const name of tagCases) {
     const metrics = await run(oracle[name].prompt, 64)
     checkTags(metrics, oracle[name])
+    assert.equal(await page.textContent('#memory'), await page.evaluate(n => n.toLocaleString(), metrics.gpuBufferBytes))
     report.browser[name] = metrics
   }
+  // Stop in flight, before the first sample. Use the UI handler even when
+  // the whole prompt finishes faster than a Playwright click round trip.
+  await page.fill('#prompt', oracle.repeatedTags.prompt)
+  await page.fill('#max', '16')
+  const index = await page.evaluate(() => {
+    const submit = GPUQueue.prototype.submit
+    GPUQueue.prototype.submit = function (...args) {
+      submit.apply(this, args)
+      GPUQueue.prototype.submit = submit
+      document.querySelector('#stop').click()
+    }
+    return window.results.length
+  })
+  await page.click('#run')
+  await page.waitForFunction(i => window.results.length > i, index)
+  const interrupted = await page.evaluate(i => window.results[i], index)
+  assert.equal(interrupted.reason, 'stopped')
+  assert.equal(interrupted.submissions, 1)
+  assert.equal(interrupted.generated, 0)
+  assert.equal(await page.textContent('#output'), '')
+  report.browser.interrupted = interrupted
   const reset = await run(oracle.q4_0.prompt, 16)
   assert.deepEqual(reset.ids, english.ids)
   assert.equal(reset.text, english.text)

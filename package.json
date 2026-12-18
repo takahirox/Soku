@@ -16,7 +16,9 @@
     "test:layout": "node bench/verify.js",
     "bench:layout": "node bench/run.js",
     "bench:loading": "node bench/loading/run.js",
-    "test:loading": "node tests/loading.js"
+    "test:loading": "node tests/loading.js",
+    "test:prefill": "node bench/prefill/run.js --verify",
+    "bench:prefill": "node bench/prefill/run.js"
   },
   "dependencies": {
     "webgpu": "0.6.2"

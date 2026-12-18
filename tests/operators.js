@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { api } from '../src/native.js'
 import { connect } from '../src/gpu.js'
-import { split } from '../src/q4.js'
+import { split, tileRows } from '../src/q4.js'
 import { control } from '../bench/control.js'
 import * as wgsl from '../src/kernels.js'
 
@@ -30,11 +30,12 @@ async function compare(name, passes, buffer, expected, tolerance = 2e-4) {
   let max = 0
   for (let i = 0; i < actual.length; i++) {
     const delta = Math.abs(actual[i] - expected[i])
-    assert.ok(delta <= tolerance * (1 + Math.abs(expected[i])),
+    assert.ok(Number.isFinite(actual[i]) && Number.isFinite(expected[i]) && delta <= tolerance * (1 + Math.abs(expected[i])),
       `${name}[${i}]: GPU ${actual[i]} vs reference ${expected[i]}`)
     max = Math.max(max, delta)
   }
-  console.log(name, 'max absolute error', max)
+  if (name) console.log(name, 'max absolute error', max)
+  return actual
 }
 
 function dot(a, b) {
@@ -143,10 +144,10 @@ function rope(x, t) {
 }
 
 // Recompute the entire prefix from raw K/V every time, without a cache.
-function uncached(t) {
-  const q = rope(query(t), t)
-  const keys = Array.from({ length: t + 1 }, (_, j) => rope(key(j), j))
-  const values = keys.map((_, j) => value(j))
+function uncached(t, final = t) {
+  const q = rope(query(final), t)
+  const keys = Array.from({ length: t + 1 }, (_, j) => rope(key(j === t ? final : j), j))
+  const values = keys.map((_, j) => value(j === t ? final : j))
   const out = new Float32Array(896)
   for (let h = 0; h < 14; h++) {
     const offset = h < 7 ? 0 : 64
@@ -188,10 +189,90 @@ async function cached() {
   ], y, uncached(t))
 }
 
+async function batched() {
+  const rows = 7, padded = 8, n = 896
+  const times = (run, count = rows) => pass => run(pass, count)
+  const ids = new Uint32Array([64, 63, 3, 127, 0, 98, 16])
+  const w = matrix('q4_0', 13, n), other = matrix('q4_0', 8, n)
+  const samples = vector(n * padded, i => Math.cos(i * 0.021) / 8)
+  const bias = vector(64, i => Math.sin(i))
+  const residual = vector(64 * padded, i => Math.cos(i))
+  for (const layout of [control, split]) {
+    const label = layout.pack ? 'split' : 'gguf'
+    const packed = m => layout.pack ? input(layout.pack(m.bytes)) : m.buffer
+    const out = output(n * rows), tokens = input(ids)
+    await compare(label + ' gather', [w, other].map((m, i) =>
+      times(kernel(layout.gather(n, 64 * i, 64), [tokens, packed(m), out], n / 64))),
+    out, vector(n * rows, i => {
+      const id = ids[Math.floor(i / n)]
+      return (id < 64 ? w : other).values[(id % 64) * n + i % n]
+    }), 0)
+    for (const mode of ['write', 'bias', 'add']) {
+      const y = input(residual)
+      const args = [input(samples), packed(w), y]
+      if (mode === 'bias') args.push(input(bias))
+      const expected = residual.slice()
+      for (let r = 0; r < padded; r++) {
+        const dot = w.multiply(samples.subarray(r*n, (r+1)*n))
+        expected.set(dot.map((v, i) => v + (mode === 'bias' ? bias[i] :
+          mode === 'add' ? residual[r*64+i] : 0)), r*64)
+      }
+      await compare(label + ' tiled ' + mode, [
+        times(kernel(layout.matmul(n, mode), args, 8), Math.ceil(rows / tileRows)),
+      ], y, expected)
+    }
+  }
+  const scale = vector(n, i => i / n)
+  const normalized = output(n * rows)
+  const expected = new Float32Array(n * rows)
+  for (let r = 0; r < rows; r++) {
+    const x = samples.subarray(r*n, (r+1)*n)
+    const rms = Math.sqrt(dot(x, x) / n + 1e-6)
+    expected.set(x.map((v, i) => v * scale[i] / rms), r*n)
+  }
+  await compare('batch RMS', [times(kernel(wgsl.rms, [input(samples), input(scale), normalized], 1))],
+    normalized, expected)
+  await compare('batch SwiGLU', [times(kernel(wgsl.swiglu, [normalized, input(samples)], n / 64))],
+    normalized, expected.map((v, i) => v * samples[i] / (1 + Math.exp(-v))))
+}
+
+async function causal() {
+  const keys = input(vector(512*128, () => 37)), values = input(vector(512*128, () => 23))
+  // Reuse the same cache across chunks. Only perturb the final token, then
+  // require bit-identical results for every earlier query in that chunk.
+  async function chunk(start, count, perturb = false) {
+    position(start)
+    const stack = (fn, size) => {
+      const data = new Float32Array(count * size)
+      for (let i = 0; i < count; i++) {
+        const t = start + i
+        data.set(fn(t + (perturb && i === count-1 ? 1 : 0), t), i * size)
+      }
+      return data
+    }
+    const q = input(stack(query, 896)), k = input(stack(key, 128)), v = input(stack(value, 128))
+    const y = output(count * 896)
+    await compare('batch RoPE at ' + start, [
+      pass => kernel(wgsl.rotate, [uniform, q, k, v, keys, values], 14)(pass, count),
+    ], q, stack((i, t) => rope(query(i), t), 896))
+    const expected = stack((i, t) => uncached(t, i), 896)
+    return compare('batch GQA at ' + start, [
+      pass => kernel(wgsl.attention, [uniform, q, keys, values, y], 14)(pass, count),
+    ], y, expected)
+  }
+  await chunk(0, 1)
+  const original = await chunk(1, 5)
+  const changed = await chunk(1, 5, true)
+  assert.deepEqual(original.slice(0, -896), changed.slice(0, -896))
+  assert.notDeepEqual(original.slice(-896), changed.slice(-896))
+}
+
 try {
   position(0)
   await projections()
   await cached()
+  await batched()
+  await causal()
 } finally {
   gpu.close()
 }
