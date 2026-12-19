@@ -1,5 +1,6 @@
 import { layers, width, hidden, kv, vocab, context } from './gguf.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
+import { outputKernels } from './q8.js'
 import { supportsCompute, SetupError } from './gpu.js'
 import { greedyOutput } from './greedy.js'
 import * as wgsl from './kernels.js'
@@ -8,7 +9,7 @@ import * as wgsl from './kernels.js'
 // one-workgroup-per-row dispatch within WebGPU's 65535 group limit.
 const rowsPerShard = 32768
 
-export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8 = null) {
+export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8) {
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -63,8 +64,8 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8 
     function normalize(list, name) {
       list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
     }
-    function project(list, name, input, output, mode = 'write') {
-      const { n, format, parts, layout } = weights.get(name + '.weight')
+    function project(list, name, input, output, mode = 'write', override) {
+      const { n, format, parts, layout = override } = weights.get(name + '.weight')
       for (const { buffer, first, count } of parts) {
         const bindings = [input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]
         if (mode === 'bias') bindings.push(single(name + '.bias'))
@@ -94,13 +95,16 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8 
       body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
       project(body, prefix + 'ffn_down', gate, x, 'add')
     }
-    if (!batch) {
-      normalize(head, 'output_norm')
-      project(head, 'output', norm, logits)
+    if (!batch) normalize(head, 'output_norm')
+    function buildOutput(layout) {
+      const runs = []
+      project(runs, 'output', norm, logits, 'write', layout)
+      return runs
     }
-    return { x, body, head }
+    return { x, body, head, buildOutput }
   }
-  const { x, body, head } = graph(1)
+  const { x, body, head, buildOutput } = graph(1)
+  head.push(...await outputKernels(gpu, weights.get('output.weight'), buildOutput))
   const embed = table.parts.map(({ buffer }) => gpu.kernel('embedding.' + table.format,
     table.layout ? table.layout.embedding(width) : wgsl.embedding(table.format, width),
     [step, buffer, x], width / 64))

@@ -114,6 +114,8 @@ and verify cached reuse and no requests during generation.
 - Run `npm run test:decode` with both checkpoints to compare GPU and CPU
   greedy selection in Chrome and Dawn. Run `npm run bench:decode` on
   hardware to repeat the [paired decode experiment](docs/decode.md).
+- With Q4, run `npm run test:q8` for the output projection and
+  `npm run bench:q8` for the [paired kernel and layout comparison](docs/q8.md).
 - See [architecture and limitations](docs/inference.md) and
   [verification and baseline measurements](docs/validation.md).
 

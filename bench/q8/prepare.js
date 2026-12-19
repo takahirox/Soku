@@ -24,7 +24,7 @@ export async function prepare(gpu, tensors, status) {
       return result
     } }
   }
-  const q8 = arm === 'A' ? null : layout(arm === 'C')
+  const q8 = arm === 'C' ? layout(true) : arm === 'A' ? null : undefined
   const weights = q4 === 'split' ? split : null
   const { kernel } = gpu
   const shards = []
@@ -35,7 +35,7 @@ export async function prepare(gpu, tensors, status) {
       shards.push(bindings)
       const { offset, size } = bindings[2]
       check(bindings[1].label === 'output.weight' && offset === (shards.length - 1) * 32768 * 4 &&
-        size === (shards.length === 5 ? 20864 : 32768) * 4 && groups * (q8?.rows ?? 1) === size / 4,
+        size === (shards.length === 5 ? 20864 : 32768) * 4 && groups * (arm === 'A' ? 1 : 8) === size / 4,
       'Q8 projection mismatch')
     }
     return run
@@ -43,6 +43,7 @@ export async function prepare(gpu, tensors, status) {
   const start = performance.now()
   let compiled
   try {
+    // B uses the production default. Group counts above detect a silent fallback.
     const model = await original(gpu, tensors, message => {
       if (message === 'Compiling WebGPU kernels') compiled = performance.now()
       status(message)
@@ -51,7 +52,7 @@ export async function prepare(gpu, tensors, status) {
     stats.uploadMs = compiled - start - stats.q4RepackMs - stats.repackMs
     check(shards.length === 5 && compiled, 'Missing Q8 output')
     stats.prepareAlternate = () => {
-      if (!q8) return
+      if (arm === 'A') return
       const other = layout(arm === 'C', 16)
       for (const bindings of shards)
         stats.alternate.push(gpu.kernel('alternate', other.matvec(896), bindings, bindings[2].size / 4 / other.rows))

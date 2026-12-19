@@ -54,6 +54,25 @@ Eight lanes now read a 64-channel slice with one packed word per lane.
 The Q8 head and F16/F32 tensors retain their GGUF bytes. Downloads,
 verification, manual inputs and browser cache entries still use GGUF.
 
+## Q8 output projection
+
+The [Q8 kernel](../src/q8.js) uses eight lanes per vocabulary row and
+eight rows per workgroup. Each lane reads a four-byte code word from
+each block in a pair, reconstructing unaligned words in registers.
+It sign-extends each byte and uses FP32 arithmetic with the original
+half scale. All five shards still feed the same logits buffer at the
+last prompt position and every decode step.
+
+Use this path for the validated Q8 output with 896 columns and whole
+eight-row groups on non-fallback adapters passing the existing compute
+limits. It needs 64 lanes, 1 KiB shared memory and three storage bindings.
+Build all five bindings together before inference. A setup failure on a
+healthy device retries with the scalar GGUF kernel using the same buffers.
+Unknown fallback status and fallback adapters also use scalar. Device
+loss and execution errors propagate. Selection is independent of Q4
+layout, vendor, prefill and sampling. Only one M4 Max was measured.
+See [the Q8 controls, evidence and limitations](q8.md).
+
 ## Browser loading
 
 [The cache coordinator](../web/checkpoint.js) takes an exclusive Web Lock
