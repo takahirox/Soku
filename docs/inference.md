@@ -102,14 +102,14 @@ creation still follows validation in both runtimes. See the
    Device loss and execution errors propagate. Both paths run the final norm
    and vocabulary projection only at the last prompt position.
    Each subsequent step uses the newest ID and previously written KV.
-   Greedy selection normally reads back eight bytes per prediction.
-   Seeded sampling and CPU fallback read all 151,936 logits. Generation ends at the requested limit, cancellation,
+   Both greedy and seeded sampling read all 151,936 logits on the CPU.
+   Generation ends at the requested limit, cancellation,
    im_end (151645) or endoftext (151643). EOS is excluded from output counts.
 
 ## Selection experiment
 
-The internal `selection` option on `generate` defaults to `gpu`.
-Use `cpu` to force full readback.
+The internal `selection` option on `generate` defaults to `cpu`.
+Use `gpu` to test the eight-byte readback experiment.
 Raw `forward` and `prefill` calls still return the entire FP32 vector.
 A positive temperature always uses those logits and the existing seeded
 sampler. See [the experiment and gate](decode.md) for measurements.
@@ -143,8 +143,8 @@ after dispatch propagate. No stochastic RNG step runs on the GPU.
 - Matrices split at 32,768 rows, so each binding is at most 56 MiB.
   Soku checks compute and buffer limits and reports setup or device errors.
   Available device memory can still limit loading. The browser target is Q4.
-- Pipeline creation is synchronous. File reading, hashing and GPU upload can temporarily
-  require several copies of the file. Measurements depend on the adapter,
+- Pipeline creation is synchronous. File reading, hashing and GPU upload
+  can temporarily require several copies of the file. Measurements depend on the adapter,
   browser timing resolution, shader cache and system load.
 
 ## Third-party components

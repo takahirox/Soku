@@ -28,7 +28,7 @@ export function sampler(temperature, seed) {
 }
 
 export async function generate(model, { prompt, maxNewTokens = 64, temperature = 0, seed = 42,
-                                        prefill = 'auto', chunkSize, selection = 'gpu' },
+                                        prefill = 'auto', chunkSize, selection = 'cpu' },
                                onToken, signal) {
   const start = performance.now()
   const { forward, tokens, gpu } = model

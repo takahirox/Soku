@@ -17,10 +17,10 @@ function model() {
   }
 }
 
-test('default GPU greedy selects the last prompt row and each subsequent prediction', async () => {
+test('explicit GPU greedy selects the last prompt row and each subsequent prediction', async () => {
   for (const prefill of ['serial', 'batch']) {
     const m = model()
-    const result = await generate(m, { prompt: 'x', prefill }, () => {})
+    const result = await generate(m, { prompt: 'x', prefill, selection: 'gpu' }, () => {})
     assert.deepEqual(m.calls, [m.selector, m.selector])
     assert.deepEqual(result.ids, [1])
     assert.equal(result.reason, 'eos')
@@ -28,7 +28,7 @@ test('default GPU greedy selects the last prompt row and each subsequent predict
 })
 
 test('CPU and stochastic sampling skip selector setup, unavailable selector falls back', async () => {
-  for (const options of [{ selection: 'cpu' }, { selection: 'gpu', temperature: 0.7 }, { selection: 'gpu' }]) {
+  for (const options of [{}, { selection: 'cpu' }, { selection: 'gpu', temperature: 0.7 }, { selection: 'gpu' }]) {
     const m = model()
     m.greedy = options.selection === 'gpu' && !options.temperature ? async () => undefined : () => assert.fail()
     const result = await generate(m, { prompt: 'x', ...options }, () => {})
