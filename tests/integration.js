@@ -33,8 +33,6 @@ function check(metrics, variant, expected) {
   for (const key of ['gpuBufferBytes', 'ttftMs', 'decodeTokensPerSecond', 'loadMs'])
     assert.ok(Number.isFinite(metrics[key]) && metrics[key] > 0, key)
   assert.ok(metrics.dispatches.attention > 0)
-  assert.equal(metrics.dispatches['greedy.tiles'], undefined)
-  assert.equal(metrics.dispatches['greedy.final'], undefined)
   if (variant === 'q4_0') {
     assert.equal(metrics.weightBytes, 422782464)
     assert.ok(metrics.dispatches['matvec.q4_0'] > 0 && metrics.dispatches['matvec.q8_0'] > 0)
@@ -48,13 +46,20 @@ function check(metrics, variant, expected) {
   }
 }
 
+function checkGreedy(metrics, predictions) {
+  assert.equal(metrics.dispatches['greedy.tiles'], predictions)
+  assert.equal(metrics.dispatches['greedy.final'], predictions)
+}
+
 function native(variant, prompt, ...options) {
   const { status, stdout, stderr } = spawnSync('dist/soku', [
     '--model', path(variant), '--prompt', prompt, ...options,
   ], { encoding: 'utf8' })
   assert.equal(status, 0, stderr)
   assert.ok(stdout.trim())
-  return { text: stdout.trim(), ...JSON.parse(stderr.trim().split('\n').at(-1)) }
+  const metrics = JSON.parse(stderr.trim().split('\n').at(-1))
+  checkGreedy(metrics, metrics.generated + Number(metrics.reason === 'eos'))
+  return { text: stdout.trim(), ...metrics }
 }
 
 const tagCases = ['toolCall', 'repeatedTags']
@@ -239,7 +244,8 @@ async function e2e(browser, url) {
     assert.equal(calls, Object.values(result.dispatches).reduce((a,b) => a+b, 0))
     assert.ok(copies.length >= result.generated)
     if (!stop) assert.equal(copies.length, result.generated + Number(result.reason === 'eos'))
-    assert.ok(copies.every(bytes => bytes === 151936 * 4))
+    checkGreedy(result, copies.length)
+    assert.ok(copies.every(bytes => bytes === 8))
     assert.deepEqual(maps, copies)
     const text = await page.locator('#output').textContent()
     assert.ok(text.trim() && changes.length >= 2, 'expected streamed text')

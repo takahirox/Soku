@@ -1,12 +1,22 @@
 # Greedy token selection on WebGPU
 
-**Decision for [#17](https://github.com/takahirox/Soku/issues/17)**
-— Keep CPU selection. The Chrome gain fell from 5.37% in the initial
-experiment to 4.53% on the default-enabled revision, below the 5% gate.
-The GPU path remains available for controlled comparisons. See the
-[validation record](#mandatory-pre-merge-validation).
+## Default for [#19](https://github.com/takahirox/Soku/issues/19)
 
-## Protocol and decision rule for #17
+The browser and CLI now use [GPU greedy selection](inference.md#token-selection)
+by default on compatible WebGPU devices, regardless of vendor. This
+supersedes the CPU decision and 5% minimum gain in [#17](https://github.com/takahirox/Soku/issues/17)
+and [#18](https://github.com/takahirox/Soku/pull/18). The maintainer adopted
+the selector for its repeatable benefit and low cost. It reduces readback
+from 607,744 to 8 bytes per prediction with 1,208 additional requested
+buffer bytes and no extra queue submissions.
+
+On one M4 Max the three Chrome short split-Q4 median gains were 5.37%,
+4.53% and 3.48%. The final #17 run gained 7.25% on native Dawn for that
+case, and all secondary decode medians improved. Other GPUs may behave
+differently. Keep measuring variance and investigate material or unexplained
+regressions. There is no minimum throughput gain for adoption.
+
+## Paired hardware protocol
 
 From a clean checkout with [Node, npm](../README.md#quickstart), hardware
 WebGPU, native Dawn and Google Chrome, close other GPU workloads and run
@@ -56,14 +66,19 @@ vector with the last ID winning. Time 32 sequential predictions per arm
 per pair through mapping and selection, including encoding and submission.
 These are host elapsed times through completion, without GPU timestamps.
 
-**Adopt only** if correctness checks pass, primary median GPU decode
-throughput divided by CPU median is at least 1.05 with at least five
-of seven wins, secondary median throughput never falls by more than 5%
-or TTFT rises by more than 5% without explanation, and setup and memory
-costs are acceptable. Missing hardware evidence blocks the decision.
-Keep CPU selection by default unless the entire gate passes.
+Verification compares the implicit default and explicit GPU selection
+against explicit CPU selection, including seeded sampling, and checks
+readback size for every prediction. Timing retains the explicit CPU and
+GPU arms so the comparison stays the same across changes to the default.
 
-## Initial decision
+## Historical experiment for #17
+
+The following results and validation record describe #17. Its original
+rule required at least 5% primary median throughput gain and five of
+seven wins, acceptable setup and memory costs, and no unexplained
+secondary throughput or TTFT regression over 5%.
+
+### Initial decision
 
 At `5f3427ae92d23b6bc9bece8811793495edb51dcf` the explicit GPU arm
 passed. Chrome split Q4 short decode improved **5.37%** and won **7/7**.
@@ -118,9 +133,9 @@ from 436,635,144 to 436,636,352 bytes on selector setup and reached
 438,373,184 after batch setup. The CPU path retains its full staging
 buffer. Both arms still wait for a map before choosing the next input.
 
-## Decision after enabling the candidate
+### Decision after enabling the candidate
 
-**Keep CPU selection in production.** On the default-enabled revision
+**#17 retained CPU selection.** On the default-enabled revision
 `f13cffb812767555a9a67e31dfd74669be096763` the same primary measurement
 reached **4.53%** with **5/7** wins. This missed the required 5%.
 The initial win did not reproduce at the required magnitude. The lower
@@ -151,10 +166,10 @@ No secondary throughput or TTFT median regressed by over 5%. Total
 time increased slightly for both short Dawn cases. Selector setup
 ranged from 0.40 to 1.74 ms. Isolated medians fell from 0.419 to
 0.244 ms on Chrome and 0.395 to 0.174 ms on Dawn (7/7 each).
-The final run below checks the restored CPU revision. The adoption
-decision uses the measured result on the enabled revision.
+The final run below checked the restored CPU revision. The #17 decision
+used the measured result on the enabled revision.
 
-## Final source measurements
+### Final source measurements
 
 At `47f2e71259f227198b668ebe2ea8214b2641adf5` the primary median
 gain was **3.48%** with **6/7** wins, again below the threshold.
@@ -185,24 +200,10 @@ Isolated selection/readback medians were 0.359 / 0.203 ms in Chrome
 and 0.405 / 0.163 ms in Dawn (7/7 each). The buffer sizes, readback
 sizes and submission counts were unchanged from the initial comparison.
 
-## Source Issue
+### Mandatory pre-merge validation
 
-Refs [#17](https://github.com/takahirox/Soku/issues/17). Target `main`
-at `6a8344b5df84b1ffbacafc24bb1dcda22bb424e7`.
-
-## Changes
-
-The shared [inference core](inference.md#selection-experiment) can reduce
-the full vocabulary on the GPU. Internal callers can set
-`selection: 'gpu'` for comparison. The UI and CLI keep CPU sampling.
-The layout and prefill benchmarks explicitly retain their historical
-CPU sampler. The loading benchmark still instruments the shared loader.
-
-## Mandatory pre-merge validation
-
-Validated source head `47f2e71259f227198b668ebe2ea8214b2641adf5`.
-Later evidence and documentation can be checked against this source
-digest with the following command.
+The #17 validation used source head `47f2e71259f227198b668ebe2ea8214b2641adf5`.
+Check its source digest from a checkout of the #17 merge (`1a91dd4`).
 
 ```sh
 git ls-files --stage src scripts web tests bench .nvmrc .github/workflows package.json package-lock.json |
@@ -226,17 +227,3 @@ FP16 has a counting reference only. Its long and Japanese runs compare
 directly against CPU generation. Q4 exercises serial and batched prefill
 for both layouts. FP16 uses serial. The temperature 0.8 check uses seed
 42 and requires identical full-readback streams for both switch values.
-
-## Remaining work
-
-Confirm required CI for the reviewed PR head and refresh its evidence
-if sources change.
-
-## Blockers
-
-Hold merge for #17 AC5 until the hosted `check` job passes on the
-reviewed PR head. This local worktree has no published PR head.
-
-## Post-publication checks
-
-None for this decision. Production keeps CPU token selection.

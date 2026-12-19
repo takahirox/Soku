@@ -69,6 +69,11 @@ tokens, temperature 0 and seed 42. A positive temperature enables sampling
 with an unsigned 32-bit seed. Allow 512 tokens total for the formatted
 prompt and requested output.
 
+Both the browser and CLI use [GPU greedy selection](docs/inference.md#token-selection)
+at temperature 0. They fall back to CPU selection if the selector is
+unavailable on a healthy device. Positive temperatures use the seeded
+CPU sampler.
+
 ## Deploy to GitHub Pages
 
 In **Settings → Pages → Build and deployment**, set **Source** to
