@@ -71,6 +71,72 @@ against explicit CPU selection, including seeded sampling, and checks
 readback size for every prediction. Timing retains the explicit CPU and
 GPU arms so the comparison stays the same across changes to the default.
 
+## Hardware validation for #19
+
+Source `411cd85660ba4341f0cbfde2fd5035d52adb5aaa` ran on one Apple M4 Max
+(Metal 3, macOS 27.2.1 build 26B131), Chrome 159.0.8154.108 and native
+Dawn via webgpu 0.6.2 on Node 26.12.1. Both adapters reported hardware
+acceleration. To verify that the current checkout has the measured sources,
+run this from the repository root.
+
+```sh
+git ls-files --stage src scripts web tests bench .nvmrc .github/workflows package.json package-lock.json |
+  shasum -a 256 -c docs/evidence/decode/default/source.sha256
+```
+
+The local commands above passed, including 24 unit tests, both official
+checkpoint hashes, operators, smoke, prefill and loading/cache tests.
+[Production integration](evidence/decode/default/results.json) observed
+8-byte copies and maps in Chrome, including EOS after batched prefill,
+and both selector dispatches per prediction in the CLI. Streaming, stop
+and reset passed. Chrome recorded zero inference requests.
+
+[Chrome](evidence/decode/default/verify-decode-chrome.json) and
+[Dawn](evidence/decode/default/verify-decode-native.json) each passed 89
+synthetic vectors covering ties, boundaries and non-finite values. Default,
+explicit GPU and CPU generation agreed for both Q4 layouts with serial
+and batched prefill and for serial FP16. The injected setup failure
+triggered rollback and CPU fallback. Both fallback and sampling at
+temperature 0.8 with seed 42 read all logits. All high-margin
+oracle decisions matched. Both selectors chose 476 instead of 13 at Q4
+long step 15 (margin 0.0177155), as in #17.
+
+### Paired results
+
+The first run ([Chrome](evidence/decode/default/decode-chrome.json),
+[Dawn](evidence/decode/default/decode-native.json)) and repeat
+([Chrome](evidence/decode/default/repeat/decode-chrome.json),
+[Dawn](evidence/decode/default/repeat/decode-native.json)) retained all
+trials. Each pair matched all 17 IDs without fixed replay. Decode columns
+show first-run min / median / max tokens per second. Wins count faster GPU
+trials out of seven. Gains compare median decode rates. TTFT columns show
+CPU / GPU medians in milliseconds.
+
+| Runtime | Q4 | Prompt IDs | CPU decode | GPU decode | Gain | Wins | TTFT | Repeat gain | Repeat TTFT |
+| --- | --- | ---: | --- | --- | ---: | ---: | --- | ---: | --- |
+| Chrome | split | 42 | 228.57 / 233.24 / 245.02 | 235.29 / 241.33 / 244.27 | 3.47% | 5 | 104.80 / 106.60 | 2.30% | 102.80 / 103.20 |
+| Chrome | split | 225 | 161.94 / 166.15 / 168.60 | 166.32 / 171.31 / 174.67 | 3.10% | 7 | 118.20 / 116.40 | 2.10% | 118.40 / 118.30 |
+| Chrome | GGUF | 42 | 185.61 / 189.57 / 191.85 | 187.57 / 196.56 / 197.29 | 3.69% | 6 | 150.70 / 150.00 | 3.28% | 159.20 / 157.80 |
+| Chrome | GGUF | 225 | 134.91 / 138.89 / 142.10 | 135.48 / 140.35 / 142.48 | 1.05% | 5 | 100.00 / 100.60 | 2.58% | 100.60 / 100.50 |
+| Dawn | split | 42 | 224.95 / 235.73 / 237.57 | 244.89 / 246.82 / 248.90 | 4.71% | 7 | 101.79 / 101.31 | 6.07% | 101.01 / 101.13 |
+| Dawn | split | 225 | 161.04 / 164.42 / 167.84 | 163.62 / 169.28 / 173.34 | 2.96% | 7 | 117.04 / 117.27 | 4.12% | 117.61 / 116.74 |
+| Dawn | GGUF | 42 | 145.96 / 178.87 / 185.73 | 181.78 / 186.90 / 193.95 | 4.49% | 7 | 153.70 / 153.14 | 3.75% | 151.56 / 150.91 |
+| Dawn | GGUF | 225 | 119.77 / 135.19 / 135.34 | 137.59 / 139.58 / 143.98 | 3.25% | 7 | 99.97 / 99.61 | 2.99% | 99.11 / 98.48 |
+
+Both runs improved median decode in all eight cases. Chrome short split
+TTFT rose by 1.8 ms and 0.4 ms, with overlapping ranges. Its median total
+time fell by 1.8 ms on the first run and rose by 1.0 ms on repeat. The
+repeat checked a 212.19 ms GPU TTFT outlier on Dawn long split. The GPU
+maximum there fell to 132.12 ms and the CPU maximum was 143.41 ms.
+The spike did not repeat, and the timings alone cannot identify its cause.
+
+Lazy selector setup took 0.60–1.60 ms across both runs. It increased
+requested buffers from 436,635,144 to 436,636,352 bytes before batch
+setup (438,373,184 bytes after). CPU / GPU readback was 607,744 / 8
+bytes per prediction with 58 submissions per short run and 24 per long
+run for either arm. First-run isolated selection medians fell from
+0.341 to 0.203 ms in Chrome and 0.392 to 0.163 ms on Dawn.
+
 ## Historical experiment for #17
 
 The following results and validation record describe #17. Its original
