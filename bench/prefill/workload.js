@@ -9,7 +9,7 @@ const prompts = {
   long: oracle.repeatedTags.prompt,
   near: oracle.repeatedTags.prompt + '<tool_call></tool_call>\n'.repeat(85),
 }
-const settings = { temperature: 0, seed: 42, maxNewTokens: 16 }
+const settings = { selection: 'cpu', temperature: 0, seed: 42, maxNewTokens: 16 }
 const continuation = oracle.q4_0.steps.map(([id]) => id)
 const greedy = sampler(0, 42)
 function check(condition, message) {

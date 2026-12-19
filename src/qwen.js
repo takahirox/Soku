@@ -1,6 +1,7 @@
 import { layers, width, hidden, kv, vocab, context } from './gguf.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
-import { supportsCompute } from './gpu.js'
+import { supportsCompute, SetupError } from './gpu.js'
+import { greedyOutput } from './greedy.js'
 import * as wgsl from './kernels.js'
 
 // Even the largest FP16 shard fits in 56 MiB. Shards also keep each
@@ -109,9 +110,33 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
   }
   await checkSetup()
 
+  const full = {
+    copy: encoder => gpu.copyReadback(encoder, logits, staging),
+    read: () => gpu.read(staging),
+  }
+  // The serial graph already requires 64 lanes, 2 KiB of workgroup
+  // storage and bindings larger than any selection buffer.
+  let selector
+  async function greedy() {
+    if (!selector) {
+      try {
+        selector = await gpu.setupOptional('greedy', allocate => greedyOutput(gpu, logits, allocate))
+      } catch (error) {
+        if (!(error instanceof SetupError)) throw error
+        gpu.check()
+        return undefined
+      }
+    }
+    return selector
+  }
+  function predictOutput(pass, output) {
+    for (const run of head) run(pass)
+    output.encode?.(pass)
+  }
+
   // Position zero starts a new sequence. Each step overwrites its cache
   // slot before attention and can only read the current sequence's prefix.
-  async function forward(id, position, predict) {
+  async function forward(id, position, predict, output = full) {
     gpu.check()
     if (!Number.isInteger(position) || position < 0 || position >= context || !validToken(id))
       throw Error('Token or position out of range')
@@ -120,11 +145,11 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
     const pass = encoder.beginComputePass()
     embed[Math.floor(id / rowsPerShard)](pass)
     for (const run of body) run(pass)
-    if (predict) for (const run of head) run(pass)
+    if (predict) predictOutput(pass, output)
     pass.end()
-    if (predict) encoder.copyBufferToBuffer(logits, 0, staging, 0, logits.size)
+    if (predict) output.copy(encoder)
     gpu.submit(encoder)
-    if (predict) return gpu.read(staging)
+    if (predict) return output.read()
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
 
@@ -142,7 +167,7 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
     return result
   }
 
-  async function prefill(ids, signal, chunk = chunkRows) {
+  async function prefill(ids, signal, chunk = chunkRows, output = full) {
     if (!Number.isInteger(chunk) || chunk < 1 || chunk > chunkRows ||
         !Number.isInteger(ids?.length) || ids.length < 1 || ids.length > context) throw Error('Invalid prefill length or chunk size')
     for (const id of ids) if (!validToken(id)) throw Error('Token out of range')
@@ -164,17 +189,17 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
       if (final) {
         encoder.copyBufferToBuffer(batch.x, (length - 1) * x.size, x, 0, x.size)
         const predict = encoder.beginComputePass()
-        for (const run of head) run(predict)
+        predictOutput(predict, output)
         predict.end()
-        encoder.copyBufferToBuffer(logits, 0, staging, 0, logits.size)
+        output.copy(encoder)
       }
       gpu.submit(encoder)
-      if (final) return gpu.read(staging)
+      if (final) return output.read()
       await device.queue.onSubmittedWorkDone()
       gpu.check()
     }
   }
-  return { forward, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf',
+  return { forward, greedy, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf',
     prefill: supportsBatch(table.format, device.limits) ? prefill : undefined }
 }
 

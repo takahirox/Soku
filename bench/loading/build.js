@@ -58,7 +58,7 @@ export async function bundle(arm, browser) {
             mark('await onVerified?.(bytes)', 'verified')
             mark('const parsed = parseGGUF(bytes)', 'parse')
             mark("status('Initializing WebGPU')", 'parsed')
-            mark('const { forward, prefill, weightBytes, weightLayout }', 'upload')
+            mark('const { forward, prefill, greedy, weightBytes, weightLayout }', 'upload')
             mark('const formats = {}', 'prepared')
             break
           case 'qwen.js':

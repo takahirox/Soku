@@ -106,6 +106,9 @@ and verify cached reuse and no requests during generation.
 - Run `npm run test:prefill` with Q4 to compare final logits and cached decode
   on Dawn and Chrome. Run `npm run bench:prefill` on hardware to repeat the
   [paired prefill measurements](docs/prefill.md).
+- Run `npm run test:decode` with both checkpoints to compare GPU and CPU
+  greedy selection in Chrome and Dawn. Run `npm run bench:decode` on
+  hardware to repeat the [paired decode experiment](docs/decode.md).
 - See [architecture and limitations](docs/inference.md) and
   [verification and baseline measurements](docs/validation.md).
 

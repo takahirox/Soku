@@ -33,6 +33,8 @@ function check(metrics, variant, expected) {
   for (const key of ['gpuBufferBytes', 'ttftMs', 'decodeTokensPerSecond', 'loadMs'])
     assert.ok(Number.isFinite(metrics[key]) && metrics[key] > 0, key)
   assert.ok(metrics.dispatches.attention > 0)
+  assert.equal(metrics.dispatches['greedy.tiles'], undefined)
+  assert.equal(metrics.dispatches['greedy.final'], undefined)
   if (variant === 'q4_0') {
     assert.equal(metrics.weightBytes, 422782464)
     assert.ok(metrics.dispatches['matvec.q4_0'] > 0 && metrics.dispatches['matvec.q8_0'] > 0)
@@ -179,6 +181,16 @@ async function e2e(browser, url) {
       dispatch.apply(this, args)
       window.calls++
     }
+    const copy = GPUCommandEncoder.prototype.copyBufferToBuffer
+    GPUCommandEncoder.prototype.copyBufferToBuffer = function (...args) {
+      copy.apply(this, args)
+      if (args[2].usage & GPUBufferUsage.MAP_READ) window.copies.push(args[4])
+    }
+    const map = GPUBuffer.prototype.mapAsync
+    GPUBuffer.prototype.mapAsync = function (mode, offset = 0, size = this.size - offset) {
+      if (mode === GPUMapMode.READ) window.maps.push(size)
+      return map.call(this, mode, offset, size)
+    }
     const output = document.querySelector('#output')
     new MutationObserver(() => {
       if (output.textContent) window.changes.push(output.textContent)
@@ -208,6 +220,8 @@ async function e2e(browser, url) {
     const index = await page.evaluate(() => {
       window.changes = []
       window.calls = 0
+      window.copies = []
+      window.maps = []
       return window.results.length
     })
     await page.fill('#prompt', prompt)
@@ -218,16 +232,20 @@ async function e2e(browser, url) {
       await page.click('#stop')
     }
     await page.waitForFunction(i => window.results.length > i || document.querySelector('#status.error'), index)
-    const { result, changes, calls } = await page.evaluate(i => ({
-      result: window.results[i], changes: window.changes, calls: window.calls,
+    const { result, changes, calls, copies, maps } = await page.evaluate(i => ({
+      result: window.results[i], changes: window.changes, calls: window.calls, copies: window.copies, maps: window.maps,
     }), index)
     assert.ok(result, await page.locator('#status').textContent())
     assert.equal(calls, Object.values(result.dispatches).reduce((a,b) => a+b, 0))
+    assert.ok(copies.length >= result.generated)
+    if (!stop) assert.equal(copies.length, result.generated + Number(result.reason === 'eos'))
+    assert.ok(copies.every(bytes => bytes === 151936 * 4))
+    assert.deepEqual(maps, copies)
     const text = await page.locator('#output').textContent()
     assert.ok(text.trim() && changes.length >= 2, 'expected streamed text')
     assert.equal(text, changes.at(-1))
     assert.equal(Number(await page.locator('#count').textContent()), result.ids.length)
-    return { text, updates: changes.length, dispatchCalls: calls, ...result }
+    return { text, copies, maps, updates: changes.length, dispatchCalls: calls, ...result }
   }
   const english = await run(oracle.q4_0.prompt, 16)
   check(english, 'q4_0', oracle.q4_0)

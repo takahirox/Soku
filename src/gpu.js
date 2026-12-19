@@ -6,7 +6,8 @@ export function supportsCompute(limits) {
     limits.maxComputeWorkgroupStorageSize >= 2048
 }
 
-export class BatchSetupError extends Error {}
+export class SetupError extends Error {}
+export class BatchSetupError extends SetupError {}
 
 // The backend owns the device and its allocations for exactly one model.
 export async function connect(api) {
@@ -43,7 +44,10 @@ class Backend {
   }
   // Only the synchronous build is optional. No commands may be submitted
   // until all error scopes have resolved and the device is still healthy.
-  async setupBatch(build) {
+  setupBatch(build) {
+    return this.setupOptional('batch', build, BatchSetupError)
+  }
+  async setupOptional(name, build, Failure = SetupError) {
     const { device, bytes, pipelines } = this
     const buffers = []
     const allocate = (...args) => {
@@ -64,7 +68,7 @@ class Backend {
       const errors = await Promise.all(scopes.map(() => device.popErrorScope()))
       this.check()
       failure ??= errors.find(Boolean)
-      if (failure) throw new BatchSetupError('WebGPU batch setup failed: ' + failure.message, { cause: failure })
+      if (failure) throw new Failure('WebGPU ' + name + ' setup failed: ' + failure.message, { cause: failure })
       return graph
     } catch (error) {
       for (const buffer of buffers) buffer.destroy()
@@ -112,9 +116,15 @@ class Backend {
   staging(size) {
     return this.buffer('readback', size, null, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
   }
-  async read(staging) {
+  copyReadback(encoder, source, staging) {
+    encoder.copyBufferToBuffer(source, 0, staging, 0, source.size)
+    this.trace?.copies.push(source.size)
+  }
+  async read(staging, ArrayType = Float32Array) {
     await staging.mapAsync(GPUMapMode.READ)
-    const values = new Float32Array(staging.getMappedRange()).slice()
+    const range = staging.getMappedRange()
+    this.trace?.maps.push(range.byteLength)
+    const values = new ArrayType(range).slice()
     staging.unmap()
     this.check()
     return values
