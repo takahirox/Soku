@@ -28,7 +28,7 @@ export function sampler(temperature, seed) {
 }
 
 export async function generate(model, { prompt, maxNewTokens = 64, temperature = 0, seed = 42,
-                                        prefill = 'auto', chunkSize },
+                                        prefill = 'auto', chunkSize, selection = 'cpu' },
                                onToken, signal) {
   const start = performance.now()
   const { forward, tokens, gpu } = model
@@ -39,6 +39,8 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   if (!Number.isInteger(maxNewTokens) || maxNewTokens < 1 || promptIds.length + maxNewTokens > context)
     throw Error(`Prompt uses ${promptIds.length} tokens. Request at least 1 new token and stay within ${context} total.`)
   const sample = sampler(temperature, seed)
+  if (!['cpu', 'gpu'].includes(selection)) throw Error('Invalid selection mode')
+  const output = !temperature && selection === 'gpu' && !signal?.aborted ? await model.greedy?.() : undefined
   const decoder = new TextDecoder()
   const ids = []
   let first, last, reason = 'length'
@@ -47,10 +49,10 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   gpu.dispatches = {}
   gpu.submissions = 0
   const prefillStart = performance.now()
-  let position = 0, logits, prefillFallback
+  let position = 0, prediction, prefillFallback
   if (batch) {
     try {
-      logits = await model.prefill(promptIds, signal, chunkSize)
+      prediction = await model.prefill(promptIds, signal, chunkSize, output)
       position = promptIds.length
     } catch (error) {
       if (prefill !== 'auto' || !(error instanceof BatchSetupError)) throw error
@@ -62,7 +64,7 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   if (!batch) {
     for (const id of promptIds) {
       if (signal?.aborted) break
-      logits = await forward(id, position, position + 1 === promptIds.length)
+      prediction = await forward(id, position, position + 1 === promptIds.length, output)
       position++
     }
   }
@@ -71,9 +73,9 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   const prefillDispatches = Object.values(gpu.dispatches).reduce((a, b) => a + b, 0)
   let input
   while (ids.length < maxNewTokens && !signal?.aborted) {
-    if (ids.length) logits = await forward(input, position++, true)
+    if (ids.length) prediction = await forward(input, position++, true, output)
     if (signal?.aborted) break
-    input = sample(logits)
+    input = output ? prediction : sample(prediction)
     if (tokens.eos.has(input)) { reason = 'eos'; break }
     ids.push(input)
     last = performance.now()
@@ -114,14 +116,14 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   status('Initializing WebGPU')
   const gpu = await connect(api)
   try {
-    const { forward, prefill, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status)
+    const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status)
     const formats = {}
     for (const { format } of parsed.tensors.values()) formats[format] = (formats[format] ?? 0) + 1
     const info = {
       variant, sha256, formats, context, adapter: gpu.info, weightBytes, weightLayout,
       gpuBufferBytes: gpu.bytes, loadMs: performance.now() - start,
     }
-    return { gpu, forward, prefill, tokens, info }
+    return { gpu, forward, prefill, greedy, tokens, info }
   } catch (error) {
     gpu.close()
     throw error

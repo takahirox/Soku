@@ -17,6 +17,8 @@
     "bench:layout": "node bench/run.js",
     "bench:loading": "node bench/loading/run.js",
     "test:loading": "node tests/loading.js",
+    "test:decode": "node bench/decode/run.js --verify",
+    "bench:decode": "node bench/decode/run.js",
     "test:prefill": "node bench/prefill/run.js --verify",
     "bench:prefill": "node bench/prefill/run.js"
   },
