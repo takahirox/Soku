@@ -2,7 +2,7 @@ import { load, generate } from '../src/model.js'
 import { select } from './prepare.js'
 import oracle from '../tests/oracle.json' with { type: 'json' }
 
-const settings = { prefill: 'serial', temperature: 0, seed: 42, maxNewTokens: 16 }
+const settings = { selection: 'cpu', prefill: 'serial', temperature: 0, seed: 42, maxNewTokens: 16 }
 const continuation = oracle.q4_0.steps.map(([id]) => id)
 const prompts = { short: oracle.q4_0, long: oracle.repeatedTags }
 

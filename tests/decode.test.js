@@ -17,10 +17,10 @@ function model() {
   }
 }
 
-test('explicit GPU greedy selects the last prompt row and each subsequent prediction', async () => {
+test('default GPU greedy selects the last prompt row and each subsequent prediction', async () => {
   for (const prefill of ['serial', 'batch']) {
     const m = model()
-    const result = await generate(m, { prompt: 'x', prefill, selection: 'gpu' }, () => {})
+    const result = await generate(m, { prompt: 'x', prefill }, () => {})
     assert.deepEqual(m.calls, [m.selector, m.selector])
     assert.deepEqual(result.ids, [1])
     assert.equal(result.reason, 'eos')
