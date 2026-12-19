@@ -35,7 +35,9 @@ async function trial(model, name, mode, prefill, { temperature = 0, fixed = fals
   let text = ''
   const streamed = []
   const start = performance.now()
-  const result = await generate(target, { ...settings, prompt, selection: mode, prefill, temperature },
+  const options = { ...settings, prompt, prefill, temperature }
+  if (mode !== 'default') options.selection = mode
+  const result = await generate(target, options,
     (s, id) => {
       text += s
       if (id != null) streamed.push(id)
@@ -45,7 +47,7 @@ async function trial(model, name, mode, prefill, { temperature = 0, fixed = fals
   const { ids, reason, ttftMs, decodeTokensPerSecond, submissions, prefillSubmissions,
     gpuBufferBytes, dispatches } = result
   const predictions = ids.length + Number(reason === 'eos')
-  const gpu = mode === 'gpu' && !temperature && !fallback
+  const gpu = mode !== 'cpu' && !temperature && !fallback
   const bytes = gpu ? 8 : vocab * 4
   check(result.prefill === prefill && same(result.promptIds, promptIds) && same(ids, streamed),
     'Prompt, prefill or streaming mismatch')
@@ -97,7 +99,7 @@ async function verifyModel(model) {
     if (name === 'greedy.final') throw Error('Injected setup failure')
     return kernel.call(this, name, ...args)
   }
-  const fallback = await trial(model, 'short', 'gpu', 'serial', { fallback: true })
+  const fallback = await trial(model, 'short', 'default', 'serial', { fallback: true })
   gpu.kernel = kernel
   check(bytes === gpu.bytes && pipelines === gpu.pipelines, 'Setup rollback failed')
   const cases = {}
@@ -105,7 +107,9 @@ async function verifyModel(model) {
     const runs = cases[prefill] = {}
     for (const name of ['short', 'long', 'japanese']) {
       const cpu = await trial(model, name, 'cpu', prefill)
+      const implicit = await trial(model, name, 'default', prefill)
       const candidate = await trial(model, name, 'gpu', prefill)
+      match(cpu, implicit)
       match(cpu, candidate)
       if (name === 'short') {
         match(cpu, fallback)
@@ -117,11 +121,13 @@ async function verifyModel(model) {
         check(cpu.reason === 'eos', 'Expected Japanese EOS')
       }
       const fixture = q4 ? fixtures[name] : name === 'short' ? oracle.fp16 : null
-      runs[name] = { cpu, gpu: candidate, referenceIds: fixture && await reference(model, fixture, prefill) }
+      runs[name] = { cpu, default: implicit, gpu: candidate,
+        referenceIds: fixture && await reference(model, fixture, prefill) }
     }
     const stochastic = {}
-    for (const mode of ['cpu', 'gpu'])
+    for (const mode of ['cpu', 'default', 'gpu'])
       stochastic[mode] = await trial(model, 'short', mode, prefill, { temperature: 0.8 })
+    match(stochastic.cpu, stochastic.default)
     match(stochastic.cpu, stochastic.gpu)
     runs.stochastic = stochastic
 
@@ -133,12 +139,12 @@ async function verifyModel(model) {
       if (this.dispatches['greedy.final'] === 2) controller.abort()
     }
     try {
-      const result = await generate(model, { ...settings, prompt: fixtures.short.prompt, prefill, selection: 'gpu' },
+      const result = await generate(model, { ...settings, prompt: fixtures.short.prompt, prefill },
         () => {}, controller.signal)
       check(result.reason === 'stopped' && result.generated === 1, 'Cancellation failed')
       runs.stoppedIds = result.ids
     } finally { gpu.submit = submit }
-    runs.reset = await trial(model, 'short', 'gpu', prefill)
+    runs.reset = await trial(model, 'short', 'default', prefill)
     match(runs.short.cpu, runs.reset)
   }
   return { fallback, cases }

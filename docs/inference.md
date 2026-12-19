@@ -102,17 +102,20 @@ creation still follows validation in both runtimes. See the
    Device loss and execution errors propagate. Both paths run the final norm
    and vocabulary projection only at the last prompt position.
    Each subsequent step uses the newest ID and previously written KV.
-   Both greedy and seeded sampling read all 151,936 logits on the CPU.
+   At temperature zero, the GPU selects the first token after either
+   prefill path and every subsequent token by default.
    Generation ends at the requested limit, cancellation,
    im_end (151645) or endoftext (151643). EOS is excluded from output counts.
 
-## Selection experiment
+## Token selection
 
-The internal `selection` option on `generate` defaults to `cpu`.
-Use `gpu` to test the eight-byte readback experiment.
-Raw `forward` and `prefill` calls still return the entire FP32 vector.
-A positive temperature always uses those logits and the existing seeded
-sampler. See [the experiment and gate](decode.md) for measurements.
+The browser and native CLI share the `generate` default of `selection: 'gpu'`.
+Greedy generation copies and maps 8 bytes per prediction, including EOS.
+Callers can set `selection: 'cpu'` for diagnostics or comparisons. The CPU
+sampler also handles positive temperatures and unavailable GPU selectors.
+It reads all 151,936 FP32 logits (607,744 bytes). Raw `forward` and
+`prefill` calls still return the entire vector by default. See the
+[adoption decision and measurements](decode.md).
 
 For a greedy GPU request, [two WGSL dispatches](../src/greedy.js)
 follow the last output projection in the same compute pass. All five
