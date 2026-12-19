@@ -8,7 +8,7 @@ import * as wgsl from './kernels.js'
 // one-workgroup-per-row dispatch within WebGPU's 65535 group limit.
 const rowsPerShard = 32768
 
-export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
+export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8 = null) {
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -16,14 +16,15 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
   let uploaded = 0, scratch
   for (const { name, shape, data, format } of tensors.values()) {
     const rows = shape[1] ?? 1, stride = data.length / rows
-    const layout = format === 'q4_0' ? q4 : null
+    const layout = format === 'q4_0' ? q4 :
+      format === 'q8_0' && name === 'output.weight' ? q8 : null
     const parts = []
     for (let first = 0; first < rows; first += rowsPerShard) {
       const count = Math.min(rowsPerShard, rows - first)
       let bytes = data.subarray(first * stride, (first + count) * stride)
       if (layout?.pack) {
-        // The embedding is the largest Q4 shard. buffer() copies synchronously.
-        scratch ??= new Uint8Array(rowsPerShard * width / 32 * 18)
+        // Reuse one shard across both formats. buffer() copies synchronously.
+        scratch ??= new Uint8Array(rowsPerShard * width / 32 * (q8?.pack ? 34 : 18))
         bytes = layout.pack(bytes, scratch)
       }
       const buffer = gpu.buffer(name, bytes.length, bytes, GPUBufferUsage.STORAGE)
@@ -72,7 +73,8 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
           list.push((pass, length) => run(pass, Math.ceil(length / tileRows)))
         } else {
           const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
-          list.push(gpu.kernel('matvec.' + format, code, bindings, layout ? count / 8 : count))
+          const rowsPerGroup = layout ? (layout.rows ?? 8) : 1
+          list.push(gpu.kernel('matvec.' + format, code, bindings, count / rowsPerGroup))
         }
       }
     }
