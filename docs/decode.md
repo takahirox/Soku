@@ -1,5 +1,11 @@
 # Greedy token selection on WebGPU
 
+**Decision for [#17](https://github.com/takahirox/Soku/issues/17)**
+— Keep CPU selection. The Chrome gain fell from 5.37% in the initial
+experiment to 4.53% on the default-enabled revision, below the 5% gate.
+The GPU path remains available for controlled comparisons. See the
+[validation record](#mandatory-pre-merge-validation).
+
 ## Protocol and decision rule for #17
 
 From a clean checkout with [Node, npm](../README.md#quickstart), hardware
@@ -145,5 +151,92 @@ No secondary throughput or TTFT median regressed by over 5%. Total
 time increased slightly for both short Dawn cases. Selector setup
 ranged from 0.40 to 1.74 ms. Isolated medians fell from 0.419 to
 0.244 ms on Chrome and 0.395 to 0.174 ms on Dawn (7/7 each).
-The restored CPU revision will repeat the commands for provenance.
-That repeat cannot erase the missed gate on the enabled revision.
+The final run below checks the restored CPU revision. The adoption
+decision uses the measured result on the enabled revision.
+
+## Final source measurements
+
+At `47f2e71259f227198b668ebe2ea8214b2641adf5` the primary median
+gain was **3.48%** with **6/7** wins, again below the threshold.
+The implementation in `src` and `bench/decode` matches the initial
+experiment byte for byte. Across all three revisions each timed arm
+matched the corresponding verification sequence. The full results
+include all outliers, including the slowest long GGUF native trials.
+
+| Runtime | Q4 | IDs | CPU decode | GPU decode | Change | Wins | TTFT | TTFT change | Total |
+| --- | --- | ---: | --- | --- | ---: | ---: | --- | ---: | --- |
+| Chrome | split | 42 | 231.88 / 234.26 / 246.15 | 239.16 / 242.42 / 260.16 | 3.48% | 6 | 104.70 / 103.20 | -1.43% | 173.70 / 169.00 |
+| Chrome | split | 225 | 160.32 / 163.77 / 166.49 | 165.29 / 167.89 / 172.60 | 2.52% | 7 | 119.40 / 118.40 | -0.84% | 216.80 / 213.70 |
+| Chrome | GGUF | 42 | 183.70 / 188.90 / 189.57 | 191.39 / 192.31 / 197.04 | 1.80% | 7 | 150.10 / 150.70 | 0.40% | 235.70 / 233.90 |
+| Chrome | GGUF | 225 | 135.14 / 137.58 / 138.05 | 138.05 / 140.35 / 142.86 | 2.02% | 7 | 100.10 / 99.20 | -0.90% | 216.50 / 213.70 |
+| Dawn | split | 42 | 220.08 / 228.35 / 237.06 | 232.31 / 244.91 / 248.48 | 7.25% | 7 | 103.24 / 103.52 | 0.27% | 173.71 / 169.33 |
+| Dawn | split | 225 | 156.92 / 160.31 / 162.27 | 162.54 / 165.94 / 167.36 | 3.51% | 7 | 118.04 / 117.77 | -0.23% | 217.59 / 214.97 |
+| Dawn | GGUF | 42 | 166.75 / 172.67 / 174.61 | 174.43 / 177.90 / 182.20 | 3.03% | 7 | 161.22 / 161.13 | -0.06% | 253.90 / 252.23 |
+| Dawn | GGUF | 225 | 83.64 / 127.27 / 128.89 | 129.96 / 131.51 / 137.24 | 3.33% | 7 | 105.73 / 105.00 | -0.69% | 230.90 / 226.86 |
+
+| Runtime | Q4 | Load | Kernel setup | Selector setup | Batch setup | First short TTFT |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Chrome | split | 679.00 | 68.20 | 1.50 | 7.10 | 117.80 / 104.10 |
+| Chrome | GGUF | 521.80 | 36.50 | 0.40 | 8.00 | 161.10 / 160.40 |
+| Dawn | split | 516.58 | 10.84 | 1.73 | 8.90 | 118.82 / 105.02 |
+| Dawn | GGUF | 430.75 | 7.23 | 1.34 | 9.29 | 181.25 / 157.00 |
+
+Isolated selection/readback medians were 0.359 / 0.203 ms in Chrome
+and 0.405 / 0.163 ms in Dawn (7/7 each). The buffer sizes, readback
+sizes and submission counts were unchanged from the initial comparison.
+
+## Source Issue
+
+Refs [#17](https://github.com/takahirox/Soku/issues/17). Target `main`
+at `6a8344b5df84b1ffbacafc24bb1dcda22bb424e7`.
+
+## Changes
+
+The shared [inference core](inference.md#selection-experiment) can reduce
+the full vocabulary on the GPU. Internal callers can set
+`selection: 'gpu'` for comparison. The UI and CLI keep CPU sampling.
+The layout and prefill benchmarks explicitly retain their historical
+CPU sampler. The loading benchmark still instruments the shared loader.
+
+## Mandatory pre-merge validation
+
+Validated source head `47f2e71259f227198b668ebe2ea8214b2641adf5`.
+Later evidence and documentation can be checked against this source
+digest with the following command.
+
+```sh
+git ls-files --stage src scripts web tests bench .nvmrc .github/workflows package.json package-lock.json |
+  shasum -a 256 -c docs/evidence/decode/source.sha256
+```
+
+| Criterion | Command or inspection | Expected result | Actual result and evidence |
+| --- | --- | --- | --- |
+| AC1 | `npm run test:decode` | Exact greedy IDs or rejection, including boundaries, ties and EOS | 89 synthetic vectors per runtime. CPU readback and two GPU repeats per vector agreed, including negative extremes, subnormals, signed zeros, both EOS IDs, each shard boundary and invalid indices. See the tail records in [Chrome](evidence/decode/verify-decode-chrome.json) and [Dawn](evidence/decode/verify-decode-native.json). |
+| AC2 | Install, build, test and model commands above, plus `npm run test:loading` | Existing checks pass. Both selectors agree for verified checkpoints and streaming stays local. | Node 26.12.1, npm 11.20.0, both bundles, 23 unit tests, both hashes, operators, real, smoke, loading, prefill and decode passed. [Default integration](evidence/decode/results.json) and both verification records cover production readback, serial and batch selection, EOS, length, stop, reset, seeded sampling and setup rollback. Chrome recorded zero inference requests. |
+| AC3 | `npm run bench:decode` | Hardware, seven alternating pairs per case with equivalent inputs and outputs | Eight cases per run, matching 17 IDs throughout, no fixed replay. Raw [Chrome](evidence/decode/decode-chrome.json) and [Dawn](evidence/decode/decode-native.json) records include load, setup, allocation, TTFT, total and decode times, submissions and readback. |
+| AC4 | Apply the declared gate and recheck the default | Require 5% and five wins without material regressions | Enabled revision gained 4.53% on Chrome short split. Restored CPU default. No vendor check or automatic GPU rollout. |
+| AC5 | Inspect the scoped diff and run `git diff --check main...HEAD` | Clean diff, documentation, no model or secret, passing required CI | Local diff and CI commands passed. No weights or secrets tracked by this change. Hosted `check` remains unverified. |
+
+For the llama.cpp prefixes the exact ID checks use the repository's
+margin greater than 1 rule. Both selectors matched all such decisions
+and agreed with one another at **every** prefix. Q4 long step 15
+(one-based) chose 476 in both paths versus reference 13 at margin
+0.0177155. Replaying the reference prefix also checked step 16.
+FP16 has a counting reference only. Its long and Japanese runs compare
+directly against CPU generation. Q4 exercises serial and batched prefill
+for both layouts. FP16 uses serial. The temperature 0.8 check uses seed
+42 and requires identical full-readback streams for both switch values.
+
+## Remaining work
+
+Confirm required CI for the reviewed PR head and refresh its evidence
+if sources change.
+
+## Blockers
+
+Hold merge for #17 AC5 until the hosted `check` job passes on the
+reviewed PR head. This local worktree has no published PR head.
+
+## Post-publication checks
+
+None for this decision. Production keeps CPU token selection.
