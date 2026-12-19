@@ -66,7 +66,7 @@ function match(a, b) {
 }
 
 // Always supply llama.cpp's prefix, even if a low-margin decision differs.
-async function reference(model, fixture, prefill) {
+async function reference(model, fixture, prefill, inspect) {
   const { promptIds, steps } = fixture
   const cpu = sampler(0, 42)
   const runs = []
@@ -81,6 +81,7 @@ async function reference(model, fixture, prefill) {
     for (const [i, [id, margin]] of steps.entries()) {
       if (i) value = await model.forward(steps[i-1][0], promptIds.length + i - 1, true, output)
       if (!output) check(value instanceof Float32Array && value.length === vocab, 'Raw logits missing')
+      if (!output) inspect?.(value, i)
       const predicted = output ? value : cpu(value)
       if (margin > 1) check(predicted === id, 'Oracle mismatch at ' + i)
       ids.push(predicted)
@@ -218,3 +219,5 @@ export async function run(api, read, verify, variant, layout) {
       batchSetupMs: gpu.batchSetupMs, firstCPU, firstGPU, cases }
   } finally { gpu.close() }
 }
+
+export { hardware, trial, reference, fixtures, settings, continuation }

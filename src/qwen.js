@@ -1,5 +1,6 @@
 import { layers, width, hidden, kv, vocab, context } from './gguf.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
+import { outputKernels } from './q8.js'
 import { supportsCompute, SetupError } from './gpu.js'
 import { greedyOutput } from './greedy.js'
 import * as wgsl from './kernels.js'
@@ -8,7 +9,7 @@ import * as wgsl from './kernels.js'
 // one-workgroup-per-row dispatch within WebGPU's 65535 group limit.
 const rowsPerShard = 32768
 
-export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
+export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8) {
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -16,14 +17,15 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
   let uploaded = 0, scratch
   for (const { name, shape, data, format } of tensors.values()) {
     const rows = shape[1] ?? 1, stride = data.length / rows
-    const layout = format === 'q4_0' ? q4 : null
+    const layout = format === 'q4_0' ? q4 :
+      format === 'q8_0' && name === 'output.weight' ? q8 : null
     const parts = []
     for (let first = 0; first < rows; first += rowsPerShard) {
       const count = Math.min(rowsPerShard, rows - first)
       let bytes = data.subarray(first * stride, (first + count) * stride)
       if (layout?.pack) {
-        // The embedding is the largest Q4 shard. buffer() copies synchronously.
-        scratch ??= new Uint8Array(rowsPerShard * width / 32 * 18)
+        // Reuse one shard across both formats. buffer() copies synchronously.
+        scratch ??= new Uint8Array(rowsPerShard * width / 32 * (q8?.pack ? 34 : 18))
         bytes = layout.pack(bytes, scratch)
       }
       const buffer = gpu.buffer(name, bytes.length, bytes, GPUBufferUsage.STORAGE)
@@ -62,8 +64,8 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
     function normalize(list, name) {
       list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
     }
-    function project(list, name, input, output, mode = 'write') {
-      const { n, format, parts, layout } = weights.get(name + '.weight')
+    function project(list, name, input, output, mode = 'write', override) {
+      const { n, format, parts, layout = override } = weights.get(name + '.weight')
       for (const { buffer, first, count } of parts) {
         const bindings = [input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]
         if (mode === 'bias') bindings.push(single(name + '.bias'))
@@ -72,7 +74,8 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
           list.push((pass, length) => run(pass, Math.ceil(length / tileRows)))
         } else {
           const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
-          list.push(gpu.kernel('matvec.' + format, code, bindings, layout ? count / 8 : count))
+          const rowsPerGroup = layout ? (layout.rows ?? 8) : 1
+          list.push(gpu.kernel('matvec.' + format, code, bindings, count / rowsPerGroup))
         }
       }
     }
@@ -92,13 +95,16 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info)) {
       body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
       project(body, prefix + 'ffn_down', gate, x, 'add')
     }
-    if (!batch) {
-      normalize(head, 'output_norm')
-      project(head, 'output', norm, logits)
+    if (!batch) normalize(head, 'output_norm')
+    function buildOutput(layout) {
+      const runs = []
+      project(runs, 'output', norm, logits, 'write', layout)
+      return runs
     }
-    return { x, body, head }
+    return { x, body, head, buildOutput }
   }
-  const { x, body, head } = graph(1)
+  const { x, body, head, buildOutput } = graph(1)
+  head.push(...await outputKernels(gpu, weights.get('output.weight'), buildOutput))
   const embed = table.parts.map(({ buffer }) => gpu.kernel('embedding.' + table.format,
     table.layout ? table.layout.embedding(width) : wgsl.embedding(table.format, width),
     [step, buffer, x], width / 64))

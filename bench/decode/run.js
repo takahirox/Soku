@@ -10,7 +10,9 @@ import { withDemo } from '../../tests/smoke.js'
 
 const command = (...args) => execFileSync(args[0], args.slice(1), { encoding: 'utf8' }).trim()
 const verify = process.argv.includes('--verify')
-const name = verify ? 'verify-decode' : 'decode'
+const q8 = process.argv.includes('--q8')
+const experiment = q8 ? 'q8' : 'decode'
+const name = (verify ? 'verify-' : '') + experiment
 const dirty = command('git', 'status', '--porcelain', '--', 'bench', 'src', 'tests', 'scripts', 'package*.json')
 if (!verify) assert.equal(dirty, '', 'Commit sources before timing')
 const system = {
@@ -26,15 +28,15 @@ if (platform() === 'darwin') {
 const bundle = 'artifacts/' + name + '.mjs'
 await mkdir('artifacts', { recursive: true })
 await build({
-  entryPoints: ['bench/decode/workload.js'], bundle: true, format: 'esm', outfile: bundle,
+  entryPoints: ['bench/' + experiment + '/workload.js'], bundle: true, format: 'esm', outfile: bundle,
   plugins: [{ name: 'decode-layout', setup(builder) {
     builder.onResolve({ filter: /^\.\/qwen\.js$/ }, ({ importer }) => {
-      if (importer === resolve('src/model.js')) return { path: resolve('bench/prefill/prepare.js') }
+      if (importer === resolve('src/model.js')) return { path: resolve(q8 ? 'bench/q8/prepare.js' : 'bench/prefill/prepare.js') }
     })
   } }],
 })
 const configs = [['q4_0', 'split'], ['q4_0', 'gguf']]
-if (verify) configs.push(['fp16', 'gguf'])
+if (verify && !q8) configs.push(['fp16', 'gguf'])
 const file = variant => 'models/' + filename(variant)
 async function suite(runtime, run, tail, requests) {
   const report = { system, runtime, models: {} }
@@ -42,17 +44,19 @@ async function suite(runtime, run, tail, requests) {
   for (const [variant, layout] of configs) {
     const key = variant + '-' + layout
     const result = report.models[key] = await run(variant, layout)
-    console.log(key, result.config.adapter, verify ? 'verified' : Object.values(result.cases)
+    if (q8) console.log(key, result.config.adapter, verify ? 'verified' : result.summary.short.default.decodeTokensPerSecond)
+    else console.log(key, result.config.adapter, verify ? 'verified' : Object.values(result.cases)
       .map(c => (c.fixed ?? c.greedy).summary.decodeTokensPerSecond))
   }
-  report.tail = await tail()
-  for (const model of Object.values(report.models)) assert.deepEqual(model.config.adapter, report.tail.adapter)
+  if (!q8) report.tail = await tail()
+  const adapter = q8 ? report.models['q4_0-split'].config.adapter : report.tail.adapter
+  for (const model of Object.values(report.models)) assert.deepEqual(model.config.adapter, adapter)
   if (requests) {
     report.inferenceRequests = requests.length
     assert.equal(requests.length, 0)
   }
   await writeFile('artifacts/' + name + '-' + runtime + '.json', JSON.stringify(report) + '\n')
-  console.log('PASS', runtime, report.tail.result.results?.length ?? 'paired timings')
+  console.log('PASS', runtime, verify ? report.tail?.result.results.length ?? 'verified' : 'paired timings')
 }
 
 const workload = await import('../../' + bundle)
