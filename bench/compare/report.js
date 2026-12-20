@@ -20,6 +20,13 @@ export function render(data) {
     n + (pattern.test(file) ? artifact.bytes : 0), 0)
   const gguf = bytes(/\.gguf$/)
   const sizes = { soku: gguf, wllama: gguf, webllm: bytes(/\.bin$/), transformers: bytes(/\.onnx$/) }
+  const revision = name => {
+    const group = { webllm: 'mlc', transformers: 'onnx' }[name] ?? 'gguf'
+    const file = Object.keys(artifacts).find(key => key.startsWith(group + '/'))
+    const [repository, path] = artifacts[file].source.split('/resolve/')
+    const sha = path.split('/')[0]
+    return '[' + sha.slice(0, 10) + '](' + repository + '/tree/' + sha + ')'
+  }
   const software = { soku: 'Production default', wllama: versions['@wllama/wllama'],
     webllm: versions['@mlc-ai/web-llm'], transformers: versions['@huggingface/transformers'] }
   const lines = [
@@ -28,7 +35,7 @@ export function render(data) {
     'Series ' + data.protocol.series + ' · ' + data.date + ' · [Raw JSON](evidence/compare/' +
       fileName(data) + ') · [History](evidence/compare/) · [Reproduce or refresh](comparing.md)',
     '',
-    'Soku `' + system.revision + '`',
+    'Measured Soku revision `' + system.revision + '`.',
     chip + ' (' + model + ', ' + memory / 2 ** 30 + ' GiB), macOS ' + os + ', headless Chrome ' + chrome + '.',
     '',
     '## Warm generation on Apple WebGPU',
@@ -67,9 +74,9 @@ export function render(data) {
     '',
     '## Qwen2.5-0.5B-Instruct and local startup',
     '',
-    '| Engine | Version | Format | Model MiB | Import ms | Load ms | Ready ms |',
-    '| --- | --- | --- | ---: | ---: | ---: | ---: |',
-    ...engines.map(e => row([names[e.name], software[e.name], formats[e.name], fixed(sizes[e.name] / 2 ** 20),
+    '| Engine | Version | Format | Model revision | Model MiB | Import ms | Load ms | Ready ms |',
+    '| --- | --- | --- | --- | ---: | ---: | ---: | ---: |',
+    ...engines.map(e => row([names[e.name], software[e.name], formats[e.name], revision(e.name), fixed(sizes[e.name] / 2 ** 20),
       ...[e.libraryMs, e.loadMs, e.readyMs].map(n => e.summary.unsupported ? 'N/A' : fixed(n))])),
     '',
     'One cold initialization per engine from verified local files, excluding Internet',
