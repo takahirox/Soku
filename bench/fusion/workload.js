@@ -16,7 +16,8 @@ async function generation(model, arm, fixed) {
   for (const [name, prefill] of cases) {
     const result = results[name] = await trial(model, name, 'default', prefill, { fixed })
     const { predictions, prefillDispatches, prefillSubmissions } = result
-    const counts = result.dispatches = model.gpu.dispatches
+    // Oracle replay continues counting on the GPU after generation.
+    const counts = result.dispatches = { ...model.gpu.dispatches }
     const batch = prefill === 'batch' ? prefillSubmissions : 0
     const single = predictions - 1 + prefillSubmissions - batch
     const fused = arm === 'fused'
@@ -48,6 +49,11 @@ async function verifyModel(model, arm, baseline) {
     item.seeded = await trial(model, name, 'default', prefill, { temperature: 0.8 })
     baseline[name] ??= item
     check(same(item, baseline[name]) && same(item.seeded, baseline[name].seeded), 'Sequence mismatch ' + name)
+  }
+  for (const [name] of cases) {
+    const { dispatches, prefillDispatches, predictions, dispatchesPerDecode = 0 } = checks[name]
+    check(total(dispatches) === prefillDispatches + (predictions - 1) * dispatchesPerDecode,
+      'Saved dispatch count changed during verification for ' + arm + ' ' + name)
   }
   return checks
 }
