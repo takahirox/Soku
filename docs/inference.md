@@ -54,6 +54,23 @@ Eight lanes now read a 64-channel slice with one packed word per lane.
 The Q8 head and F16/F32 tensors retain their GGUF bytes. Downloads,
 verification, manual inputs and browser cache entries still use GGUF.
 
+## Single-token FFN
+
+For either Q4 layout, the shared graph uses one `ffn.swiglu` dispatch
+per layer during serial prefill and decode. Each group handles eight
+rows, sharing input loads across the gate and up projections. It writes
+one FP32 activation vector directly for the down projection. Default
+greedy decode uses 249 dispatches in one submission per prediction.
+
+Fusion requires the existing compute limits and at least 4 KiB of
+workgroup storage. The kernel uses 64 invocations, four storage
+bindings and 608 groups. It adds no adapter identity requirements.
+The graph prepares all 24 bindings before execution. If optional setup
+fails on a healthy device or the limits are insufficient, the graph uses
+the original projections and SwiGLU (297 dispatches per greedy prediction).
+Device loss and execution errors propagate. FP16 and batched prefill
+keep their separate projections. See [FFN measurements and limits](fusion.md).
+
 ## Q8 output projection
 
 The [Q8 kernel](../src/q8.js) uses eight lanes per vocabulary row and
