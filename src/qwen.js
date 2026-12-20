@@ -23,7 +23,7 @@ export async function setupFusion(gpu, format, build) {
   }
 }
 
-export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8, fusion = false) {
+export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8, fusion = true) {
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')

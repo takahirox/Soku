@@ -51,7 +51,7 @@ export async function prepare(gpu, tensors, status) {
     const model = await original(gpu, tensors, message => {
       if (message === 'Compiling WebGPU kernels') compiled = performance.now()
       status(message)
-    }, layout)
+    }, layout, undefined, false) // Keep the isolated gate projection in the layout benchmark.
     stats.setupMs = performance.now() - compiled
     stats.uploadMs = compiled - start - stats.repackMs
     if (uploaded !== (layout?.pack ? 173 : 0) || projections !== 173 ||

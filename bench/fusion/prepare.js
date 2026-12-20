@@ -16,7 +16,7 @@ export async function prepare(gpu, tensors, status) {
   const { layout, arm, integrated, runs } = stats
   const fused = arm === 'fused'
   const { kernel, buffer } = gpu
-  let compiled, up, count = 0
+  let compiled, up = false, count = 0
   gpu.buffer = function (name, size, data, usage) {
     if (name === 'up') up = true
     if (name !== 'normalized') return buffer.call(this, name, size, data, usage)
@@ -46,12 +46,13 @@ export async function prepare(gpu, tensors, status) {
     return run
   }
   try {
+    const fusion = fused && integrated ? undefined : fused || arm === 'failure'
     const model = await original(gpu, tensors, message => {
       if (message === 'Compiling WebGPU kernels') compiled = performance.now()
       status(message)
-    }, layout === 'split' ? split : null, undefined, fused && integrated ? undefined : fused || arm === 'failure')
+    }, layout === 'split' ? split : null, undefined, fusion)
     stats.setupMs = performance.now() - compiled
-    check(!up === fused && count === (fused || arm === 'failure' ? layers : 0), 'Unexpected fusion setup')
+    check(up !== fused && count === (fused || arm === 'failure' ? layers : 0), 'Unexpected fusion setup')
     if (arm === 'failure') check(!gpu.pipelines.has((layout === 'split' ? split : gguf).fused(width)), 'Rollback failed')
     else check(runs.length === layers * (fused ? 1 : 3), 'Subgraph coverage mismatch')
     return model
