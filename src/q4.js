@@ -17,18 +17,19 @@ export function splitQ4(bytes, destination = new Uint8Array(bytes.length)) {
 export const tileRows = 4
 
 export function wordLayout(read, pack) {
-  const unpack = `
-@group(0) @binding(1) var<storage, read> w: array<u32>;
-struct Terms { lo: vec4f, hi: vec4f }
-fn terms(b: u32, word: u32) -> Terms {
-  ${read}
+  const weights = (name, binding, fn) => `
+@group(0) @binding(${binding}) var<storage, read> ${name}: array<u32>;
+fn ${fn}(b: u32, word: u32) -> Terms {
+  ${read(name)}
   let scale = unpack2x16float(scales)[b % 2u];
   let bytes = vec4u(codes) >> vec4u(0, 8, 16, 24);
   return Terms((vec4f(bytes & vec4u(15)) - 8.0) * scale,
                (vec4f((bytes >> vec4u(4)) & vec4u(15)) - 8.0) * scale);
 }`
+  const unpack = `struct Terms { lo: vec4f, hi: vec4f }${weights('w', 1, 'terms')}`
   return {
     pack,
+    fused: n => projection(n, 'swiglu', unpack + weights('up', 3, 'upTerms'), 1),
     embedding: n => embedding(n, unpack),
     matvec: (n, mode) => projection(n, mode, unpack, 1),
     matmul: (n, mode) => projection(n, mode, unpack, tileRows),
@@ -36,17 +37,17 @@ fn terms(b: u32, word: u32) -> Terms {
   }
 }
 
-export const split = wordLayout(`
-  let codes = w[b * 4u + word];
-  let scales = w[arrayLength(&w) / 9u * 8u + b / 2u];`, splitQ4)
+export const split = wordLayout(w => `
+  let codes = ${w}[b * 4u + word];
+  let scales = ${w}[arrayLength(&${w}) / 9u * 8u + b / 2u];`, splitQ4)
 
 // Same lanes and arithmetic as split, reconstructing words from GGUF.
-export const gguf = wordLayout(`
+export const gguf = wordLayout(w => `
   let base = b * 9u / 2u;
-  let scales = w[base];
+  let scales = ${w}[base];
   let i = base + word;
-  var codes = w[i + 1u];
-  if (b % 2u == 0u) { codes = (w[i] >> 16u) | (codes << 16u); }`)
+  var codes = ${w}[i + 1u];
+  if (b % 2u == 0u) { codes = (${w}[i] >> 16u) | (codes << 16u); }`)
 
 // Chrome reports an empty device string. Dawn identifies the chip. Keep
 // unknown architectures, fallback adapters and other named GPUs on GGUF.
@@ -92,14 +93,18 @@ ${unpack}
 // Unroll the token tile to keep independent accumulators in registers.
 // A single terms() fetch and unpack feeds every token in this tile.
 function projection(n, mode, unpack, rows) {
-  const each = fn => Array.from({ length: rows }, (_, i) => fn(i)).join('\n')
+  // For SwiGLU the two slots correspond to weights, not token rows.
+  // Share the input loads and both barriers, with the same reduction tree.
+  const fused = mode === 'swiglu'
+  const slots = fused ? 2 : rows
+  const each = fn => Array.from({ length: slots }, (_, i) => fn(i)).join('\n')
   return `
 ${unpack}
 @group(0) @binding(0) var<storage, read> x: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> y: array<f32>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<f32>;' : ''}
-var<workgroup> low: array<vec4f, ${64 * rows}>;
-var<workgroup> high: array<vec4f, ${64 * rows}>;
+var<workgroup> low: array<vec4f, ${64 * slots}>;
+var<workgroup> high: array<vec4f, ${64 * slots}>;
 @compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,
                                       @builtin(workgroup_id) group: vec3u,
                                       @builtin(local_invocation_index) lane: u32) {
@@ -112,7 +117,15 @@ var<workgroup> high: array<vec4f, ${64 * rows}>;
   var hi${i} = vec4f(0);`)}
   for (var b = block; b < ${n / 32}u; b += 2u) {
     let t = terms(row * ${n / 32}u + b, word);
-    ${each(i => `
+    ${fused ? `
+    let u = upTerms(row * ${n / 32}u + b, word);
+    let src = b * 8u + word;
+    let a = x[src];
+    let c = x[src + 4u];
+    lo0 += a * t.lo;
+    hi0 += c * t.hi;
+    lo1 += a * u.lo;
+    hi1 += c * u.hi;` : each(i => `
     let src${i} = (token + ${i}u) * ${n / 4}u + b * 8u + word;
     lo${i} += x[src${i}] * t.lo;
     hi${i} += x[src${i} + 4u] * t.hi;`)}
@@ -128,14 +141,16 @@ var<workgroup> high: array<vec4f, ${64 * rows}>;
   }
   workgroupBarrier();
   if (lane % 8u == 0u) {
+    ${fused ? 'var dots: vec2f;' : ''}
     ${each(i => `{
       let j = offset${i};
       let v = (low[j] + low[j + 2u]) + (low[j + 1u] + low[j + 3u]);
       let pair = v.xy + v.zw;
       let dot = pair.x + pair.y;
-      let dst = (token + ${i}u) * (groups.x * 8u) + row;
-      y[dst] ${mode === 'add' ? '+=' : '='} dot ${mode === 'bias' ? '+ bias[row]' : ''};
+      ${fused ? `dots[${i}] = dot;` : `let dst = (token + ${i}u) * (groups.x * 8u) + row;
+      y[dst] ${mode === 'add' ? '+=' : '='} dot ${mode === 'bias' ? '+ bias[row]' : ''};`}
     }`)}
+    ${fused ? 'y[row] = dots.x / (1.0 + exp(-dots.x)) * dots.y;' : ''}
   }
 }`
 }
