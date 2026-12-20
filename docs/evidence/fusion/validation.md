@@ -12,9 +12,12 @@ The [report](../../fusion.md) describes the kernel, controls and decision.
 
 ## Mandatory pre-merge validation
 
-Validated source head `a4b9a101a609d6450fd0c800de2696115fa81ad3`.
-The evidence follow-up changes documentation only. Verify the source
-digest and refresh evidence for the reviewed PR head.
+The regression suite and integrated benchmarks ran at
+`a4b9a101a609d6450fd0c800de2696115fa81ad3`. The only source change
+since that run snapshots and checks dispatch counts in the fusion runner.
+`npm run test:fusion` passed again at
+`6f0e8b638d15caa8becab48f5159db6b7fbf4f89` on Chrome and native Dawn.
+The digest below covers this corrected source.
 
 ```sh
 git ls-files --stage src scripts web tests bench .nvmrc .github/workflows package.json package-lock.json |
@@ -27,7 +30,17 @@ git ls-files --stage src scripts web tests bench .nvmrc .github/workflows packag
 | AC2 | [Install, build and regression commands](../../fusion.md#reproduction) | Both verified models, finite logits, matching selection, streaming, reset and cache behavior | See [local checks](checks.txt). The 16-token Chrome integration counted 13,865 WebGPU calls. The 57 native one-row passes dispatched 1,368 fused Q4 kernels. FP16 used 1,368 standalone SwiGLU calls. The 225-ID prefill retained 192 standalone SwiGLU dispatches. |
 | AC3 | `npm run bench:fusion` and `npm run bench:fusion -- --integrated` | Warmup and seven interleaved hardware pairs per fixture and layout in both runtimes | [Measurements and raw trials](../../fusion.md#hardware-results) include the GGUF matched control. Identical 17-token sequences, 16 intervals, one submission per decode step. Recomputed trial medians, extrema and wins from the raw records. |
 | AC4 | Check default selection and repeat with `--integrated` | Practical benefit with safe fallback and no material unexplained regressions | [Decision](../../fusion.md#decision) covers consistent isolated wins, improved Dawn and GGUF decode and mixed Chrome split results. Repeated through default setup on both runtimes. |
-| AC5 | Check docs, scoped diff, `git diff --check main...HEAD`, `git ls-files '*.gguf*'` and hosted CI | Clean changes, no assets or secrets, hosted `check` passes | Local diff checks passed. No tracked model files, checkpoint changes, secrets or cache changes. Hosted result unavailable for the local head. |
+| AC5 | Check docs, scoped diff, `git diff --check main...HEAD`, `git ls-files '*.gguf*'` and hosted CI | Clean changes, no assets or secrets, hosted `check` passes | Local diff checks passed. No tracked model files, checkpoint changes, secrets or cache changes. Hosted CI passed on the previously reviewed `e496e41` and needs confirmation on the updated PR head. |
+
+The new check reproduced the long-prompt overcount before the fix.
+After oracle replay and seeded generation, all 28 saved dispatch totals
+equaled `prefillDispatches + (predictions - 1) * dispatchesPerDecode`.
+For both runtimes and layouts, the 225-ID prompt used 2,352 prefill
+dispatches and 16 decode steps. Fusion used 6,336 dispatches in total,
+including 384 fused FFN calls. Unfused, matched (GGUF) and injected
+failure runs used 7,104 each. Per-kernel counts matched all seven
+integrated benchmark rounds, using unfused as the failure control.
+Greedy, seeded and oracle replay IDs matched the previous reports.
 
 The worktree started at `e527fc25f295379091a90fb6f60ea4de3be4bf4a`
 with the same tree as `74406cc`. Local `main` at `1a91dd4` predates
@@ -52,7 +65,7 @@ Refresh the validation record against the PR head and confirm hosted CI.
 
 ## Blockers
 
-For #23 AC5, the local head has no hosted PR check. Once a PR exists,
+For #23 AC5, the local head has no hosted PR check. After PR #24 is updated,
 verify that the `check` job of [ci.yml](../../../.github/workflows/ci.yml)
 passed on the reviewed SHA. Keep the Issue open until that evidence is
 available and all criteria pass.
