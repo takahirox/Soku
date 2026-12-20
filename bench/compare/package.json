@@ -1,0 +1,10 @@
+{
+  "name": "soku-compare",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "@mlc-ai/web-llm": "0.2.89",
+    "@wllama/wllama": "4.1.0"
+  }
+}

@@ -24,7 +24,10 @@
     "test:decode": "node bench/decode/run.js --verify",
     "bench:decode": "node bench/decode/run.js",
     "test:prefill": "node bench/prefill/run.js --verify",
-    "bench:prefill": "node bench/prefill/run.js"
+    "bench:prefill": "node bench/prefill/run.js",
+    "bench:compare": "node bench/compare/run.js",
+    "test:compare": "node bench/compare/run.js --verify",
+    "bench:report": "node bench/compare/report.js"
   },
   "dependencies": {
     "webgpu": "0.6.2"

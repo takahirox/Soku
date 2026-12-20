@@ -23,6 +23,18 @@ Start from `main` and keep the diff within the Issue's scope. Inspect the diff
 and run the applicable checks. Write concise commits explaining what changed
 and why, with a plain Issue reference such as `#12`.
 
+For changes that may affect loading, memory use or inference performance,
+[run the browser comparison](comparing.md) on the reference Mac when available.
+Commit the new raw evidence and [latest table](benchmarks.md) or link a
+relevant recorded run in the PR. Give the measured revision and explain any
+differences from the PR head. Review regressions against the same series.
+
+Non-performance changes need no refresh. If the Mac is unavailable, explain
+the skipped comparison in the PR when relevant and preserve the last valid
+table, date, revision and raw evidence. This routine skip alone does not
+block merging or closing an Issue. Hardware evidence explicitly required by
+the source Issue remains mandatory. Hosted CI runs the lightweight tests only.
+
 ## Open a pull request
 
 Use the [PR template](../.github/pull_request_template.md) and target `main`.

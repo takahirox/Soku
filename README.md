@@ -1,6 +1,6 @@
 # Soku
 
-[**Live Demo**](https://takahirox.github.io/Soku/) · [Local quickstart](#quickstart)
+[**Live Demo**](https://takahirox.github.io/Soku/) · [Local quickstart](#quickstart) · [**Browser benchmarks**](docs/benchmarks.md)
 
 Run Qwen2.5-0.5B-Instruct locally with a shared WebGPU inference core.
 Open the [demo](https://takahirox.github.io/Soku/) in WebGPU-enabled Chrome

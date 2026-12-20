@@ -14,6 +14,10 @@ Validated head SHA: `<commit>`
 <!-- Explain failed, pending, or skipped checks. Refresh results when the
 head changes. Cite any required external decision or evidence. -->
 
+<!-- For performance changes, link the browser comparison and measured revision
+or explain why the reference Mac was unavailable. Preserve the last valid
+results on a skip. Check the Issue for mandatory hardware evidence. -->
+
 | Criterion | Command or inspection | Expected result | Actual result and evidence |
 | --- | --- | --- | --- |
 | AC1 | | | |
