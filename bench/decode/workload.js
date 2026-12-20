@@ -57,7 +57,7 @@ async function trial(model, name, mode, prefill, { temperature = 0, fixed = fals
     trace.maps.every(size => size === bytes), 'Unexpected readback ' + JSON.stringify(trace))
   for (const key of ['greedy.tiles', 'greedy.final'])
     check((dispatches[key] ?? 0) === (gpu ? predictions : 0), 'Unexpected dispatch ' + key)
-  return { ids, reason, text, prefill, predictions, ...trace, submissions, prefillSubmissions,
+  return { ids, reason, text, prefill, prefillDispatches: result.prefillDispatches, predictions, ...trace, submissions, prefillSubmissions,
     gpuBufferBytes, ttftMs, decodeTokensPerSecond, totalMs }
 }
 

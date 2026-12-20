@@ -17,6 +17,8 @@
     "bench:layout": "node bench/run.js",
     "bench:loading": "node bench/loading/run.js",
     "test:loading": "node tests/loading.js",
+    "test:fusion": "node --test tests/fusion.test.js && node bench/fusion/verify.js && node bench/decode/run.js --fusion --verify",
+    "bench:fusion": "node bench/decode/run.js --fusion",
     "test:q8": "node --test tests/q8.test.js && node bench/q8/verify.js && node bench/decode/run.js --q8 --verify",
     "bench:q8": "node bench/decode/run.js --q8",
     "test:decode": "node bench/decode/run.js --verify",

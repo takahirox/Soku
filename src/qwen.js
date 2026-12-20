@@ -9,7 +9,21 @@ import * as wgsl from './kernels.js'
 // one-workgroup-per-row dispatch within WebGPU's 65535 group limit.
 const rowsPerShard = 32768
 
-export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8) {
+// The one-row graph already binds larger weights, uses five storage
+// bindings and dispatches more groups. Fusion needs 4 KiB for two reductions.
+export async function setupFusion(gpu, format, build) {
+  const { limits } = gpu.device
+  if (format !== 'q4_0' || !supportsCompute(limits) || limits.maxComputeWorkgroupStorageSize < 4096)
+    return
+  try {
+    return await gpu.setupOptional('FFN fusion', build)
+  } catch (error) {
+    if (!(error instanceof SetupError)) throw error
+    gpu.check()
+  }
+}
+
+export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8, fusion = false) {
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -48,6 +62,16 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8)
   const cache = Array.from({ length: layers }, (_, i) => [
     vector('blk.' + i + '.keys', kv * context), vector('blk.' + i + '.values', kv * context),
   ])
+  const normalized = vector('normalized', width)
+  const activated = vector('gate', hidden)
+  // Prepare all layers atomically. The verified FFN matrices are single
+  // shards in the same format and layout as the embedding table.
+  const fused = fusion && await setupFusion(gpu, table.format, () => {
+    const code = (q4 ?? gguf).fused(width)
+    return cache.map((_, i) => gpu.kernel('ffn.swiglu', code, [
+      normalized, single(`blk.${i}.ffn_gate.weight`), activated, single(`blk.${i}.ffn_up.weight`),
+    ], hidden / 8))
+  })
 
   // Bind the same layer graph to one row for decode or a reusable slab for
   // prefill. Only the packed projections round up the dispatch to whole tiles.
@@ -56,10 +80,11 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8)
     const activation = (name, n) => allocate(name, n * rows * 4)
     const x = allocate('residual', width * rows * 4, null,
       GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
-    const norm = activation('normalized', width)
+    const norm = batch ? activation('normalized', width) : normalized
     const q = activation('query', width), k = activation('key', kv), v = activation('value', kv)
     const attn = activation('attention', width)
-    const gate = activation('gate', hidden), up = activation('up', hidden)
+    const gate = batch ? activation('gate', hidden) : activated
+    const up = batch || !fused ? activation('up', hidden) : undefined
     const body = [], head = []
     function normalize(list, name) {
       list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
@@ -90,9 +115,12 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8)
       body.push(gpu.kernel('attention', wgsl.attention, [step, q, keys, values, attn], 14))
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
-      project(body, prefix + 'ffn_gate', norm, gate)
-      project(body, prefix + 'ffn_up', norm, up)
-      body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
+      if (!batch && fused) body.push(fused[i])
+      else {
+        project(body, prefix + 'ffn_gate', norm, gate)
+        project(body, prefix + 'ffn_up', norm, up)
+        body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
+      }
       project(body, prefix + 'ffn_down', gate, x, 'add')
     }
     if (!batch) normalize(head, 'output_norm')
