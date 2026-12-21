@@ -13,7 +13,7 @@ export const reference = {
   os: '27.2.1 26B131', chrome: '159.0.8154.108',
 }
 export const configs = {
-  soku: {}, wllama: { flash_attn: true }, webllm: {}, transformers: { dtype: 'q4' },
+  soku: {}, wllama: { flash_attn: false }, webllm: {}, transformers: { dtype: 'q4' },
 }
 export const protocol = {
   series: 2, batch: 1, context: 512, temperature: 0, trials: 8, warmupsPerLoad: 2,
@@ -49,6 +49,8 @@ function verifyBackend({ devices, info, name, inferenceRequests, readyMs, librar
     assert.equal(info.settings.flash_attn, config.flash_attn)
     assert.equal(info.settings.n_threads, config.n_threads)
     assert.equal(info.threads, config.n_threads ?? 8)
+    assert.ok(info.logs.some(line => config.flash_attn ? /Flash Attention enabled/.test(line) :
+      /flash_attn\s+= disabled/.test(line)), 'Missing effective FlashAttention setting')
     assert.equal(info.settings.n_parallel, 1)
     assert.equal(info.settings.cache_type_k, 'f16')
     assert.equal(info.settings.cache_type_v, 'f16')
@@ -86,11 +88,18 @@ export function metrics(name, result) {
     (workload === 'long' || text.startsWith('1, 2')), 'Invalid generation')
   assert.ok(positive(totalMs), 'Invalid completion time')
   boundaries(textMs, totalMs, false)
+  if (name === 'soku') {
+    assert.equal(result.greedyDispatches, ids.length, 'Missing GPU greedy selection')
+    assert.ok(!result.prefillFallback, 'Unexpected prefill fallback')
+  }
   if (name === 'wllama' || name === 'webllm') {
     assert.ok(usage.prompt_tokens === promptIds.length && usage.completion_tokens === ids.length &&
       usage.total_tokens === ids.length + promptIds.length, 'Incorrect completion usage')
   }
   if (name === 'wllama') {
+    assert.ok(positive(timings.predicted_ms) &&
+      Math.abs(timings.predicted_per_second * timings.predicted_ms / 1000 - (ids.length - 1)) < 0.01,
+      'Invalid predicted timing')
     assert.deepEqual(result.replay, { ids, reason, text }, 'ID verification replay mismatch')
     assert.ok(!idMs.length && !streamed.length && throughFirstId === null && readsThroughFirstId === null,
       'Text deltas are not sampled IDs')
@@ -109,7 +118,8 @@ export function metrics(name, result) {
     ? usage.extra.time_to_first_token_s * 1000 : result.prefillMs
   const nativeDecode = name === 'wllama' ? timings.predicted_per_second :
     name === 'webllm' ? usage.extra.decode_tokens_per_s : result.nativeDecode
-  if (name !== 'transformers') assert.ok(positive(prefill) && positive(nativeDecode), 'Invalid native counters')
+  if (name !== 'transformers') assert.ok(positive(prefill) && prefill <= totalMs && positive(nativeDecode),
+    'Invalid native counters')
   return {
     firstId: idMs[0] ?? null, firstText: textMs[0], total: totalMs,
     decode: idMs.length ? (ids.length - 1) * 1000 / (idMs.at(-1) - idMs[0]) : null,
