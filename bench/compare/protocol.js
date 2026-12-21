@@ -5,34 +5,37 @@ import lock from './package-lock.json' with { type: 'json' }
 import digests from './hashes.json' with { type: 'json' }
 
 export const engines = ['soku', 'wllama', 'webllm', 'transformers']
-export const workloads = ['short', 'long']
-export const fixtures = Object.fromEntries([oracle.q4_0, oracle.repeatedTags].map(({ prompt, promptIds }, i) =>
-  [workloads[i], { prompt, promptIds }]))
+export const workloads = ['short', 'long', 'extended']
+export const fixtures = Object.fromEntries([oracle.q4_0, oracle.repeatedTags, oracle.q4_0]
+  .map(({ prompt, promptIds }, i) => [workloads[i], { prompt, promptIds, budget: i === 2 ? 49 : 17 }]))
 export const reference = {
   chip: 'Apple M4 Max', model: 'Mac16,5', memory: 68719476736,
   os: '27.2.1 26B131', chrome: '159.0.8154.108',
 }
+export const configs = {
+  soku: {}, wllama: { flash_attn: false }, webllm: {}, transformers: { dtype: 'q4' },
+}
 export const protocol = {
-  series: 1, batch: 1, context: 512, temperature: 0, budget: 17, trials: 7,
-  prefixReuse: false, speculative: false, fixtures,
+  series: 2, batch: 1, context: 512, temperature: 0, trials: 8, warmupsPerLoad: 2,
+  prefixReuse: false, speculative: false, fixtures, configs,
 }
 
-export function schedule(random = Math.random) {
-  const pairs = engines.flatMap(name => workloads.map(workload => ({ name, workload })))
-  const order = [...pairs] // first visit to each pair is a warmup
-  for (let i = 0; i < protocol.trials; i++) {
-    const remaining = [...pairs]
-    while (remaining.length)
-      order.push(remaining.splice(Math.floor(random() * remaining.length), 1)[0])
-  }
+export function shuffle(items, random = Math.random) {
+  const remaining = [...items], order = []
+  while (remaining.length) order.push(remaining.splice(Math.floor(random() * remaining.length), 1)[0])
   return order
+}
+
+export function schedule(trials, random = Math.random) {
+  return Array.from({ length: protocol.warmupsPerLoad + trials }, (_, round) =>
+    shuffle(workloads, random).map(workload => ({ workload, warmup: round < protocol.warmupsPerLoad }))).flat()
 }
 
 const positive = n => Number.isFinite(n) && n > 0
 
-function verifyBackend({ devices, info, name, inferenceRequests, readyMs }, versions) {
+function verifyBackend({ devices, info, name, inferenceRequests, readyMs, libraryMs, loadMs }, versions, config) {
   assert.equal(inferenceRequests, 0, 'Unexpected inference request')
-  assert.ok(positive(readyMs), 'Missing time to ready')
+  assert.ok(positive(libraryMs) && positive(loadMs) && Math.abs(libraryMs + loadMs - readyMs) < 0.001)
   assert.ok(devices?.length && devices.every(d => d.isFallbackAdapter === false && d.vendor === 'apple' &&
     /^metal/.test(d.architecture) && !/swiftshader|llvmpipe|software/i.test(JSON.stringify(d))) &&
     devices.some(d => positive(d.submissions)), 'Hardware Apple WebGPU required')
@@ -42,42 +45,86 @@ function verifyBackend({ devices, info, name, inferenceRequests, readyMs }, vers
     assert.equal(info.adapter.fallback, false)
   } else if (name === 'wllama') {
     assert.equal(info.n_ctx, protocol.context)
+    assert.equal(info.n_batch, 512)
+    assert.equal(info.settings.flash_attn, config.flash_attn)
+    assert.equal(info.settings.n_threads, config.n_threads)
+    assert.equal(info.threads, config.n_threads ?? 8)
+    assert.ok(info.logs.some(line => config.flash_attn ? /Flash Attention enabled/.test(line) :
+      /flash_attn\s+= disabled/.test(line)), 'Missing effective FlashAttention setting')
+    assert.equal(info.settings.n_parallel, 1)
+    assert.equal(info.settings.cache_type_k, 'f16')
+    assert.equal(info.settings.cache_type_v, 'f16')
     assert.ok(info.logs.some(line => /using device WebGPU/.test(line)) &&
+      info.logs.some(line => /WebGPU KV buffer/.test(line)) &&
       info.logs.some(line => /offloaded 25\/25 layers to GPU/.test(line)), 'Missing WebGPU offload')
   } else if (name === 'webllm') {
     assert.equal(info.context_window_size, protocol.context)
     assert.equal(info.temperature, 0)
+    assert.equal(info.top_p, 0.00001)
+    assert.equal(info.repetition_penalty, 1)
   } else {
-    assert.equal(info.dtype, 'q4')
+    assert.equal(info.dtype, config.dtype)
     assert.equal(info.provider, 'webgpu')
     assert.equal(info.ort, versions['onnxruntime-web'])
     assert.equal(info.transformers, versions['@huggingface/transformers'])
   }
 }
 
+function boundaries(times, total, strict) {
+  assert.ok(times.length && times.every((ms, i) => positive(ms) && ms <= total &&
+    (!i || (strict ? ms > times[i - 1] : ms >= times[i - 1]))), 'Invalid event timestamps')
+}
+
 export function metrics(name, result) {
-  const { workload, ids, promptIds, text, reason, arrivalsMs, totalMs, submissions, timings } = result
-  assert.deepEqual(promptIds, fixtures[workload].promptIds, 'Different prompt IDs')
+  const { workload, ids, promptIds, text, reason, idMs, streamed, textMs, totalMs, submissions,
+    throughFirstId, reads, readsThroughFirstId, timings, usage } = result
+  const fixture = fixtures[workload]
+  assert.deepEqual(promptIds, fixture.promptIds, 'Different prompt IDs')
   assert.ok(Number.isInteger(submissions) && submissions > 0, 'No WebGPU submissions')
-  assert.ok(ids.length === protocol.budget && reason === 'length' &&
+  assert.ok(Number.isInteger(reads) && reads >= 0)
+  assert.ok(ids.length === fixture.budget && reason === 'length' &&
     ids.every(id => Number.isInteger(id) && id >= 0 && id < 151643), 'EOS or invalid token budget')
-  assert.ok(text.trim() && !text.includes('�') && (workload !== 'short' || text.includes('1, 2')),
-    'Invalid generation')
-  assert.ok(arrivalsMs.length === ids.length && positive(totalMs) &&
-    arrivalsMs.every((ms, i) => positive(ms) && ms <= totalMs && (!i || ms > arrivalsMs[i - 1])),
-    'Invalid token boundaries')
-  if (name === 'wllama') {
-    assert.ok(result.usage.prompt_tokens === promptIds.length && result.generated === ids.length &&
-      timings.cache_n === 0 && timings.prompt_n === promptIds.length &&
-      timings.predicted_n === ids.length && result.usage.completion_tokens === ids.length &&
-      !timings.draft_n, 'Unexpected llama.cpp counts or cache reuse')
+  assert.ok(text.trim() && !text.includes('�') && !text.includes(fixture.prompt) &&
+    (workload === 'long' || text.startsWith('1, 2')), 'Invalid generation')
+  assert.ok(positive(totalMs), 'Invalid completion time')
+  boundaries(textMs, totalMs, false)
+  if (name === 'soku') {
+    assert.equal(result.greedyDispatches, ids.length, 'Missing GPU greedy selection')
+    assert.ok(!result.prefillFallback, 'Unexpected prefill fallback')
   }
-  const prefillMs = name === 'wllama' ? timings?.prompt_ms : result.prefillMs
-  if (name !== 'transformers') assert.ok(positive(prefillMs), 'Invalid prefill')
+  if (name === 'wllama' || name === 'webllm') {
+    assert.ok(usage.prompt_tokens === promptIds.length && usage.completion_tokens === ids.length &&
+      usage.total_tokens === ids.length + promptIds.length, 'Incorrect completion usage')
+  }
+  if (name === 'wllama') {
+    assert.ok(positive(timings.predicted_ms) &&
+      Math.abs(timings.predicted_per_second * timings.predicted_ms / 1000 - (ids.length - 1)) < 0.01,
+      'Invalid predicted timing')
+    assert.deepEqual(result.replay, { ids, reason, text }, 'ID verification replay mismatch')
+    assert.ok(!idMs.length && !streamed.length && throughFirstId === null && readsThroughFirstId === null,
+      'Text deltas are not sampled IDs')
+    assert.ok(timings.cache_n === 0 && usage.prompt_tokens_details.cached_tokens === 0 &&
+      timings.prompt_n === promptIds.length && timings.predicted_n === ids.length &&
+      !timings.draft_n, 'Unexpected llama.cpp counts or cache reuse')
+  } else {
+    assert.deepEqual(streamed, ids, 'Different streamed IDs')
+    assert.equal(idMs.length, ids.length, 'Missing ID timestamps')
+    boundaries(idMs, totalMs, true)
+    assert.ok(idMs[0] <= textMs[0] && idMs.at(-1) <= textMs.at(-1), 'Text before ID')
+    assert.ok(Number.isInteger(throughFirstId) && throughFirstId > 0 && throughFirstId < submissions)
+    assert.ok(Number.isInteger(readsThroughFirstId) && readsThroughFirstId >= 0 && readsThroughFirstId <= reads)
+  }
+  const prefill = name === 'wllama' ? timings.prompt_ms : name === 'webllm'
+    ? usage.extra.time_to_first_token_s * 1000 : result.prefillMs
+  const nativeDecode = name === 'wllama' ? timings.predicted_per_second :
+    name === 'webllm' ? usage.extra.decode_tokens_per_s : result.nativeDecode
+  if (name !== 'transformers') assert.ok(positive(prefill) && prefill <= totalMs && positive(nativeDecode),
+    'Invalid native counters')
   return {
-    ttft: arrivalsMs[0], total: totalMs,
-    prefill: prefillMs ? promptIds.length * 1000 / prefillMs : null,
-    decode: (ids.length - 1) * 1000 / (arrivalsMs.at(-1) - arrivalsMs[0]),
+    firstId: idMs[0] ?? null, firstText: textMs[0], total: totalMs,
+    decode: idMs.length ? (ids.length - 1) * 1000 / (idMs.at(-1) - idMs[0]) : null,
+    prefill: prefill ?? null, nativeDecode: nativeDecode ?? null,
+    submissions, throughFirstId, reads, readsThroughFirstId,
   }
 }
 
@@ -85,33 +132,43 @@ export function summarize(rows) {
   return Object.fromEntries(Object.keys(rows[0]).map(key => {
     const sorted = rows.map(row => row[key]).sort((a, b) => a - b)
     if (sorted.every(n => n === null)) return [key, null]
-    assert.ok(sorted.every(positive))
+    assert.ok(sorted.every(n => Number.isFinite(n) && n >= 0))
     const middle = Math.floor(sorted.length / 2)
     return [key, { median: (sorted[middle] + sorted[sorted.length - 1 - middle]) / 2,
       min: sorted[0], max: sorted.at(-1) }]
   }))
 }
 
-export function analyze(engine, versions) {
-  if (engine.error) return { unsupported: engine.error }
+export function analyze({ name, loads, config }, versions, trials = protocol.trials) {
   try {
-    verifyBackend(engine, versions)
+    for (const load of loads) {
+      if (load.error) return { unsupported: load.error }
+      assert.equal(load.name, name)
+      verifyBackend(load, versions, config)
+    }
   } catch (error) { return { unsupported: error.message } }
   const summary = {}
   for (const workload of workloads) {
-    const trials = engine.observations.filter(o => o.workload === workload)
     try {
-      assert.equal(trials.length, protocol.trials + 1, 'Missing warmup or trials')
-      const rows = trials.map(row => metrics(engine.name, row))
-      summary[workload] = summarize(rows.slice(1))
+      const rows = loads.flatMap(load => load.observations.filter(o => o.workload === workload))
+      const measured = []
+      for (const row of rows) {
+        const sample = metrics(name, row)
+        assert.deepEqual(row.ids, rows[0].ids, 'Unstable greedy output')
+        assert.equal(row.text, rows[0].text, 'Unstable text')
+        if (!row.warmup) measured.push(sample)
+      }
+      assert.equal(measured.length, trials, 'Missing trials')
+      assert.equal(rows.length, trials + loads.length * protocol.warmupsPerLoad, 'Missing warmup')
+      summary[workload] = summarize(measured)
     } catch (error) { summary[workload] = { excluded: error.message.split('\n')[0] } }
   }
   return summary
 }
 
-export function validate(data) {
+export function validate(data, { diagnostic = false } = {}) {
   assert.deepEqual(data.protocol, protocol)
-  assert.deepEqual(data.system.reference, reference)
+  if (!diagnostic) assert.deepEqual(data.system.reference, reference)
   assert.match(data.system.sourceTree, /^[a-f0-9]{40}$/)
   assert.match(data.system.revision, /^[a-f0-9]{40}$/)
   assert.equal(new Date(data.date).toISOString(), data.date)
@@ -125,30 +182,35 @@ export function validate(data) {
     assert.match(artifact.source, /^https:\/\/(huggingface\.co|raw\.githubusercontent\.com)\/.+\/[a-f0-9]{40}\//)
   }
   assert.deepEqual(data.engines.map(e => e.name).sort(), [...engines].sort())
-  const pairs = schedule(() => 0).slice(0, engines.length * workloads.length)
-  assert.equal(data.order.length, pairs.length * (protocol.trials + 1))
-  for (let i = 0; i < data.order.length; i += pairs.length) {
-    const round = data.order.slice(i, i + pairs.length)
-    const keys = rows => rows.map(row => row.name + '/' + row.workload).sort()
-    assert.deepEqual(keys(round), keys(pairs))
-  }
+  assert.equal(data.mode, 'comparison')
+  const [first, second] = data.order
+  assert.equal(data.order.length, 2)
+  assert.deepEqual([...first].sort(), [...engines].sort())
+  assert.deepEqual(second, [...first].reverse())
+  const size = (protocol.warmupsPerLoad + protocol.trials / 2) * workloads.length
   for (const engine of data.engines) {
+    assert.deepEqual(engine.config, configs[engine.name])
+    assert.equal(engine.loads.length, 2)
     assert.deepEqual(engine.summary, analyze(engine, data.versions))
     if (engine.summary.unsupported) continue
-    const expected = data.order.map(({ name, workload }, sequence) => ({ name, workload, sequence }))
-      .filter(row => row.name === engine.name)
-    assert.deepEqual(engine.observations.map(({ workload, sequence }) =>
-      ({ name: engine.name, workload, sequence })), expected)
-    assert.ok(positive(engine.libraryMs) && positive(engine.loadMs) &&
-      Math.abs(engine.libraryMs + engine.loadMs - engine.readyMs) < 0.001)
-    const order = engine.observations.map(o => o.workload)
-    assert.deepEqual(order.slice(0, 2), workloads)
-    assert.equal(order.length, 2 * (protocol.trials + 1))
-    for (let i = 2; i < order.length; i += 2) assert.deepEqual(order.slice(i, i + 2).sort(), ['long', 'short'])
+    for (const [block, load] of engine.loads.entries()) {
+      const offset = (block * engines.length + data.order[block].indexOf(engine.name)) * size
+      assert.equal(load.observations.length, size)
+      for (let i = 0; i < size; i += workloads.length) {
+        const round = load.observations.slice(i, i + workloads.length)
+        assert.deepEqual(round.map(o => o.workload).sort(), [...workloads].sort())
+        for (const [j, row] of round.entries()) {
+          assert.equal(row.sequence, offset + i + j)
+          assert.equal(row.warmup, i < protocol.warmupsPerLoad * workloads.length)
+        }
+      }
+    }
   }
+  const [soku, wllama] = ['soku', 'wllama'].map(name => data.engines.find(e => e.name === name))
   for (const key of workloads) {
-    const comparable = data.engines.filter(e => e.summary[key]?.decode)
-    assert.ok(comparable.some(e => e.name === 'soku') && comparable.length >= 2,
-      'No external GPU comparison for ' + key)
+    assert.ok(soku.summary[key]?.total && wllama.summary[key]?.total, 'Missing GGUF comparison for ' + key)
+    const answer = engine => engine.loads[0].observations.find(o => o.workload === key)
+    assert.deepEqual(answer(soku).ids, answer(wllama).ids, 'Different GGUF output IDs')
+    assert.equal(answer(soku).text, answer(wllama).text, 'Different GGUF output text')
   }
 }

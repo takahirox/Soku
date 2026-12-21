@@ -41,7 +41,7 @@ export async function withChrome(files, run) {
 }
 
 // Keep each engine in an isolated context. Only the scheduled page runs.
-export async function openEngine(browser, origin, name) {
+export async function openEngine(browser, origin, name, config) {
   const result = { name, observations: [], inferenceRequests: 0 }
   const page = await browser.newPage({ serviceWorkers: 'block' })
   let inference = false
@@ -64,20 +64,20 @@ export async function openEngine(browser, origin, name) {
       ws.close()
     })
     await page.goto(origin)
-    const setup = await evaluate(async name => {
+    const setup = await evaluate(async ({ name, config }) => {
       window.bench = await import('/browser.js')
-      return window.bench.init(name)
-    }, name)
+      return window.bench.init(name, config)
+    }, { name, config })
     Object.assign(result, setup)
     inference = true
   } catch (error) { fail(error) }
   return {
     result,
-    async trial(workload, prompt, sequence) {
+    async trial(workload, fixture, sequence, warmup) {
       if (result.error) return
       try {
-        const observation = await evaluate(prompt => window.bench.trial(prompt), prompt)
-        result.observations.push({ workload, sequence, ...observation })
+        const observation = await evaluate(input => window.bench.trial(input), fixture)
+        result.observations.push({ workload, sequence, warmup, ...observation })
       } catch (error) { fail(error) }
     },
     async finish() {

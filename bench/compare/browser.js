@@ -1,6 +1,5 @@
 import { chat } from '../../src/tokenizer.js'
 
-const budget = 17
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const now = () => performance.now()
 
@@ -8,6 +7,12 @@ const now = () => performance.now()
 // module worker. A shared counter avoids sending messages on the timed path.
 function monitor(report) {
   if (!self.GPUAdapter) return
+  const reads = new Int32Array(new SharedArrayBuffer(4))
+  const map = GPUBuffer.prototype.mapAsync
+  GPUBuffer.prototype.mapAsync = function (mode, ...args) {
+    if (mode & GPUMapMode.READ) Atomics.add(reads, 0, 1)
+    return map.call(this, mode, ...args)
+  }
   const request = GPUAdapter.prototype.requestDevice
   GPUAdapter.prototype.requestDevice = async function (...args) {
     const { vendor, architecture, device, description, isFallbackAdapter } = this.info
@@ -18,16 +23,19 @@ function monitor(report) {
       Atomics.add(submissions, 0, 1)
       return submit(...args)
     }
-    report({ vendor, architecture, device, description, isFallbackAdapter, submissions })
+    report({ vendor, architecture, device, description, isFallbackAdapter, submissions, reads })
     return gpu
   }
 }
 
 const devices = []
 monitor(info => devices.push(info))
-const count = () => devices.reduce((n, d) => n + Atomics.load(d.submissions, 0), 0)
+const count = () => ({
+  submissions: devices.reduce((n, d) => n + Atomics.load(d.submissions, 0), 0),
+  reads: devices[0] ? Atomics.load(devices[0].reads, 0) : 0,
+})
 export function backend() {
-  return devices.map(({ submissions, ...info }) => ({ ...info, submissions: Atomics.load(submissions, 0) }))
+  return devices.map(({ submissions, reads, ...info }) => ({ ...info, submissions: Atomics.load(submissions, 0) }))
 }
 
 let libraryMs
@@ -44,20 +52,19 @@ async function soku() {
     undefined, { expectedVariant: 'q4_0' })
   return {
     info: model.info,
-    async run(prompt, emit) {
-      let text = ''
+    async run(prompt, budget, emit, visible) {
       const result = await generate(model, { prompt, maxNewTokens: budget }, (piece, id) => {
-        if (id != null) emit()
-        text += piece
+        if (id != null) emit(id)
+        visible(piece)
       })
       const { ids, promptIds, reason, prefillMs, prefill, prefillFallback, gpuBufferBytes, dispatches } = result
-      return { ids, promptIds, reason, text, prefillMs, prefill, prefillFallback, gpuBufferBytes,
-        greedyDispatches: dispatches['greedy.final'] }
+      return { ids, promptIds, reason, prefillMs, prefill, prefillFallback, gpuBufferBytes,
+        nativeDecode: result.decodeTokensPerSecond, greedyDispatches: dispatches['greedy.final'] }
     },
   }
 }
 
-async function wllama() {
+async function wllama(config) {
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args)
@@ -76,37 +83,49 @@ async function wllama() {
   const logs = []
   const log = (...args) => {
     const line = args.join(' ').trim()
-    if (/offload|webgpu/i.test(line) && logs.length < 30) logs.push(line.slice(0, 220))
+    if (/offload|webgpu|flash|cpu/i.test(line) && logs.length < 50) logs.push(line.slice(0, 220))
   }
   const engine = new Wllama({ default: '/wllama.wasm' },
     { logger: { debug: log, log, warn: log, error: log } })
-  await engine.loadModel([await (await gguf()).blob()], {
-    n_ctx: 512, n_batch: 512, n_parallel: 1, n_threads: 1, n_gpu_layers: 99, warmup: false, flash_attn: false, log_level: 2,
-  })
+  const settings = { n_ctx: 512, n_batch: 512, n_parallel: 1, n_gpu_layers: 99, warmup: false,
+    log_level: 2, cache_type_k: 'f16', cache_type_v: 'f16', ...config }
+  await engine.loadModel([await (await gguf()).blob()], settings)
   const { n_ctx, n_layer, n_batch } = engine.getLoadedContextInfo()
+  const complete = (prompt, budget, extra) => engine.createCompletion({
+    prompt: chat(prompt), max_tokens: budget, temperature: 0, repeat_penalty: 1, cache_prompt: false,
+    stream: true, stream_options: { include_usage: true }, ...extra,
+  })
+  const verified = new Map()
   return {
-    info: { n_ctx, n_layer, n_batch, logs },
-    async run(prompt, emit) {
-      const raw = chat(prompt)
-      const stream = await engine.createCompletion({
-        prompt: raw, max_tokens: budget, temperature: 0, repeat_penalty: 1, cache_prompt: false,
-        return_tokens: true, stream: true, stream_options: { include_usage: true },
-      })
-      let text = '', reason, timings, usage
-      for await (const chunk of stream) {
+    info: { settings, n_ctx, n_layer, n_batch, threads: engine.getNumThreads(), logs },
+    async run(prompt, budget, emit, visible) {
+      let reason, timings, usage
+      for await (const chunk of await complete(prompt, budget)) {
         const choice = chunk.choices[0]
-        if (choice?.text) {
-          emit()
-          text += choice.text
-        }
+        visible(choice?.text)
         reason = choice?.finish_reason ?? reason
         timings = chunk.timings ?? timings
         usage = chunk.usage ?? usage
       }
-      return { reason, text, timings, usage, generated: timings?.predicted_n ?? usage?.completion_tokens }
+      return { reason, timings, usage }
     },
-    async verify(result, prompt) {
+    async verify(result, prompt, budget) {
       result.promptIds = await engine.tokenize(chat(prompt))
+      // Normal OpenAI chunks expose text only. Verify each distinct answer
+      // against a deterministic ID-bearing replay outside the timed path.
+      const key = JSON.stringify([prompt, budget, result.text])
+      if (!verified.has(key)) {
+        const ids = []
+        let text = '', reason
+        for await (const chunk of await complete(prompt, budget, { logprobs: 1 })) {
+          const choice = chunk.choices[0]
+          text += choice?.text ?? ''
+          reason = choice?.finish_reason ?? reason
+          for (const token of choice?.logprobs?.content ?? []) ids.push(token.id)
+        }
+        verified.set(key, { ids, text, reason })
+      }
+      result.replay = verified.get(key)
       result.ids = await engine.tokenize(result.text, { parseSpecial: false })
     },
   }
@@ -119,28 +138,37 @@ async function webllm() {
   const engine = await CreateMLCEngine(model_id, { appConfig: { model_list: [{
     model_id, model: location.origin + '/mlc/resolve/local/', model_lib: location.origin + '/webllm.wasm',
   }] } }, options)
+  // Read the pinned pipeline's committed IDs at public stream yields.
+  // Never infer an ID from a delta or install a CPU logits processor.
+  const pipeline = engine.loadedModelIdToPipeline.get(model_id)
   return {
     info: options,
     reset: () => engine.resetChat(),
-    async run(prompt, emit) {
-      const promptIds = Array.from(await engine.tokenize(chat(prompt)))
-      const ids = []
-      let reason = 'length', prefillMs
-      const start = now()
-      while (ids.length < budget) {
-        const id = await engine.forwardTokensAndSample(ids.length ? [ids.at(-1)] : promptIds, !ids.length)
-        if (!ids.length) prefillMs = now() - start
-        if ([151645, 151643].includes(id)) { reason = 'eos'; break }
-        emit()
-        ids.push(id)
+    async run(prompt, budget, emit, visible) {
+      const stream = await engine.completions.create({ prompt: chat(prompt), max_tokens: budget,
+        temperature: 0, top_p: options.top_p, repetition_penalty: 1, seed: 42,
+        stream: true, stream_options: { include_usage: true } })
+      let reason, usage, seen = 0
+      for await (const chunk of stream) {
+        const ids = pipeline.outputIds
+        if (ids.length === seen + 1) emit(ids[seen])
+        seen = ids.length
+        const choice = chunk.choices[0]
+        visible(choice?.text)
+        reason = choice?.finish_reason ?? reason
+        usage = chunk.usage ?? usage
       }
-      return { promptIds, ids, reason, prefillMs, text: await engine.decodeTokens(Int32Array.from(ids)) }
+      return { reason, usage, ids: [...pipeline.outputIds] }
+    },
+    async verify(result, prompt) {
+      result.promptIds = Array.from(await engine.tokenize(chat(prompt)))
+      if (await engine.decodeTokens(Int32Array.from(result.ids)) !== result.text) throw Error('MLC text mismatch')
     },
   }
 }
 
-async function transformers() {
-  const { env, AutoTokenizer, AutoModelForCausalLM } = await importLocal('/transformers.js')
+async function transformers({ dtype }) {
+  const { env, TextStreamer, AutoTokenizer, AutoModelForCausalLM } = await importLocal('/transformers.js')
   env.allowLocalModels = true
   env.allowRemoteModels = false
   env.localModelPath = '/'
@@ -150,48 +178,63 @@ async function transformers() {
   ort.wasm.wasmPaths = location.origin + '/'
   ort.wasm.numThreads = 1
   const tokenizer = await AutoTokenizer.from_pretrained('onnx')
-  const model = await AutoModelForCausalLM.from_pretrained('onnx', { dtype: 'q4', device: 'webgpu' })
+  const model = await AutoModelForCausalLM.from_pretrained('onnx', { dtype, device: 'webgpu' })
   return {
-    info: { transformers: env.version, ort: ort.versions.web, provider: 'webgpu', dtype: 'q4' },
-    async run(prompt, emit) {
+    info: { transformers: env.version, ort: ort.versions.web, provider: 'webgpu', dtype },
+    async run(prompt, budget, emit, visible) {
       const inputs = tokenizer(chat(prompt), { add_special_tokens: false })
-      const ids = []
-      let promptIds
-      const streamer = {
-        put([tokens]) {
-          if (!promptIds) promptIds = Array.from(tokens, Number)
-          else {
-            if (tokens.length !== 1) throw Error('Expected one sampled token')
-            emit()
-            ids.push(Number(tokens[0]))
-          }
+      const promptIds = Array.from(inputs.input_ids.data, Number)
+      const streamer = new TextStreamer(tokenizer, {
+        skip_prompt: true, callback_function: visible,
+        token_callback_function(tokens) {
+          if (tokens.length !== 1) throw Error('Expected one sampled token')
+          emit(Number(tokens[0]))
         },
-        end() {},
-      }
+      })
       const result = await model.generate({ ...inputs, max_new_tokens: budget, do_sample: false,
         repetition_penalty: 1, num_beams: 1, streamer })
-      if (!same(Array.from(result.data, Number), [...promptIds, ...ids])) throw Error('Streamer mismatch')
-      return { promptIds, ids, reason: [151645, 151643].includes(ids.at(-1)) ? 'eos' : 'length', text: tokenizer.decode(ids) }
+      const sequence = Array.from(result.data, Number)
+      if (!same(sequence.slice(0, promptIds.length), promptIds)) throw Error('Prompt mismatch')
+      const ids = sequence.slice(promptIds.length)
+      return { promptIds, ids, reason: [151645, 151643].includes(ids.at(-1)) ? 'eos' : 'length' }
+    },
+    verify({ ids, text, reason }) {
+      if (reason === 'length' && tokenizer.decode(ids) !== text) throw Error('Streamer text mismatch')
     },
   }
 }
 
 let adapter
-export async function init(name) {
+export async function init(name, config) {
   const start = now()
-  adapter = await ({ soku, wllama, webllm, transformers })[name]()
+  adapter = await ({ soku, wllama, webllm, transformers })[name](config)
   const readyMs = now() - start
   return { readyMs, libraryMs, loadMs: readyMs - libraryMs, info: adapter.info }
 }
 
-export async function trial(prompt) {
+export async function trial({ prompt, budget }) {
   await adapter.reset?.()
   const before = count()
-  const arrivalsMs = []
+  const idMs = [], textMs = [], streamed = []
+  let text = '', first
+  const emit = id => {
+    idMs.push(now() - start)
+    first ??= count()
+    streamed.push(id)
+  }
+  const visible = piece => {
+    if (!piece) return
+    textMs.push(now() - start)
+    text += piece
+  }
   const start = now()
-  const result = await adapter.run(prompt, () => arrivalsMs.push(now() - start))
+  const result = await adapter.run(prompt, budget, emit, visible)
   const totalMs = now() - start
-  const submissions = count() - before
-  await adapter.verify?.(result, prompt)
-  return { ...result, arrivalsMs, totalMs, submissions }
+  const after = count()
+  result.text = text
+  await adapter.verify?.(result, prompt, budget)
+  const split = key => first ? first[key] - before[key] : null
+  return { ...result, idMs, streamed, textMs, totalMs,
+    submissions: after.submissions - before.submissions, throughFirstId: split('submissions'),
+    reads: after.reads - before.reads, readsThroughFirstId: split('reads') }
 }
