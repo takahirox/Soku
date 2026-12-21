@@ -25,7 +25,12 @@ function check(metrics, variant, expected) {
   assert.equal(metrics.sha256, hashes[variant])
   assert.equal(metrics.context, 512)
   assert.equal(metrics.weightLayout, variant === 'q4_0' && selectQ4(metrics.adapter) ? 'split' : 'gguf')
-  assert.equal(metrics.prefill, 'serial')
+  if (variant === 'q4_0') checkBatch(metrics)
+  else {
+    assert.equal(metrics.prefill, 'serial')
+    assert.equal(metrics.prefillSubmissions, metrics.promptTokens)
+    assert.equal(metrics.dispatches['matmul.q4_0'], undefined)
+  }
   assert.equal(metrics.generated, 16)
   assert.equal(metrics.ids.length, 16)
   assert.equal(metrics.reason, 'length')
@@ -63,14 +68,19 @@ function native(variant, prompt, ...options) {
 }
 
 const tagCases = ['toolCall', 'repeatedTags']
+function checkBatch(metrics) {
+  const chunks = Math.ceil(metrics.promptTokens / 32)
+  assert.equal(metrics.prefill, 'batch')
+  assert.equal(metrics.prefillSubmissions, chunks)
+  assert.equal(metrics.prefillDispatches, chunks * (5 + 24 * 12) + 8)
+  assert.equal(metrics.dispatches['gather.q4_0'], chunks * 5)
+  assert.equal(metrics.dispatches['matmul.q4_0'], chunks * 24 * 7)
+  assert.equal(metrics.submissions, chunks + metrics.generated + Number(metrics.reason === 'eos') - 1)
+}
+
 function checkTags(metrics, expected) {
   checkPrompt(metrics, expected)
-  const batch = metrics.promptTokens >= 225
-  assert.equal(metrics.prefill, batch ? 'batch' : 'serial')
-  if (batch) {
-    assert.equal(metrics.prefillSubmissions, Math.ceil(metrics.promptTokens / 32))
-    assert.equal(metrics.dispatches['matmul.q4_0'], metrics.prefillSubmissions * 24 * 7)
-  }
+  checkBatch(metrics)
   assert.ok(metrics.generated > 0 && metrics.generated <= 64)
   assert.ok(metrics.reason === 'eos' || (metrics.reason === 'length' && metrics.generated === 64))
 }
@@ -276,7 +286,7 @@ async function e2e(browser, url) {
   }
   // Stop in flight, before the first sample. Use the UI handler even when
   // the whole prompt finishes faster than a Playwright click round trip.
-  await page.fill('#prompt', oracle.repeatedTags.prompt)
+  await page.fill('#prompt', oracle.q4_0.prompt)
   await page.fill('#max', '16')
   const index = await page.evaluate(() => {
     const submit = GPUQueue.prototype.submit
@@ -291,7 +301,9 @@ async function e2e(browser, url) {
   await page.waitForFunction(i => window.results.length > i, index)
   const interrupted = await page.evaluate(i => window.results[i], index)
   assert.equal(interrupted.reason, 'stopped')
+  assert.equal(interrupted.prefill, 'batch')
   assert.equal(interrupted.submissions, 1)
+  assert.equal(interrupted.dispatches['matmul.q4_0'], 24 * 7)
   assert.equal(interrupted.generated, 0)
   assert.equal(await page.textContent('#output'), '')
   report.browser.interrupted = interrupted
