@@ -128,8 +128,10 @@ creation still follows validation in both runtimes. See the
    projection adds to the residual. A second RMSNorm feeds a SwiGLU gate
    and up projection, then a down projection with residual addition.
 4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
-   verified Q4_0 prompts of at least 225 IDs when the device supports
-   the 32-row graph. Both original GGUF and split weights qualify, even
+   verified Q4_0 prompts of at least **16 IDs after formatting** when the
+   device supports the 32-row graph. Even a one-token user message clears
+   this threshold with the pinned chat template. Setup remains lazy and
+   the model reuses the graph. Both GGUF and split weights qualify, even
    when adapter identity is unavailable. The signature above only selects
    the weight layout. Shorter prompts, FP16 and devices with insufficient
    batch limits use serial prefill. If lazy batch setup fails on a healthy

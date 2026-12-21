@@ -48,6 +48,26 @@ test('unsupported model uses serial prompt and only predicts on its last row', a
   assert.deepEqual(result.ids, [1])
 })
 
+test('cancelling short prefill suppresses output and the next request restarts at zero', async () => {
+  const model = mock(42)
+  const controller = new AbortController()
+  const prompts = []
+  model.prefill = async (ids, signal) => {
+    prompts.push(ids)
+    if (signal) controller.abort()
+    return [0, 1, 0]
+  }
+  const options = { prompt: 'x', maxNewTokens: 2 }
+  const stopped = await generate(model, options, () => assert.fail(), controller.signal)
+  assert.equal(stopped.reason, 'stopped')
+  assert.deepEqual(stopped.ids, [])
+  assert.deepEqual(model.calls, [])
+  const reset = await generate(model, options, () => {})
+  assert.deepEqual(prompts, [model.tokens.encode(), model.tokens.encode()])
+  assert.deepEqual(model.calls, [[1, 42, true]])
+  assert.deepEqual(reset.ids, [1])
+})
+
 test('invalid budget or mode never starts prefill', async () => {
   const model = mock(511)
   model.prefill = () => assert.fail()
@@ -64,8 +84,11 @@ test('automatic Q4 prefill depends on length and capability across layouts and a
   ]
   for (const adapter of adapters) for (const weightLayout of ['gguf', 'split']) {
     for (const [length, prefill, expected] of [
-      [224, 'auto', 'serial'], [225, 'auto', 'batch'], [480, undefined, 'batch'],
-      [225, 'serial', 'serial'], [42, 'batch', 'batch'],
+      [1, undefined, 'serial'], [8, 'auto', 'serial'], [15, undefined, 'serial'],
+      [16, 'auto', 'batch'],
+      [32, 'auto', 'batch'], [42, undefined, 'batch'], [224, 'auto', 'batch'],
+      [225, 'auto', 'batch'], [480, undefined, 'batch'],
+      [42, 'serial', 'serial'], [1, 'batch', 'batch'],
     ]) {
       const model = mock(length)
       model.info = { adapter, weightLayout }
@@ -77,15 +100,15 @@ test('automatic Q4 prefill depends on length and capability across layouts and a
   }
 })
 
-test('long FP16, limited and unavailable batch paths stay serial', async () => {
-  for (const [format, available] of [
+test('FP16, limited and unavailable batch paths stay serial', async () => {
+  for (const length of [42, 225]) for (const [format, available] of [
     ['f16', limits], ['q4_0', { ...limits, maxComputeWorkgroupStorageSize: 4096 }], ['q4_0', null],
   ]) {
-    const model = mock(225)
+    const model = mock(length)
     if (available && supportsBatch(format, available)) model.prefill = () => assert.fail()
     const result = await generate(model, { prompt: 'x', maxNewTokens: 1 }, () => {})
     assert.equal(result.prefill, 'serial')
-    assert.equal(model.calls.length, 225)
+    assert.equal(model.calls.length, length)
   }
 })
 
@@ -109,7 +132,7 @@ async function backend() {
 test('failed batch setup rolls back allocations and pipelines before replaying the entire prompt', async () => {
   for (const failure of ['throw', 'validation', 'out-of-memory', 'internal']) {
     const { gpu, scopes, buffers } = await backend()
-    const model = mock(225)
+    const model = mock(42)
     model.gpu = gpu
     gpu.buffer('serial', 8, null, 1)
     gpu.pipelines.set('serial', {})
@@ -128,7 +151,7 @@ test('failed batch setup rolls back allocations and pipelines before replaying t
     assert.deepEqual([...gpu.pipelines.keys()], ['serial'])
     assert.equal(result.gpuBufferBytes, 8)
     // Every visible KV slot must be overwritten from zero before decode.
-    assert.deepEqual(model.calls, [...model.tokens.encode().map(i => [i, i, i === 224]), [1, 225, true]])
+    assert.deepEqual(model.calls, [...model.tokens.encode().map(i => [i, i, i === 41]), [1, 42, true]])
     assert.deepEqual(result.ids, [1])
   }
 })
@@ -136,7 +159,7 @@ test('failed batch setup rolls back allocations and pipelines before replaying t
 test('forced setup errors, device loss and execution failures cannot become successful fallback', async () => {
   for (const failure of ['forced', 'lost', 'execution']) {
     const { gpu, lost } = await backend()
-    const model = mock(225)
+    const model = mock(42)
     model.gpu = gpu
     model.prefill = async () => {
       if (failure === 'execution') throw Error('queue failed')

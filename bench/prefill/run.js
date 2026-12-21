@@ -10,6 +10,8 @@ import { withDemo } from '../../tests/smoke.js'
 
 const command = (...args) => execFileSync(args[0], args.slice(1), { encoding: 'utf8' }).trim()
 const verify = process.argv.includes('--verify')
+const profile = process.argv.includes('--probe') ? 'probe' :
+  process.argv.includes('--repeat') ? 'repeat' : 'prefill'
 const dirty = command('git', 'status', '--porcelain', '--', 'bench', 'src', 'tests', 'package*.json')
 if (!verify) assert.equal(dirty, '', 'Commit benchmark sources before measuring')
 const system = {
@@ -23,7 +25,7 @@ if (platform() === 'darwin') {
     .SPDisplaysDataType.map(d => d._name)
 }
 const file = 'models/' + filename('q4_0')
-const name = verify ? 'verify-prefill' : 'prefill'
+const name = verify ? 'verify-prefill' : profile
 const bundle = 'artifacts/' + name + '.mjs'
 await mkdir('artifacts', { recursive: true })
 await build({
@@ -39,13 +41,13 @@ async function save(runtime, data) {
   const result = { system, runtime, ...data }
   const layout = data.config.weightLayout
   await writeFile('artifacts/' + name + '-' + layout + '-' + runtime + '.json', JSON.stringify(result) + '\n')
-  console.log(runtime, layout, system.revision, data.config.adapter, data.summary)
+  console.log(runtime, layout, system.revision, data.config.adapter, verify ? data.summary : Object.keys(data.summary))
 }
 const { run } = await import('../../' + bundle)
 const layouts = ['gguf', 'split']
 const native = {}
 for (const layout of layouts) {
-  native[layout] = await run(api, () => readFile(file), verify, layout)
+  native[layout] = await run(api, () => readFile(file), verify, layout, profile)
   await save('native', native[layout])
 }
 await withDemo('/', async (browser, url) => {
@@ -58,11 +60,11 @@ await withDemo('/', async (browser, url) => {
   await page.goto(url)
   await page.setInputFiles('input', file)
   for (const layout of layouts) {
-    const chrome = await page.evaluate(async ({ verify, layout }) => {
+    const chrome = await page.evaluate(async ({ verify, layout, profile }) => {
       const { run } = await import('/workload.mjs')
       const file = document.querySelector('input').files[0]
-      return run(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), verify, layout)
-    }, { verify, layout })
+      return run(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), verify, layout, profile)
+    }, { verify, layout, profile })
     await save('chrome', chrome)
     assert.deepEqual(native[layout].config.prompts, chrome.config.prompts)
   }

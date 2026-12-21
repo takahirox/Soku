@@ -44,8 +44,9 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   const decoder = new TextDecoder()
   const ids = []
   let first, last, reason = 'length'
-  // Both Q4 layouts expose prefill when the device can run the graph.
-  let batch = model.prefill && (prefill === 'batch' || (prefill === 'auto' && promptIds.length >= 225))
+  // Both Q4 layouts expose prefill on capable devices. From 16 IDs
+  // batching improved both first ID and total time (docs/prefill.md).
+  let batch = model.prefill && (prefill === 'batch' || (prefill === 'auto' && promptIds.length >= 16))
   gpu.dispatches = {}
   gpu.submissions = 0
   const prefillStart = performance.now()
