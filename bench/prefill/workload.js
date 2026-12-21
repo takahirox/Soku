@@ -9,8 +9,7 @@ const prompts = {
   long: oracle.repeatedTags.prompt,
   near: oracle.repeatedTags.prompt + '<tool_call></tool_call>\n'.repeat(85),
 }
-const settings = { selection: 'cpu', temperature: 0, seed: 42, maxNewTokens: 16 }
-const continuation = oracle.q4_0.steps.map(([id]) => id)
+const settings = { temperature: 0, seed: 42, maxNewTokens: 16 }
 const greedy = sampler(0, 42)
 function check(condition, message) {
   if (!condition) throw Error(message)
@@ -47,7 +46,7 @@ async function stop(model, prefill) {
 async function verifyFallback(model, config) {
   // Leave a different prefix in KV and fail after allocating the slab and
   // compiling the projections, just before the first gather is bound.
-  await trial(model, config, 'short', 'serial')
+  await trial(model, fixture(model.tokens, 42), 'serial')
   const { gpu } = model
   const { kernel, bytes, pipelines } = gpu
   gpu.kernel = function (label, ...args) {
@@ -116,7 +115,7 @@ async function verifyModel(model, config) {
   check(String(fallbackIds) === String(cases.long.predictions), 'Fallback decode mismatch')
   for (const [name, steps] of [['long', oracle.repeatedTags.steps], ['near', oracle.nearSteps]]) {
     const ids = config.prompts[name]
-    const auto = cases[name].auto = await trial(model, config, name, 'auto')
+    const auto = cases[name].auto = await trial(model, fixture(model.tokens, ids.length))
     check(String(auto.ids) === String(cases[name].predictions), name + ' automatic decode mismatch')
     // Feed the reference IDs even after low-margin differences so every
     // high-margin decision is checked at the exact llama.cpp prefix.
@@ -128,7 +127,7 @@ async function verifyModel(model, config) {
     }
   }
   const stopMs = await stop(model, 'auto')
-  const fresh = cases.short.auto = await trial(model, config, 'short', 'auto')
+  const fresh = cases.short.auto = await trial(model, fixture(model.tokens, 42))
   check(String(fresh.ids) === String(cases.short.predictions), 'Fresh prompt mismatch')
   const japanese = await generate(model, { ...settings, prompt: oracle.japanese.prompt, prefill: 'batch' }, () => {})
   check(japanese.reason === 'eos' && String(japanese.ids) === String(cases.japanese.predictions.slice(0,-1)),
@@ -137,7 +136,7 @@ async function verifyModel(model, config) {
     .map(([name, entry]) => [name, entry.maxAbsoluteError])) }
 }
 
-export async function run(api, read, verify, layout) {
+export async function run(api, read, verify, layout, probe) {
   select(layout)
   let model, config
   async function open() {
@@ -155,7 +154,7 @@ export async function run(api, read, verify, layout) {
     const ids = Object.fromEntries(Object.entries(prompts).map(([k, p]) => [k, model.tokens.encode(p)]))
     check(String(ids.short) === String(oracle.q4_0.promptIds) &&
       String(ids.long) === String(oracle.repeatedTags.promptIds) && ids.near.length === 480, 'Prompt mismatch')
-    const current = { adapter, sha256, weightBytes, weightLayout, context, prompts: ids, settings, continuation, chunkRows }
+    const current = { adapter, sha256, weightBytes, weightLayout, context, prompts: ids, settings, chunkRows }
     config ??= current
     check(JSON.stringify(config) === JSON.stringify(current), 'Configuration changed')
     return { loadMs: end - start, setupMs: end - setup, gpuBufferBytes }
@@ -163,98 +162,136 @@ export async function run(api, read, verify, layout) {
   try {
     const initial = await open()
     if (verify) return await verifyModel(model, config)
-    return await measure(config, initial, () => model, open)
+    return await measure(config, initial, () => model, open, probe)
   } finally {
     model?.gpu.close()
   }
 }
 
-async function trial(model, config, name, prefill, fixed = false) {
-  const promptIds = config.prompts[name]
-  const n = promptIds.length
-  const target = fixed ? {
-    ...model, tokens: { ...model.tokens, eos: new Set() },
-    forward: (id, pos, predict) => model.forward(pos < n ? id : continuation[pos - n], pos, predict),
-  } : model
-  let text = ''
-  const start = performance.now()
-  const result = await generate(target, { ...settings, prompt: prompts[name], prefill }, s => { text += s })
-  const totalMs = performance.now() - start
-  const { ids, reason, generated, tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
-    ttftMs, decodeTokensPerSecond, dispatches, submissions, gpuBufferBytes } = result
-  const expected = prefill === 'auto' ? (n >= 225 ? 'batch' : 'serial') : prefill
-  check(String(result.promptIds) === String(promptIds) && expected === result.prefill, 'Wrong input or path')
-  if (name === 'short') decisions(ids, oracle.q4_0)
-  if (result.prefill === 'batch') {
-    const chunks = Math.ceil(n / chunkRows)
-    check(prefillSubmissions === chunks && dispatches['matmul.q4_0'] === chunks * 24 * 7 &&
-      dispatches['gather.q4_0'] === chunks * 5, 'Unexpected batch graph')
-  } else check(prefillSubmissions === n && !dispatches['matmul.q4_0'], 'Unexpected serial graph')
-  return { promptTokens: n, prefill: result.prefill, ids, text, reason, generated, tokenizationMs, prefillMs, prefillDispatches,
-    prefillSubmissions, promptTokensPerSecond: n * 1000 / prefillMs, ttftMs, decodeTokensPerSecond,
-    // Direct oracle calls after a trial keep incrementing the live counters.
-    dispatches: { ...dispatches }, submissions, gpuBufferBytes, totalMs }
+function fixture(tokens, n) {
+  // Smaller than any valid chat request. Exercise real IDs for "1,2,3,..."
+  // through generate with only the tokenizer replaced in the benchmark.
+  if (n < 30) return { raw: true, ids: Array.from({ length: n }, (_, i) => i % 2 ? 11 : 16 + i / 2) }
+  const prompt = ({ 30: 'Hello', 32: 'Hello there!', 225: prompts.long, 480: prompts.near })[n]
+    ?? 'Hi '.repeat(n - 42) + prompts.short
+  const ids = tokens.encode(prompt)
+  check(ids.length === n, 'Unexpected formatted length ' + ids.length)
+  return { prompt, ids }
 }
 
-function summarize(pairs) {
-  function stats(path, key) {
-    const values = pairs.map(p => p[path][key]).sort((a, b) => a - b)
-    check(values.every(v => Number.isFinite(v) && v > 0), 'Invalid timing ' + key)
-    return { min: values[0], median: values[3], max: values[6] }
+// Observe synchronous compilation and binding on pipeline cache misses.
+// Deferred driver work is still charged to TTFT. Don't fence the timed path.
+function observe(gpu) {
+  const { kernel, submit } = gpu
+  const stats = { pipelines: 0, pipelineMs: 0 }
+  gpu.kernel = function (label, code, ...args) {
+    if (this.pipelines.has(code)) return kernel.call(this, label, code, ...args)
+    const start = performance.now()
+    const result = kernel.call(this, label, code, ...args)
+    stats.pipelineMs += performance.now() - start
+    stats.pipelines++
+    return result
   }
+  gpu.submit = function (encoder) {
+    const start = performance.now()
+    submit.call(this, encoder)
+    stats.firstSubmitMs = performance.now() - start
+    this.submit = submit
+  }
+  const previous = gpu.batchSetupMs
+  return () => {
+    Object.assign(gpu, { kernel, submit })
+    return { ...stats, batchSetupMs: previous == null ? gpu.batchSetupMs ?? 0 : 0 }
+  }
+}
+
+async function trial(model, input, mode) {
+  const { ids: promptIds, prompt = 'raw' } = input
+  const n = promptIds.length
+  const target = input.raw ? { ...model, tokens: { ...model.tokens, encode: () => promptIds } } : model
+  const finish = observe(model.gpu)
+  let text = ''
+  const start = performance.now()
+  const result = await generate(target, { ...settings, prompt, prefill: mode }, s => { text += s })
+  const totalMs = performance.now() - start
+  const stats = finish()
+  const { ids, reason, tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
+    ttftMs, decodeTokensPerSecond, dispatches, submissions, gpuBufferBytes, prefill } = result
+  const predictions = ids.length + Number(reason === 'eos')
+  const expected = mode ?? (n >= 225 ? 'batch' : 'serial')
+  check(String(result.promptIds) === String(promptIds) && expected === prefill && !result.prefillFallback,
+    'Wrong input or path at ' + n)
+  if (prompt === prompts.short) decisions(ids, oracle.q4_0)
+  const batch = prefill === 'batch'
+  const chunks = batch ? Math.ceil(n / chunkRows) : n
+  check(prefillSubmissions === chunks && submissions === chunks + predictions - 1 &&
+    prefillDispatches === chunks * (batch ? 293 : 241) + 8 &&
+    (dispatches['matmul.q4_0'] ?? 0) === (batch ? chunks * 24 * 7 : 0) &&
+    (dispatches['gather.q4_0'] ?? 0) === (batch ? chunks * 5 : 0) &&
+    dispatches['greedy.tiles'] === predictions && dispatches['greedy.final'] === predictions,
+    'Unexpected dispatch or submission count at ' + n)
+  return { mode: mode ?? 'default', prefill, ids, text, reason, tokenizationMs, prefillMs,
+    prefillDispatches, prefillSubmissions, ttftMs, decodeTokensPerSecond, dispatches: { ...dispatches },
+    submissions, gpuBufferBytes, totalMs, ...stats }
+}
+
+function summarize(pairs, phase) {
   const summary = {}
-  for (const key of ['ttftMs', 'prefillMs', 'promptTokensPerSecond', 'decodeTokensPerSecond']) {
-    const serial = stats('serial', key), batch = stats('batch', key)
-    const wins = pairs.filter(p => key.endsWith('Ms') ? p.batch[key] < p.serial[key] :
-      p.batch[key] > p.serial[key]).length
-    summary[key] = { serial, batch, wins, ratio: batch.median / serial.median }
+  for (const key of ['ttftMs', 'prefillMs', 'decodeTokensPerSecond', 'totalMs', 'batchSetupMs',
+    'pipelineMs', 'firstSubmitMs', ...(phase === 'fresh' ? ['loadMs', 'setupMs', 'loadToIdMs', 'endToEndMs'] : [])]) {
+    const values = path => pairs.map(p => p[path][phase][key]).sort((a, b) => a - b)
+    function stats(path) {
+      const sorted = values(path)
+      check(sorted.every(Number.isFinite), 'Invalid timing ' + key)
+      return { min: sorted[0], median: sorted[3], max: sorted[6] }
+    }
+    const wins = pairs.filter(p => key.endsWith('Ms') ? p.batch[phase][key] < p.serial[phase][key] :
+      p.batch[phase][key] > p.serial[phase][key]).length
+    summary[key] = { serial: stats('serial'), batch: stats('batch'), wins }
   }
   return summary
 }
 
-async function measure(config, initial, current, open) {
-  const firstUse = {}, cases = {}, summary = {}
+async function measure(config, initial, current, open, probe) {
+  const cases = {}, summary = {}
   let load = initial
-  for (const name of Object.keys(prompts)) {
-    firstUse[name] = {}
-    for (const mode of ['serial', 'batch']) {
-      if (!load) {
-        current().gpu.close()
-        load = await open()
+  const lengths = probe ? [42, 8, 16, 30, 1, 2, 4] : [42, 1, 2, 4, 8, 16, 30, 32, 64, 128, 224, 225, 480]
+  for (const n of lengths) {
+    const input = fixture(current().tokens, n)
+    const pairs = []
+    cases[n] = { input, pairs }
+    let reference
+    for (let i = 0; i < 7; i++) {
+      const order = i % 2 ? ['serial', 'batch'] : ['batch', 'serial']
+      const pair = { order }
+      for (const path of order) {
+        if (!load) {
+          current().gpu.close()
+          load = await open()
+        }
+        const model = current()
+        const mode = !probe && path === (n >= 225 ? 'batch' : 'serial') ? undefined : path
+        const first = await trial(model, input, mode)
+        const warm = await trial(model, input, mode)
+        const fresh = { ...load, ...first, baseBytes: load.gpuBufferBytes,
+          loadToIdMs: load.loadMs + first.ttftMs, endToEndMs: load.loadMs + first.totalMs }
+        for (const result of [fresh, warm]) {
+          reference ??= result
+          check(result.reason === 'length' && result.ids.length === settings.maxNewTokens &&
+            String(result.ids) === String(reference.ids) && result.text === reference.text,
+            'Early EOS or divergent output at ' + n)
+        }
+        check(!warm.pipelines && warm.gpuBufferBytes === first.gpuBufferBytes, 'Unexpected rebuild')
+        pair[path] = { fresh, warm }
+        load = null
       }
-      const model = current()
-      const generation = await trial(model, config, name, mode)
-      firstUse[name][mode] = { ...load, generation, batchSetupMs: model.gpu.batchSetupMs ?? 0,
-        peakBytes: model.gpu.bytes, addedBytes: model.gpu.bytes - load.gpuBufferBytes }
-      load = null
+      pairs.push(pair)
     }
-  }
-  const model = current()
-  for (const name of Object.keys(prompts)) {
-    console.log('Measuring ' + name)
-    async function collect(fixed) {
-      const pairs = []
-      let warmup
-      for (let i = 0; i <= 7; i++) {
-        const order = i % 2 ? ['serial', 'batch'] : ['batch', 'serial']
-        const pair = { order }
-        for (const mode of order) pair[mode] = await trial(model, config, name, mode, fixed)
-        if (i) pairs.push(pair)
-        else warmup = pair
-      }
-      return { warmup, pairs }
-    }
-    const greedy = await collect(false)
-    const data = cases[name] = { greedy }
-    const mismatch = [greedy.warmup, ...greedy.pairs].some(({ serial, batch }) =>
-      serial.generated !== 16 || batch.generated !== 16 || String(serial.ids) !== String(batch.ids))
-    if (mismatch) {
-      data.reason = 'Early EOS or divergent greedy IDs, replaying the counting continuation'
-      data.fixed = await collect(true)
-    }
-    summary[name] = summarize((data.fixed ?? greedy).pairs)
+    const fresh = summarize(pairs, 'fresh'), warm = summarize(pairs, 'warm')
+    summary[n] = { fresh, warm }
+    console.log(n + ' IDs, fresh / warm TTFT ms ' + JSON.stringify([fresh.ttftMs, warm.ttftMs]))
   }
   const stopMs = {}
-  for (const mode of ['serial', 'batch']) stopMs[mode] = await stop(model, mode)
-  return { config, firstUse, cases, stopMs, summary }
+  for (const mode of ['serial', 'batch']) stopMs[mode] = await stop(current(), mode)
+  return { config: { ...config, lengths, probe }, cases, stopMs, summary }
 }
