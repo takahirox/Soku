@@ -129,7 +129,7 @@ async function verifyModel(model, config) {
       if (margin > 1) check(predicted === id, name + ' oracle mismatch at ' + i)
     }
   }
-  for (const n of [7, 8, 32]) {
+  for (const n of [15, 16, 32]) {
     const input = fixture(tokens, n)
     const serial = await trial(model, input, 'serial')
     const auto = await trial(model, input)
@@ -146,7 +146,7 @@ async function verifyModel(model, config) {
     .map(([name, entry]) => [name, entry.maxAbsoluteError ?? entry.auto.prefill])) }
 }
 
-export async function run(api, read, verify, layout, probe) {
+export async function run(api, read, verify, layout, profile) {
   select(layout)
   let model, config
   async function open() {
@@ -172,7 +172,7 @@ export async function run(api, read, verify, layout, probe) {
   try {
     const initial = await open()
     if (verify) return await verifyModel(model, config)
-    return await measure(config, initial, () => model, open, probe)
+    return await measure(config, initial, () => model, open, profile)
   } finally {
     model?.gpu.close()
   }
@@ -215,7 +215,7 @@ function observe(gpu) {
   }
 }
 
-const automatic = n => n >= 8 ? 'batch' : 'serial'
+const automatic = n => n >= 16 ? 'batch' : 'serial'
 
 async function trial(model, input, mode) {
   const { ids: promptIds, prompt = 'raw' } = input
@@ -223,8 +223,12 @@ async function trial(model, input, mode) {
   const target = input.raw ? { ...model, tokens: { ...model.tokens, encode: () => promptIds } } : model
   const finish = observe(model.gpu)
   let text = ''
+  const deliveryMs = []
   const start = performance.now()
-  const result = await generate(target, { ...settings, prompt, prefill: mode }, s => { text += s })
+  const result = await generate(target, { ...settings, prompt, prefill: mode }, (piece, id) => {
+    if (id != null) deliveryMs.push(performance.now() - start)
+    text += piece
+  })
   const totalMs = performance.now() - start
   const stats = finish()
   const { ids, reason, tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
@@ -246,7 +250,7 @@ async function trial(model, input, mode) {
     'Unexpected dispatch or submission count at ' + n)
   return { mode: mode ?? 'default', prefill, ids, text, reason, tokenizationMs, prefillMs,
     prefillDispatches, prefillSubmissions, ttftMs, decodeTokensPerSecond, dispatches: { ...dispatches },
-    submissions, gpuBufferBytes, totalMs, ...stats }
+    submissions, gpuBufferBytes, totalMs, deliveryMs, ...stats }
 }
 
 function summarize(pairs, phase) {
@@ -265,10 +269,14 @@ function summarize(pairs, phase) {
   return summary
 }
 
-async function measure(config, initial, current, open, probe) {
+async function measure(config, initial, current, open, profile) {
   const cases = {}, summary = {}
   let load = initial
-  const lengths = probe ? [42, 8, 16, 30, 1, 2, 4] : [42, 1, 4, 7, 8, 16, 30, 32, 64, 128, 224, 225, 480]
+  const lengths = {
+    probe: [42, 8, 16, 30, 1, 2, 4],
+    repeat: [42, 8, 15, 16, 30],
+    prefill: [42, 1, 4, 7, 8, 15, 16, 30, 32, 64, 128, 224, 225, 480],
+  }[profile]
   for (const n of lengths) {
     const input = fixture(current().tokens, n)
     const pairs = []
@@ -283,7 +291,7 @@ async function measure(config, initial, current, open, probe) {
           load = await open()
         }
         const model = current()
-        const mode = !probe && path === automatic(n) ? undefined : path
+        const mode = profile !== 'probe' && path === automatic(n) ? undefined : path
         const first = await trial(model, input, mode)
         const warm = await trial(model, input, mode)
         const fresh = { ...load, ...first,
@@ -308,5 +316,5 @@ async function measure(config, initial, current, open, probe) {
   for (const mode of ['serial', 'batch']) {
     stopMs[mode] = { short: await stop(current(), mode, prompts.short), near: await stop(current(), mode) }
   }
-  return { config: { ...config, lengths, probe }, cases, stopMs, summary }
+  return { config: { ...config, lengths, profile }, cases, stopMs, summary }
 }

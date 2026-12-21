@@ -84,7 +84,8 @@ test('automatic Q4 prefill depends on length and capability across layouts and a
   ]
   for (const adapter of adapters) for (const weightLayout of ['gguf', 'split']) {
     for (const [length, prefill, expected] of [
-      [1, undefined, 'serial'], [7, 'auto', 'serial'], [8, undefined, 'batch'],
+      [1, undefined, 'serial'], [8, 'auto', 'serial'], [15, undefined, 'serial'],
+      [16, 'auto', 'batch'],
       [32, 'auto', 'batch'], [42, undefined, 'batch'], [224, 'auto', 'batch'],
       [225, 'auto', 'batch'], [480, undefined, 'batch'],
       [42, 'serial', 'serial'], [1, 'batch', 'batch'],
