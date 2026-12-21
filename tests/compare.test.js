@@ -2,90 +2,150 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { history, render } from '../bench/compare/report.js'
-import { analyze, engines, fixtures, metrics, schedule, summarize, workloads } from '../bench/compare/protocol.js'
+import { analyze, fixtures, metrics, protocol, schedule, summarize, validate, workloads } from '../bench/compare/protocol.js'
 
-test('comparison warms both oracle fixtures then shuffles balanced rounds', () => {
-  assert.deepEqual(workloads.map(key => fixtures[key].promptIds.length), [42, 225])
-  const order = schedule(() => 0.75)
-  const pairs = engines.flatMap(name => workloads.map(workload => ({ name, workload })))
-  assert.deepEqual(order.slice(0, 8), pairs)
-  assert.equal(order.length, 64)
-  assert.notDeepEqual(order.slice(8, 16), pairs)
-  for (let i = 8; i < order.length; i += 8)
-    for (const pair of pairs) assert.equal(order.slice(i, i + 8)
-      .filter(p => p.name === pair.name && p.workload === pair.workload).length, 1)
+test('each isolated load warms every fixture then randomizes balanced rounds', () => {
+  assert.deepEqual(workloads.map(key => fixtures[key].promptIds.length), [42, 225, 42])
+  assert.deepEqual(workloads.map(key => fixtures[key].budget), [17, 17, 49])
+  const order = schedule(protocol.trials / 2, () => 0.75)
+  assert.equal(order.length, 18)
+  for (let i = 0; i < order.length; i += 3) {
+    const round = order.slice(i, i + 3)
+    assert.deepEqual(round.map(r => r.workload).sort(), [...workloads].sort())
+    assert.ok(round.every(r => r.warmup === (i < 6)))
+  }
 })
 
-test('decode spans emitted token intervals, excluding prefill and completion overhead', () => {
-  const sample = {
-    workload: 'short', promptIds: fixtures.short.promptIds, ids: Array(17).fill(1),
-    text: '1, 2', reason: 'length', submissions: 1, totalMs: 300, prefillMs: 100,
-    arrivalsMs: Array.from({ length: 17 }, (_, i) => 110 + i * 10),
-  }
-  assert.deepEqual(metrics('soku', sample), { ttft: 110, total: 300, prefill: 420, decode: 100 })
-  for (const patch of [{ ids: [1] }, { ids: Array(17).fill(151645) }, { reason: 'eos' },
-    { arrivalsMs: [110, 270] }, { promptIds: [1] }, { submissions: 0 }, { text: '' }, { totalMs: NaN }])
-    assert.throws(() => metrics('soku', { ...sample, ...patch }))
+const ids = Array(17).fill(1)
+const sample = {
+  workload: 'short', promptIds: fixtures.short.promptIds, ids, streamed: ids,
+  text: '1, 2', reason: 'length', submissions: 17, reads: 17, totalMs: 300,
+  throughFirstId: 1, readsThroughFirstId: 1, textMs: [130, 250, 280],
+  idMs: Array.from({ length: 17 }, (_, i) => 110 + i * 10),
+}
+
+test('ID delivery, visible text and completion have distinct boundaries', () => {
+  const measure = patch => metrics('transformers', { ...sample, ...patch })
+  assert.deepEqual(measure(), { firstId: 110, firstText: 130, total: 300, decode: 100,
+    prefill: null, nativeDecode: null, submissions: 17, reads: 17, throughFirstId: 1, readsThroughFirstId: 1 })
+  for (const patch of [{ ids: [1] }, { ids: Array(17).fill(151645) }, { reason: 'eos' }, { streamed: [1] },
+    { idMs: [110, 270] }, { idMs: Array(17).fill(110) }, { textMs: [109, 280] }, { textMs: [120, 100, 280] },
+    { textMs: [NaN] }, { textMs: [301] }, { textMs: [] }, { promptIds: [1] }, { submissions: 0 },
+    { text: '' }, { totalMs: NaN }, { totalMs: 260 }, { throughFirstId: 17 }]) assert.throws(() => measure(patch))
   const rows = [6, 3, 9, 1, 8, 5, 10].map(decode => ({ decode, prefill: null }))
   assert.deepEqual(summarize(rows), { decode: { median: 6, min: 1, max: 10 }, prefill: null })
 })
 
-const latest = readdirSync(history).filter(file => file.endsWith('.json')).sort().at(-1)
-const read = () => JSON.parse(readFileSync(history + '/' + latest))
+test('17 text deltas with a buffered final 0.07 ms interval yield no ID rate', () => {
+  const textMs = [...sample.idMs.slice(0, 16), 260.07]
+  const raw = { ...sample, streamed: [], idMs: [], textMs, throughFirstId: null, readsThroughFirstId: null,
+    replay: { ids, reason: sample.reason, text: sample.text },
+    usage: { prompt_tokens: 42, completion_tokens: 17, total_tokens: 59, prompt_tokens_details: { cached_tokens: 0 } },
+    timings: { prompt_n: 42, cache_n: 0, predicted_n: 17, prompt_ms: 90, predicted_ms: 16000 / 110, predicted_per_second: 110 } }
+  const measure = patch => metrics('wllama', { ...raw, ...patch })
+  assert.equal(measure().decode, null)
+  assert.equal(measure().firstId, null)
+  assert.equal(measure().firstText, 110)
+  assert.equal(measure({ textMs: [270] }).nativeDecode, 110)
+  for (const patch of [{ idMs: textMs, streamed: ids }, { replay: { ...raw.replay, ids: [1] } },
+    { usage: { ...raw.usage, completion_tokens: 16 } }, { timings: { ...raw.timings, cache_n: 1 } },
+    { timings: { ...raw.timings, predicted_n: 16 } }]) assert.throws(() => measure(patch))
+})
 
-test('latest table reproduces from pinned raw timings, excluding warmups', () => {
+const archives = readdirSync(history).filter(file => file.endsWith('.json')).sort()
+const read = (file = archives.at(-1)) => JSON.parse(readFileSync(history + '/' + file))
+
+test('latest table reproduces from pinned raw timings and independent median ratios', () => {
+  for (const path of archives) {
+    const run = read(path)
+    if (run.protocol.series === protocol.series) validate(run)
+  }
   const data = read()
   const table = render(data)
   assert.equal(table, readFileSync('docs/benchmarks.md', 'utf8'))
-  const soku = data.engines.find(engine => engine.name === 'soku')
-  const median = rows => rows.sort((a, b) => a - b)[3]
-  const trials = (engine, key) => engine.observations.filter(o => o.workload === key).slice(1)
-  const speed = rows => median(rows.map(o => 16000 / (o.arrivalsMs[16] - o.arrivalsMs[0])))
+  const [soku] = data.engines
+  const median = rows => (rows.sort((a, b) => a - b)[3] + rows[4]) / 2
+  const trials = (engine, key) => engine.loads.flatMap(load =>
+    load.observations.filter(o => o.workload === key && !o.warmup))
+  const speed = rows => median(rows.map(o => 1000 * (o.ids.length - 1) / (o.idMs.at(-1) - o.idMs[0])))
   const elapsed = rows => median(rows.map(o => o.totalMs))
   for (const key of workloads) {
     const base = trials(soku, key)
+    const label = fixtures[key].promptIds.length + ' → ' + fixtures[key].budget
+    const lines = table.split('\n').filter(line => line.startsWith('| ' + label + ' |'))
     for (const [index, engine] of data.engines.entries()) {
-      if (!engine.summary[key]?.decode) continue
+      if (!engine.summary[key]?.total) continue
       const rows = trials(engine, key)
-      const cells = table.split('\n').filter(line => line.startsWith('| ' + fixtures[key].promptIds.length + ' |'))[index]
-        .split(' | ')
-      assert.equal(cells[4].split(' ')[0], speed(rows).toFixed(1))
-      assert.equal(cells[5], (speed(rows) / speed(base)).toFixed(2) + '×')
+      const cells = lines[index].split(' | ')
+      assert.equal(cells[4].split(' ')[0], engine.name === 'wllama' ? 'N/A' : speed(rows).toFixed(1))
+      assert.equal(cells[5], engine.name === 'wllama' ? 'N/A' : (speed(rows) / speed(base)).toFixed(2) + '×')
       assert.equal(cells[7], (elapsed(base) / elapsed(rows)).toFixed(2) + '× |')
     }
   }
-  soku.observations[0].totalMs *= 10
+  soku.loads[0].observations[0].totalMs *= 10
   assert.equal(render(data), table)
   soku.summary.short.decode.median++
   assert.throws(() => render(data))
 })
 
-test('exclude software, missing offload, cache reuse and mismatched workloads', () => {
+test('invalid or CPU-only competitors get no ratios, GGUF failures block publication', () => {
   const data = read()
-  const soku = data.engines.find(engine => engine.name === 'soku')
-  const wllama = data.engines.find(engine => engine.name === 'wllama')
-  const check = engine => analyze(engine, data.versions)
-  soku.devices[0].isFallbackAdapter = true
-  assert.match(check(soku).unsupported, /Hardware/)
-  soku.devices[0].isFallbackAdapter = false
-  soku.observations.pop()
+  const [soku, wllama, mlc, onnx] = data.engines
+  const refresh = engine => { engine.summary = analyze(engine, data.versions) }
+  mlc.loads[0].devices[0].isFallbackAdapter = true
+  refresh(mlc)
+  assert.match(mlc.summary.unsupported, /Hardware/)
+  onnx.loads[0].observations[0].reason = 'eos'
+  refresh(onnx)
+  const table = render(data)
+  const lines = table.split('\n').filter(line => /^\| \d+ → \d+ \| (WebLLM|Transformers.js)/.test(line))
+  assert.equal(lines.filter(line => !line.includes('×')).length, 4)
+  wllama.loads[0].info.logs = []
+  refresh(wllama)
+  assert.match(wllama.summary.unsupported, /offload/)
+  assert.throws(() => render(data), /Missing GGUF/)
+  soku.loads[0].observations.pop()
   assert.throws(() => render(data))
-  if (wllama.summary.short?.decode) {
-    wllama.observations[0].timings.cache_n = 1
-    assert.match(check(wllama).short.excluded, /cache/)
-    wllama.info.logs = []
-    assert.match(check(wllama).unsupported, /offload/)
-  }
 })
 
-test('report rejects incomplete comparisons and changed pins', () => {
+test('report rejects changed pins, order, warmup flags and differing GGUF sequences', () => {
   const data = read()
   data.system.reference.chrome = 'other'
   assert.throws(() => render(data))
-  const blocked = read()
-  for (const engine of blocked.engines.slice(1)) {
-    engine.error = 'Device lost'
-    engine.summary = analyze(engine, blocked.versions)
+  const changed = read()
+  const [soku] = changed.engines
+  for (const load of soku.loads) for (const o of load.observations) o.streamed[0] = o.ids[0] = 123
+  assert.throws(() => render(changed), /Different GGUF/)
+  const bad = read()
+  bad.order[1].reverse()
+  assert.throws(() => render(bad))
+  const warm = read()
+  warm.engines[0].loads[0].observations[0].warmup = false
+  assert.throws(() => render(warm))
+})
+
+test('configuration audit records offload, valid GGUF answers and the ONNX echo failure', () => {
+  const audit = read('diagnostics/audit-2026-12-21T05-31-56.498Z.json')
+  const resident = read('diagnostics/resident-2026-12-21T05-33-46.512Z.json')
+  assert.deepEqual(audit.system.reference, resident.system.reference)
+  const wllama = audit.engines.filter(e => e.name === 'wllama')
+  assert.deepEqual(wllama.map(e => [e.config.flash_attn, e.loads[0].info.threads]),
+    [true, false].flatMap(auto => [1, 4, 8].map(threads => [auto, threads])))
+  for (const data of [audit, resident]) {
+    const soku = data.engines.find(e => e.name === 'soku')
+    for (const engine of data.engines) {
+      assert.deepEqual(analyze(engine, data.versions), engine.summary)
+      if (engine.config.dtype === 'q4f16') {
+        assert.match(engine.summary.short.excluded, /EOS/)
+        for (const o of engine.loads[0].observations.filter(o => o.workload !== 'long')) {
+          assert.equal(o.text, fixtures.short.prompt)
+          assert.equal(o.ids.at(-1), 151645)
+        }
+        continue
+      }
+      for (const key of workloads) assert.ok(engine.summary[key]?.total)
+      if (engine.name === 'wllama') for (const o of engine.loads[0].observations)
+        assert.deepEqual(o.ids, soku.loads[0].observations.find(r => r.workload === o.workload).ids)
+    }
   }
-  assert.throws(() => render(blocked), /No external GPU comparison/)
 })
