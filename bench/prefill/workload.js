@@ -274,7 +274,7 @@ async function measure(config, initial, current, open, profile) {
   let load = initial
   const lengths = {
     probe: [42, 8, 16, 30, 1, 2, 4],
-    repeat: [42, 8, 15, 16, 30],
+    repeat: [42, 8, 15, 16, 30, 32, 64, 128],
     prefill: [42, 1, 4, 7, 8, 15, 16, 30, 32, 64, 128, 224, 225, 480],
   }[profile]
   for (const n of lengths) {
