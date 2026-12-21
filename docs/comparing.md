@@ -111,9 +111,10 @@ cannot serve as a common sampled-ID baseline.
 
 - **Soku** uses production [load and generate](../src/model.js) from position
   zero, GPU greedy selection and streaming UTF-8 decoding. The callback
-  delivers each ID with its piece. Native prefill covers serial forwards
-  (42 IDs) or batch prefill (225) through first prediction, excluding
-  tokenization. Native decode uses internal first/last sample timestamps.
+  delivers each ID with its piece. Native prefill covers the prompt through
+  first prediction, excluding tokenization. Both fixtures now use
+  [batched prefill](prefill.md) on the reference Mac. Native decode
+  uses internal first/last sample timestamps.
 - **wllama 4.1.0** uses raw `createCompletion` with temperature zero,
   repetition penalty one, one sequence, 512-token processing batch,
   f16 K/V, no prompt cache and zero reported cached or drafted tokens.
@@ -193,13 +194,12 @@ at `68af419b7cbc2d6a68b4ad96ce3255b5263fe9b2` changed median totals by
 also differ in order and time. No large residency effect was evident.
 The primary comparison retains isolated loads and balances order.
 
-### Two primary runs on December 21, 2026
+### Before short-prompt batching on December 21, 2026
 
 Both the [first run](evidence/compare/2026-12-21T05-35-21.023Z.json) and
 [repeat](evidence/compare/2026-12-21T05-36-12.737Z.json) used
 `fc239ef65397db5f7be431c0d431491217edac56` on the reference Mac.
-The [generated report](benchmarks.md) uses the repeat, including ranges
-and ratios. Each pair below gives first run / repeat medians.
+Each pair below gives first run / repeat medians.
 
 | Engine | 42 → 17 total ms | 225 → 17 total ms | 42 → 49 total ms | 42 → 17 ID decode tok/s |
 | --- | ---: | ---: | ---: | ---: |
@@ -228,3 +228,33 @@ and 16 more times through completion. WebLLM submitted 8 then 128 more.
 Both requested 17 read mappings in total. These counts show different
 scheduling patterns. They cannot attribute the gap to a particular kernel,
 readback cost or worker overhead.
+
+### Short-prompt batching on December 21, 2026
+
+The [first run](evidence/compare/2026-12-21T06-46-25.111Z.json) at
+`aefe5dc6d32844092fe5c7858b9decfac04f3a96` and
+[repeat](evidence/compare/2026-12-21T06-57-44.428Z.json) at
+`2e49d19e88771a4ab91b109b4bc2a1d5ba8460e1` used identical production
+sources. The [report](benchmarks.md) uses the repeat. Each cell shows
+Soku medians before / first run / repeat. The baseline is the previous
+Series 2 repeat above.
+
+| IDs | First ID ms | Total ms | ID decode tok/s |
+| --- | ---: | ---: | ---: |
+| 42 → 17 | 94.6 / 22.9 / 22.7 | 147.7 / 80.1 / 76.5 | 301.1 / 279.8 / 296.5 |
+| 225 → 17 | 117.4 / 118.8 / 117.0 | 203.1 / 209.1 / 202.5 | 186.9 / 177.1 / 187.8 |
+| 42 → 49 | 94.8 / 22.9 / 22.4 | 264.9 / 203.3 / 196.1 | 282.1 / 266.0 / 276.4 |
+
+Soku now submits twice through the first counting ID and still submits
+once per subsequent prediction. WebLLM delivered the first ID earlier
+(17.8 ms for 42 → 17 on repeat). Soku delivered subsequent IDs faster
+(296.5 vs 214.1 tok/s) and finished both counting workloads first in
+both runs. On the shorter repeat wllama took 132.1 ms and Transformers.js
+244.5 ms. Timed wllama ID delivery is still unavailable. WebLLM retained
+the lead on 225 IDs.
+
+The first run showed lower Soku decode rates across all workloads,
+including the unchanged 225-ID path. The repeat's ranges overlap the
+previous Series 2 ranges for all three. The [paired measurements](prefill.md#checking-decode-variability)
+also show variability with identical decode kernels. There is no evidence
+here for a decode speedup. The counting gain comes from prompt processing.

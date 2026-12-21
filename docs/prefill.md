@@ -12,7 +12,9 @@ npm test
 npm run models
 npm run test:gpu
 npm run test:prefill
+npm run bench:prefill -- --probe
 npm run bench:prefill
+npm run bench:prefill -- --repeat
 ```
 
 The [runner](../bench/prefill/run.js) bundles one [workload](../bench/prefill/workload.js)
@@ -22,7 +24,7 @@ weights. It preserves the adapter report. Production builds keep the
 [layout selector](layout.md). Both checks require hardware. The benchmark
 also requires committed sources. Keep the machine idle and use the same
 physical GPU for both runtimes. The output files are
-`artifacts/{verify-prefill,prefill}-{gguf,split}-{native,chrome}.json`.
+`artifacts/{verify-prefill,probe,prefill,repeat}-{gguf,split}-{native,chrome}.json`.
 
 ## Execution and memory
 
@@ -33,9 +35,10 @@ starts at position zero and returns one vector of logits. Both runtimes
 use [the same graph](../src/qwen.js) for each layer, with shared weights,
 cache, step uniform and output projection.
 
-Automatic mode selects batch from **225 prompt IDs** for both Q4_0
-layouts. A missing or redacted GPU name leaves the original GGUF path
-eligible. Shorter prompts and FP16 stay serial. The backend requires
+Automatic mode selects batch from **16 formatted prompt IDs** for both
+Q4_0 layouts. The [short-prompt measurements](#short-prompt-decision-for-29)
+include the first request on each model. A missing or redacted GPU name
+leaves the original GGUF path eligible. Shorter prompts and FP16 stay serial. The backend requires
 64 invocations in X, five storage buffers per stage, 32,768 workgroups
 per dimension and 2 KiB of workgroup storage. It checks each shared
 buffer and binding during model setup. Batch additionally requires
@@ -94,19 +97,198 @@ steps with identical feedback at chunk sizes 13 and 32, checks the pinned
 matching prefixes, and exercises stop, reset, EOS, invalid inputs and
 the 511 + 1 budget boundary.
 
-For 225 and 480 IDs, automatic generation must dispatch the expected
+For 42, 225 and 480 IDs, automatic generation must dispatch the expected
 gathers and tiled projections and match serial decode. A separate pass
 feeds the pinned llama.cpp continuation to check every high-margin
 decision, even after a low-margin disagreement. See the [oracle rebuild
 instructions](validation.md#numerical-tests-and-oracle). The test injects
 a gather setup failure with a previous prefix in KV, checks rollback and
 serial replay, then exercises batch again. After interrupting a 480-ID
-request it checks that a fresh 42-ID request uses serial and matches its
-reference. [Unit tests](../tests/prefill.test.js) simulate NVIDIA, AMD,
+request it checks that a fresh 42-ID request uses two submissions and matches its
+serial reference. The suite checks the default path at 15, 16 and 32 IDs.
+[Unit tests](../tests/prefill.test.js) simulate NVIDIA, AMD,
 Intel, Apple and unknown or redacted identities to check selection policy.
 Only real adapter runs provide correctness or timing evidence for a GPU.
 
-## Measurement protocol
+## Short-prompt decision for #29
+
+Keep the 32-row graph lazy. Use it automatically from 16 IDs on
+compatible devices. This includes every ordinary chat prompt. The change
+affects prompt processing only. Both paths use the same selector, Q8 head,
+KV layout and fused single-row FFN during decode.
+
+### Protocol
+
+All runs used the verified Q4_0 checkpoint on the reference M4 Max,
+macOS 27.2.1 (26B131), Chrome 159.0.8154.108 and Node 26.12.1 with
+webgpu 0.6.2 (Dawn). Both runtimes reported non-fallback Apple Metal.
+One physical GPU was available. The cutoff is a shared default, with
+no performance claim for other hardware.
+
+* Run the counting prompt first. Keep 512 context slots, temperature
+  zero, seed 42, the production GPU greedy selector and 16 generated
+  IDs. Require complete matching ID sequences and streamed text across
+  all arms and repeats for each input. Check the counting oracle.
+* The shortest chat cases are “Hello” (30 IDs) and “Hello there!” (32).
+  Use the pinned counting request (42), prepend repeated “Hi ” for
+  64, 128 and 224, and use the tag controls below for 225 and 480.
+  Check lengths **after** tokenization. For smaller sizes only, substitute
+  valid raw digit and comma IDs from `1,2,3,...` for the tokenizer result
+  in the benchmark. Those runs isolate the crossover, with no chat
+  formatting or BPE cost. Production inputs and limits are unchanged.
+* Alternate batch-first and serial-first for seven pairs per length.
+  Each arm gets a fresh device and model, including local file read,
+  SHA-256 verification, parse, upload, setup and queue drain. Generate
+  twice from position zero on that model. The second call reuses
+  pipelines and allocations. Driver and filesystem caches can persist
+  across loads. A fresh device does not guarantee a cold shader cache.
+* TTFT starts before tokenization and ends at first sampled ID. Prefill
+  includes any lazy batch setup through first readback. Decode measures
+  the next 15 intervals. Total includes streaming through return.
+  Add each arm's load time to its TTFT or total **before** summarizing
+  to estimate immediate load-to-ID or load-to-completion, excluding
+  network download, user delay and benchmark checks.
+* `setupMs` covers the end of load from kernel preparation through drain.
+  `batchSetupMs` measures lazy graph construction including error scopes.
+  `pipelineMs` sums synchronous cache misses (shader module, pipeline and
+  first binding, including the selector). `firstSubmitMs` covers command
+  buffer finish and the first queue submission. These intervals overlap
+  other measurements. Deferred compilation and GPU work are visible in
+  TTFT, with no extra fence or isolated GPU compiler timer.
+* Raw records include every input, output, order, timing, operation count
+  and requested allocation. Summaries give min, median, max and paired
+  batch wins. The stop probe aborts just after submission one and times
+  through drain. It excludes UI scheduling and time spent before submit.
+
+### Selecting a threshold
+
+The forced-path probe (`--probe`) at `b4e8e8967faccd55d481624396d2a5fa78b8fb11`
+used the original production sources. Entries are fresh median TTFT
+in ms, serial / batch.
+
+| Runtime and raw probe | 1 ID | 4 IDs | 8 IDs | 30 IDs | 42 IDs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Dawn GGUF](evidence/prefill/short/probe-gguf-native.json) | 12.8 / 24.6 | 21.6 / 24.8 | 32.9 / 28.6 | 94.1 / 37.1 | 125.8 / 43.6 |
+| [Dawn split](evidence/prefill/short/probe-split-native.json) | 11.3 / 24.7 | 22.4 / 23.2 | 30.6 / 27.2 | 81.5 / 39.5 | 110.6 / 44.0 |
+| [Chrome GGUF](evidence/prefill/short/probe-gguf-chrome.json) | 11.6 / 15.9 | 22.8 / 18.4 | 32.2 / 18.5 | 92.3 / 20.7 | 124.3 / 36.0 |
+| [Chrome split](evidence/prefill/short/probe-split-chrome.json) | 10.5 / 16.5 | 19.2 / 17.4 | 27.8 / 19.3 | 80.8 / 28.2 | 106.5 / 37.5 |
+
+Always batching lost at one ID even warm. At two IDs the warmed
+graph won 26/28 pairs, but fresh batch won only 3/28. At four, Chrome
+favored fresh batch while Dawn favored serial. Eight was the first
+tested length to win every fresh pair in all four configurations.
+
+The full sweep (`npm run bench:prefill`) tested an eight-ID cutoff at
+`39a7437ffbc4d95eeecddf98cc4a267f70bcb86a`. In the sweep and repeat,
+one arm uses the production default and the other forces the opposite
+path. An eight-ID cutoff improved TTFT but missed a first-use cost
+on Dawn. At eight raw IDs, median GGUF decode fell from 283.9 to
+236.0 IDs/s and split from 319.7 to 273.5. Median time to finish
+16 IDs rose from 84.7 to 89.1 ms and 76.6 to 80.6 ms respectively.
+The earlier forced-path probe also showed this regression (92.2 to
+99.8 ms and 81.4 to 89.6 ms). The same decode kernels execute after
+either prefill. Only serial prefill exercises the single-row layer
+body before the first ID.
+
+At 16 IDs both native layouts improved TTFT and completion time in
+all seven pairs. Select 16 as the first sampled length with a consistent
+benefit on both measures. A readiness-dependent lower cutoff could help
+some synthetic requests but cannot change the path of a formatted chat
+request. Lazy setup already won every fresh 30- and 42-ID TTFT pair in
+the probe. Eager setup would force allocation and pipeline work on loads
+without generation. No work was moved to load.
+
+The final repeat (`--repeat`) at
+`2e49d19e88771a4ab91b109b4bc2a1d5ba8460e1` measures 8, 15, 16, 30,
+32, 42, 64 and 128 IDs with the 16-ID cutoff and records each ID
+delivery time. The only production difference from the sweep is
+the threshold. Of the sweep inputs, only the eight-ID probe changed
+path. The full command now includes 15 IDs and uses the final cutoff.
+
+### Full sweep and first use
+
+Across the nine lengths from 16 through 480 IDs, batch won all 252
+fresh and all 252 warm TTFT pairs. All paths, layouts and runtimes
+returned the same 16 output IDs and text for each fixture. These are
+the 42-ID medians in ms, serial / batch, with the fresh batch range.
+
+| Raw sweep | Fresh TTFT | Warm TTFT | Load | Load to first ID | Load to completion |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Dawn GGUF](evidence/prefill/short/sweep/prefill-gguf-native.json) | 122.4 / 39.1 [37.6–43.8] | 110.5 / 18.7 | 328.0 / 316.2 | 450.1 / 355.3 | 506.9 / 411.2 |
+| [Dawn split](evidence/prefill/short/sweep/prefill-split-native.json) | 106.9 / 44.0 [42.0–57.6] | 95.9 / 22.3 | 397.6 / 402.3 | 505.3 / 453.5 | 556.2 / 505.1 |
+| [Chrome GGUF](evidence/prefill/short/sweep/prefill-gguf-chrome.json) | 124.2 / 32.8 [31.4–46.8] | 111.6 / 18.8 | 480.9 / 481.4 | 600.6 / 518.2 | 657.2 / 577.9 |
+| [Chrome split](evidence/prefill/short/sweep/prefill-split-chrome.json) | 109.7 / 39.4 [34.8–43.3] | 98.0 / 22.5 | 558.8 / 560.0 | 665.9 / 599.4 | 722.0 / 656.9 |
+
+At 42 IDs, lazy graph setup took a median 7.4–7.8 ms in Dawn and
+2.2–2.4 ms in Chrome. The largest setup in those trials was 9.8 ms.
+The first batch request built 12 pipelines including two for selection.
+Synchronous pipeline and first binding time was 5.7–5.9 ms in Dawn and
+0.1 ms in Chrome. First submit took 0.2–0.3 ms in Dawn and rounded to
+zero in Chrome. Warm calls built no pipelines. The historical 163 ms
+outlier remains a possible cold-driver risk.
+
+Both arms requested 436,615,688 bytes at load. Selection brought serial
+to 436,616,896 bytes. Batch reached 438,353,728 bytes. At 42 IDs the
+prompt used 594 dispatches in two submissions, down from 10,130 in 42.
+Both had 15 further submissions. The warmed stop probe drained one batch
+in 12.1–15.5 ms versus 2.2–3.0 ms for one serial step. This is a real
+cost of larger submissions. Stop still prevented all output, and reset
+matched serial. See the verification data for
+[Dawn GGUF](evidence/prefill/short/verify-prefill-gguf-native.json),
+[Dawn split](evidence/prefill/short/verify-prefill-split-native.json),
+[Chrome GGUF](evidence/prefill/short/verify-prefill-gguf-chrome.json)
+and [Chrome split](evidence/prefill/short/verify-prefill-split-chrome.json).
+
+### Checking decode variability
+
+Native split at 32 IDs showed a fresh decode drop from 162.3 to
+136.0 IDs/s. The warm comparison reversed (125.0 to 144.3). Load
+times for both arms varied from 471 to 937 ms even before path
+selection. At 64 IDs fresh decode fell from 225.3 to 207.6 IDs/s
+and at 128 from 193.6 to 187.3. Chrome split also showed a warm
+64-ID decline from 273.7 to 262.2 IDs/s. Retain these trials and
+repeat those lengths with the final policy.
+
+In the repeat, native split fresh decode at 32 IDs was 276.8 IDs/s
+for both paths. At 64 and 128 IDs it was 270.2 / 264.2 and 228.1 /
+227.5 respectively. Chrome split warm decode at 64 was 277.3 / 269.3.
+Some variation remains. The large 32-ID drop did not repeat, and
+total time improved in all seven pairs at each of these lengths.
+
+At eight raw IDs the first decode interval after batch was longer
+on all four configurations. For example, on Dawn GGUF it took
+4.6 ms versus 3.6 ms serially. The second interval was 3.6 versus
+3.4 ms. At 42 IDs on Chrome split the first two intervals were
+3.7 ms each for both paths. This is consistent with some first-use
+cost in decode. Scheduling and deferred compilation are not isolated.
+Forced batch also won at 15 IDs in this repeat. The cutoff is the
+lowest tested length with repeated gains on both measures. The exact
+hardware crossover may vary.
+
+### Final default at 42 IDs
+
+All 28 first-use and 28 warm TTFT comparisons favored the default
+over forced serial. Entries are medians in ms, serial / default.
+Brackets show the first-use default range.
+
+| Repeat records | Fresh TTFT | Warm TTFT | Fresh total | Load to first ID |
+| --- | ---: | ---: | ---: | ---: |
+| [Dawn GGUF](evidence/prefill/short/repeat-gguf-native.json) | 125.0 / 41.1 [37.6–46.4] | 112.0 / 19.1 | 181.5 / 101.1 | 468.2 / 398.1 |
+| [Dawn split](evidence/prefill/short/repeat-split-native.json) | 112.5 / 47.0 [43.0–59.4] | 97.0 / 22.7 | 169.0 / 101.2 | 536.4 / 484.7 |
+| [Chrome GGUF](evidence/prefill/short/repeat-gguf-chrome.json) | 126.2 / 35.3 [32.2–42.6] | 114.4 / 19.1 | 185.3 / 93.2 | 606.0 / 608.4 |
+| [Chrome split](evidence/prefill/short/repeat-split-chrome.json) | 111.3 / 38.2 [35.2–43.9] | 100.5 / 22.5 | 168.7 / 95.1 | 846.4 / 807.2 |
+
+Chrome GGUF load-to-ID improved in the probe and sweep but lost
+2.4 ms on the repeat. Load itself varied from 437.8 to 1,100.6 ms
+with medians of 482.1 and 576.2 ms. Both arms finish the same load
+before selecting a path and request identical buffers until generation.
+This variability can obscure the TTFT improvement for a single load.
+See the [browser comparison](benchmarks.md) for streamed ID delivery
+with the production weight selector.
+
+## Both layouts on one adapter for #15
+
+### Historical protocol
 
 The three prompts are the pinned English counting request (42 IDs), the
 64 tag pairs in the repeated-tags fixture (225) and the same text with
@@ -129,8 +311,6 @@ from first to last sample. Counts cover compute dispatches and explicit
 queue submissions. Buffer totals sum requested sizes, excluding driver
 overhead. The stop probe aborts immediately after the first submission
 and times through queue drain on a warmed model.
-
-## Both layouts on one adapter for #15
 
 The [pinned Q4 checkpoint](inference.md#pinned-inputs) ran on one Apple
 M4 Max, macOS 27.2.1 (26B131), Node 26.12.1, webgpu 0.6.2 and Chrome
@@ -196,9 +376,9 @@ The serial graph requests 436,635,144 bytes in total. Batch adds
 | chrome | split | 225 | 538.2 / 525.8 | 2.0 | 768.2 / 131.3 | 767.9 / 131.1 |
 | chrome | split | 480 | 546.4 / 534.2 | 2.3 | 2269.8 / 272.3 | 2269.4 / 272.0 |
 
-The 42-ID control remains serial in automatic mode. Forced short batch
+The 42-ID control stayed serial in that revision. Forced short batch
 timings are included in the raw records. The cutoff, tile size,
-production layout selector and decode kernel are unchanged.
+production layout selector and decode kernel were unchanged.
 
 ## Historical split-layout baseline for #13
 
@@ -272,12 +452,11 @@ The original split Q4 experiment selected 32-row chunks from 225
 prompt IDs, the lowest measured long workload. The 42-ID batch
 also won on a warm driver, but first pipeline creation can cost more
 than its entire serial prompt. In an exploratory native run before
-the paired experiment, lazy batch setup alone took 163 ms. Keep short
-prompts serial to avoid that exposure. This cutoff is conservative.
-Intermediate lengths were not benchmarked. Chrome reports a blank device
+the paired experiment, lazy batch setup alone took 163 ms. That experiment retained
+serial for short prompts. It did not measure intermediate lengths. Chrome reports a blank device
 name, so the existing Apple Metal 3 signature can include other chips.
-The speedups above apply only to the M4 Max tested. The same cutoff
-now applies to the original GGUF layout on capable devices.
+The speedups above apply only to the M4 Max tested. Issue #15 later applied the same
+cutoff to the original GGUF layout on capable devices.
 
 Tracked buffers increased from 436,635,144 to 438,371,976 bytes on first
 batch use (also the peak), with 422,782,464 bytes of unchanged weights.
