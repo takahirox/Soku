@@ -72,7 +72,7 @@ test('latest table reproduces from pinned raw timings and independent median rat
   for (const key of workloads) {
     const base = trials(soku, key)
     const label = fixtures[key].promptIds.length + ' → ' + fixtures[key].budget
-    const lines = table.split('\n').filter(line => line.startsWith('| ' + label + ' |'))
+    const lines = table.split('## Native counters')[0].split('\n').filter(line => line.startsWith('| ' + label + ' |'))
     for (const [index, engine] of data.engines.entries()) {
       if (!engine.summary[key]?.total) continue
       const rows = trials(engine, key)
@@ -98,9 +98,10 @@ test('invalid or CPU-only competitors get no ratios, GGUF failures block publica
   onnx.loads[0].observations[0].reason = 'eos'
   refresh(onnx)
   const table = render(data)
-  const lines = table.split('\n').filter(line => /^\| \d+ → \d+ \| (WebLLM|Transformers.js)/.test(line))
+  const lines = table.split('## Native counters')[0].split('\n').filter(line => /^\| \d+ → \d+ \| (WebLLM|Transformers.js)/.test(line))
   assert.equal(lines.filter(line => !line.includes('×')).length, 4)
-  wllama.loads[0].info.logs = []
+  const info = wllama.loads[0].info
+  info.logs = info.logs.filter(line => !line.includes('offloaded'))
   refresh(wllama)
   assert.match(wllama.summary.unsupported, /offload/)
   assert.throws(() => render(data), /Missing GGUF/)
@@ -125,8 +126,9 @@ test('report rejects changed pins, order, warmup flags and differing GGUF sequen
 })
 
 test('configuration audit records offload, valid GGUF answers and the ONNX echo failure', () => {
-  const audit = read('diagnostics/audit-2026-12-21T05-31-56.498Z.json')
-  const resident = read('diagnostics/resident-2026-12-21T05-33-46.512Z.json')
+  const control = file => JSON.parse(readFileSync('docs/evidence/compare-controls/' + file))
+  const audit = control('audit-2026-12-21T05-31-56.498Z.json')
+  const resident = control('resident-2026-12-21T05-33-46.512Z.json')
   assert.deepEqual(audit.system.reference, resident.system.reference)
   const wllama = audit.engines.filter(e => e.name === 'wllama')
   assert.deepEqual(wllama.map(e => [e.config.flash_attn, e.loads[0].info.threads]),
