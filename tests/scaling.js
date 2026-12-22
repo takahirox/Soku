@@ -35,9 +35,8 @@ async function exercise({ variant, fixture, steps, plans, longIds }, native) {
       if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
     }
     prediction = await prefill(promptIds)
-    const decisions = [], batchLogits = []
-    for (const [i, [id, margin]] of steps.entries()) {
-      batchLogits.push(prediction)
+    function verifyStep(prediction, i) {
+      const [id, margin] = steps[i]
       const n = prediction.length
       check(n === 151936 && logits.length === n * steps.length, 'Incomplete logits')
       let max = 0, squares = 0, batchDelta = 0, fp32Max = 0, oracleDelta = 0
@@ -57,9 +56,25 @@ async function exercise({ variant, fixture, steps, plans, longIds }, native) {
       check(Number.isFinite(rms) && max <= oracleDelta + 0.001 && fp32Max <= 0.001 && batchDelta <= 0.001 &&
         (result.directWithinBounds || (variant === '3b' && [3, 6].includes(i))) &&
         (margin <= 1 || (id === greedy && id === sample(serial[i]))), JSON.stringify(result))
-      decisions.push(result)
+      let best = -Infinity, second = -Infinity, winner = -1
+      for (let j = 0; j < n; j++) {
+        const value = fp32[i * n + j]
+        if (value > best) {
+          second = best
+          best = value
+          winner = j
+        } else second = Math.max(second, value)
+      }
+      check(best - second <= 1 || greedy === winner, 'FP32 high-margin mismatch')
+      return { ...result, fp32Greedy: winner, fp32Margin: best - second }
+    }
+    const decisions = [], batchLogits = []
+    for (const [i, [id]] of steps.entries()) {
+      batchLogits.push(prediction)
+      decisions.push(verifyStep(prediction, i))
       if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
     }
+    check(decisions.filter(r => r.fp32Margin > 1).length >= 3, 'Too few FP32 decisions')
     const trials = []
     if (plans) {
       function compare(a, b) {
@@ -88,15 +103,9 @@ async function exercise({ variant, fixture, steps, plans, longIds }, native) {
           check(effective.tile === prefillPlan.tile && effective.capacity === prefillPlan.capacity &&
             !gpu.batchFallback, 'Unexpected fallback')
           const errors = []
-          for (const [i, [id, margin]] of steps.entries()) {
-            const start = i * 151936
-            const control = fp32.subarray(start, start + 151936)
-            const greedy = sample(prediction)
-            const delta = compare(prediction, control)
+          for (const [i, [id]] of steps.entries()) {
             const baselineDelta = compare(prediction, batchLogits[i])
-            const serialDelta = compare(prediction, serial[i])
-            check(margin <= 1 || greedy === id, 'High-margin greedy mismatch')
-            errors.push({ greedy, delta, baselineDelta, serialDelta })
+            errors.push({ ...verifyStep(prediction, i), baselineDelta })
             if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
           }
           const boundaries = []

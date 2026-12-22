@@ -29,7 +29,9 @@ for (const file of process.argv.slice(2)) {
     assert.equal(prefillSubmissions, Math.ceil(promptIds.length / batchPlan.chunk))
     // Initial screen retained the mutable dispatch map on the reset
     // observation. Its subsequent isolated passes added 5 x 8 x 16 calls.
-    const extra = round === 'reset' && system.revision.startsWith('280fac3') ? 640 : 0
+    // The 1.5B Chrome chunk bundle already included the snapshot fix.
+    const fixedBundle = variant === '1.5b' && runtime === 'chrome' && arms.C64
+    const extra = round === 'reset' && system.revision.startsWith('280fac3') && !fixedBundle ? 640 : 0
     assert.equal(dispatches['matmul.q4_0'], 7 * configs[arm].config.layers * prefillSubmissions + extra)
     assert.equal(dispatches['greedy.final'], budget)
     assert.ok(!batchFallback && !prefillFallback)
