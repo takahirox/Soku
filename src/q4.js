@@ -32,7 +32,8 @@ fn ${fn}(b: u32, word: u32) -> Terms {
     fused: n => projection(n, 'swiglu', unpack + weights('up', 3, 'upTerms'), 1),
     embedding: n => embedding(n, unpack),
     matvec: (n, mode) => projection(n, mode, unpack, 1),
-    matmul: (n, mode) => projection(n, mode, unpack, tileRows),
+    matmul: (n, mode, rows = tileRows) => rows === tileRows ?
+      projection(n, mode, unpack, rows) : blocked(n, mode, unpack, rows),
     gather: (n, first, count) => gather(n, first, count, unpack),
   }
 }
@@ -152,5 +153,54 @@ var<workgroup> high: array<vec4f, ${64 * slots}>;
     }`)}
     ${fused ? 'y[row] = dots.x / (1.0 + exp(-dots.x)) * dots.y;' : ''}
   }
+}`
+}
+
+// One 8 x 8 grid of lanes. Each lane owns four adjacent channels and
+// 1, 2 or 4 tokens. Stage a complete Q4 block in K before advancing.
+// Consecutive lanes load consecutive words. The two barriers protect
+// consumers from both incomplete loads and the next block's stores.
+function blocked(n, mode, unpack, rows) {
+  const each = fn => Array.from({ length: rows / 8 }, (_, i) => fn(i)).join('\n')
+  return `
+${unpack}
+@group(0) @binding(0) var<storage, read> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> y: array<vec4f>;
+${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<vec4f>;' : ''}
+var<workgroup> inputs: array<vec4f, ${rows * 8}>;
+var<workgroup> weights: array<vec4f, 256>;
+@compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,
+                                      @builtin(workgroup_id) group: vec3u,
+                                      @builtin(local_invocation_index) lane: u32) {
+  let token = group.y * ${rows}u;
+  let channel = lane % 8u;
+  ${each(i => `var sum${i} = vec4f(0);`)}
+  for (var b = 0u; b < ${n / 32}u; b++) {
+    for (var j = lane; j < ${rows * 8}u; j += 64u) {
+      inputs[j] = x[(token + j / 8u) * ${n / 4}u + b * 8u + j % 8u];
+    }
+    for (var j = lane; j < 128u; j += 64u) {
+      let t = terms((group.x * 32u + j / 4u) * ${n / 32}u + b, j % 4u);
+      let dst = (j / 4u) * 8u + j % 4u;
+      weights[dst] = t.lo;
+      weights[dst + 4u] = t.hi;
+    }
+    workgroupBarrier();
+    for (var k = 0u; k < 8u; k++) {
+      let base = channel * 32u + k;
+      let a = weights[base];
+      let c = weights[base + 8u];
+      let d = weights[base + 16u];
+      let e = weights[base + 24u];
+      ${each(i => `
+      let v${i} = inputs[(lane / 8u + ${i * 8}u) * 8u + k];
+      sum${i} += vec4f(dot(v${i}, a), dot(v${i}, c), dot(v${i}, d), dot(v${i}, e));`)}
+    }
+    workgroupBarrier();
+  }
+  let col = group.x * 8u + channel;
+  ${each(i => `
+  let dst${i} = (token + lane / 8u + ${i * 8}u) * (groups.x * 8u) + col;
+  y[dst${i}] ${mode === 'add' ? '+=' : '='} sum${i}${mode === 'bias' ? ' + bias[col]' : ''};`)}
 }`
 }

@@ -159,12 +159,16 @@ creation still follows validation in both runtimes. See the
    and up projection, then a down projection with residual addition.
 4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
    verified Q4_0 prompts of at least **16 IDs after formatting** when the
-   device supports the 32-row graph. Even a one-token user message clears
+   device supports batching. The [paired measurements](prefill.md#large-model-experiment-for-33)
+   selected 16-token × 32-channel Q4 projections with up to 64 IDs per
+   chunk. A device with insufficient activation limits or a healthy
+   setup failure falls back to the original four-token, 32-row graph.
+   Even a one-token user message clears
    this threshold with the pinned chat template. Setup remains lazy and
    the model reuses the graph. Both GGUF and split weights qualify, even
    when adapter identity is unavailable. The signature above only selects
    the weight layout. Shorter prompts, FP16 and devices with insufficient
-   batch limits use serial prefill. If lazy batch setup fails on a healthy
+   batch limits use serial prefill. If both batch graphs fail setup on a healthy
    device, automatic mode releases the temporary resources, records
    `prefillFallback` and processes the prompt serially from position zero.
    Device loss and execution errors propagate. Both paths run the final norm
@@ -210,7 +214,7 @@ after dispatch propagate. No stochastic RNG step runs on the GPU.
   A new prompt overwrites cache entries from zero before reading them.
   Each layer reserves two 512 × KV width f32 buffers, totaling 12, 28 or
   36 MiB across the model. Stop takes effect between submissions, with up to eight
-  serial prefill steps or one 32-token chunk queued at once.
+  serial prefill steps or one 64-token chunk queued at once.
 - Matrices split at 32,768 rows, so each binding is at most 56 MiB.
   Soku checks compute and buffer limits and reports setup or device errors.
   Available device memory can still limit loading. The browser target is Q4.

@@ -133,6 +133,11 @@ and verify cached reuse and no requests during generation.
 - Run `npm run test:prefill` with Q4 to compare final logits and cached decode
   on Dawn and Chrome. Run `npm run bench:prefill` on hardware to repeat the
   [paired prefill measurements](docs/prefill.md).
+- Screen Q4 tiles and chunks with `npm run bench:tiles`, compare finalists
+  with `npm run bench:tiles -- --mode final --tile 16 --chunk 64` and
+  check the default with `npm run bench:tiles -- --mode production`.
+  See the [protocol and results](docs/prefill.md#large-model-experiment-for-33)
+  for the three checkpoints, reference build and numerical checks.
 - Run `npm run test:decode` with both checkpoints to compare GPU and CPU
   greedy selection in Chrome and Dawn. Run `npm run bench:decode` on
   hardware to repeat the [paired decode experiment](docs/decode.md).

@@ -1,5 +1,9 @@
 # Q4 prompt prefill on WebGPU
 
+See the [large-model measurements and adoption decision](#large-model-experiment-for-33)
+for the current production settings. The original serial versus batch
+experiment below also runs against the current kernels.
+
 ## Reproduce
 
 Use the [quickstart prerequisites](../README.md#quickstart), Chrome and a
@@ -38,50 +42,40 @@ cache, step uniform and output projection.
 Automatic mode selects batch from **16 formatted prompt IDs** for both
 Q4_0 layouts. The [short-prompt measurements](#short-prompt-decision-for-29)
 include the first request on each model. A missing or redacted GPU name
-leaves the original GGUF path eligible. Shorter prompts and FP16 stay serial. The backend requires
-64 invocations in X, five storage buffers per stage, 32,768 workgroups
-per dimension and 2 KiB of workgroup storage. It checks each shared
-buffer and binding during model setup. Batch additionally requires
-8 KiB of workgroup storage in total and a 622,592-byte activation
-buffer and storage binding. If those extra limits are unavailable, even
-a batch request uses serial. A device unable to run the serial graph
-cannot load the model.
+leaves the original GGUF path eligible. Shorter prompts and FP16 stay serial. The backend checks
+the model's attention lane count, five storage bindings, dispatch grid,
+workgroup storage and every buffer size. It reserves support for the
+four-token, 32-row fallback (8 KiB of shared storage). If the 64-row
+activation bindings exceed device limits, or dimensions do not support
+32-channel tiles, use that fallback. If the original graph cannot fit,
+use serial. A device unable to run serial cannot load the model.
 
-Before the first batch submission, the backend captures validation,
-allocation and internal errors. On setup failure it destroys new buffers,
-restores the byte count and pipeline cache and checks device health.
-Automatic mode records the reason in `prefillFallback`, reports `serial`
-and processes every ID from position zero. A later request can retry
-setup. Forced batch reports the setup failure. Device loss, invalid
-requests and errors during dispatch or readback propagate to the caller.
+Before the first submission, validation, allocation or internal setup
+errors roll back new buffers, byte counts and pipelines. A healthy
+device retries the original graph. If both fail, automatic mode records
+`prefillFallback` and replays serially from zero. Forced batch propagates
+that failure. Device loss, invalid requests and execution errors propagate.
+Generation reports the actual `batchPlan` and any `batchFallback`.
+For controlled measurements, pass `prefillPlan: { tile: 4, capacity: 32 }`
+to `load` for the original graph.
 
-* Each submission processes up to 32 prompt IDs. Five gather dispatches
-  select the appropriate embedding shard by ID. For each of 24 layers,
-  workgroup Y selects a token for RMSNorm, RoPE and attention. The gated
-  MLP applies SwiGLU independently to every row.
-* A [Q4 projection](../src/q4.js) workgroup computes eight output channels
-  for four tokens. Each lane decodes one packed word and scale per loop
-  iteration, reuses those eight weights in four f32 dot products, then
-  reduces the partial products in the same order as the single-row kernel.
-  It reads the existing split planes or reconstructs the word directly
-  from GGUF. No expanded matrix or duplicate weights persist. The last
-  projection tile can compute up to three unused rows in allocated scratch.
-  Only live rows enter normalization, RoPE, KV writes and attention.
+* Each submission handles up to 64 IDs. Five gather dispatches select
+  embedding shards. RMSNorm, RoPE, attention and SwiGLU run on live rows.
+  The [blocked kernel](#kernel-and-correctness) rounds only projections to
+  whole tiles. Up to 15 unused rows stay within allocated scratch and
+  never enter KV or attention.
 * RoPE uses the chunk start plus the local row. A separate dispatch writes
   rotated keys and unrotated values to absolute cache slots before GQA.
   A query at t computes scores, maximum and softmax over 0 through t,
   including earlier chunks. The final chunk copies only its last residual
-  to the serial output norm and Q8 head. Decode starts at the prompt length.
+  to the serial output norm and Q8 or Q6_K head. Decode starts at the prompt length.
   A fresh prompt overwrites its visible prefix, including after cancellation.
-* The 32-row allocation bounds each submission and gives eight projection
-  tiles per channel group. The model reuses these buffers until device
-  destruction. Extra storage is 32 × (4 × 896 + 2 × 128 + 2 × 4864)
-  floats and 32 u32 IDs, or 1,736,832 bytes. The largest new binding is
-  622,592 bytes. Host upload payload is 128 bytes plus an eight-byte
-  uniform per chunk, excluding JS objects and driver staging. Workgroup
-  storage peaks at 8 KiB. Dispatch Y is at most 32, with no increase to
-  the existing maximum X or storage binding count. Stop is checked between
-  completed chunks. Synchronous first-use setup can delay event handling.
+* Scratch costs `capacity × (4 × width + 2 × KV width + 2 × hidden + 1) × 4`
+  bytes including IDs. At 64 rows this is 3,473,664 bytes for 0.5B,
+  6,291,712 for 1.5B and 7,864,576 for 3B. The largest new binding is
+  `64 × hidden × 4`. Upload only live IDs and an eight-byte uniform.
+  Stop is checked between completed chunks. Synchronous setup can delay
+  event handling.
 
 ## Correctness protocol
 
@@ -90,9 +84,9 @@ uses independent FP32 references and the existing finite error bound
 `abs(actual - ref) <= 2e-4 * (1 + abs(ref))` for contraction, reduction
 and shader math, including an absolute floor near zero. It changes the last
 input of a chunk and requires identical earlier attention outputs. The
-real-model check uses the same bound for every logit because both kernels
-preserve the reduction tree. It requires exact greedy IDs, compares cached
-steps with identical feedback at chunk sizes 13 and 32, checks the pinned
+real-model check uses the same bound for every logit despite changes in FP32
+summation order. It requires exact greedy IDs, compares cached
+steps with identical feedback at chunk sizes 13, 32 and 64, checks the pinned
 [llama.cpp decisions](../tests/oracle.json) above one logit of margin at
 matching prefixes, and exercises stop, reset, EOS, invalid inputs and
 the 511 + 1 budget boundary.
@@ -104,11 +98,195 @@ decision, even after a low-margin disagreement. See the [oracle rebuild
 instructions](validation.md#numerical-tests-and-oracle). The test injects
 a gather setup failure with a previous prefix in KV, checks rollback and
 serial replay, then exercises batch again. After interrupting a 480-ID
-request it checks that a fresh 42-ID request uses two submissions and matches its
+request it checks that a fresh 42-ID request uses one submission and matches its
 serial reference. The suite checks the default path at 15, 16 and 32 IDs.
 [Unit tests](../tests/prefill.test.js) simulate NVIDIA, AMD,
 Intel, Apple and unknown or redacted identities to check selection policy.
 Only real adapter runs provide correctness or timing evidence for a GPU.
+
+## Large-model experiment for #33
+
+[All paired results and raw records](tiles.md) include the Series 3 counting
+prompts at 42 → 17, 42 → 49 and 225 → 17, plus 480 → 17 with 255 additional
+` apple` tokens. The primary comparison is Chrome 3B at 225 → 17. Every
+request starts at position zero. All arms must match every formatted ID
+and every generated ID for the entire budget, including Dawn. Each model
+load verifies the pinned GGUF. The GPU selects the greedy ID after the
+last prompt position and after each subsequent decode.
+
+### Reproduce the experiment
+
+Follow the [scaling prerequisites](scaling.md#run-the-checks) including
+the reference executable and both model commands. Use a committed tree
+and an idle reference machine. The runs here used the M4 Max, macOS
+27.2.1, Chrome 159.0.8154.113, Node 26.12.1 and Dawn via webgpu 0.6.2.
+One physical adapter ran both backends with the production split layout.
+No other hardware was timed.
+
+```sh
+npm run test:gpu
+npm run bench:tiles -- --tag screen
+npm run test:scaling -- --tiles 16 64
+npm run bench:tiles -- --mode final --tile 16 --chunk 64
+npm run bench:tiles -- --mode production
+node bench/tiles/report.js artifacts/screen-*.json artifacts/run-final-*.json artifacts/run-production-*.json
+```
+
+Use `--model 3`, `--model 1.5` or `--model 0.5` with the benchmark for one
+size, and a new `--tag` for repeats. To regenerate the archived tables,
+run `node bench/tiles/report.js docs/evidence/tiles/*.json > docs/tiles.md`.
+Each file records the exact revision and source tree. Recheck changes
+with `git diff <revision> HEAD -- src bench/tiles tests/scaling.js`.
+
+* A uses the original four-token kernel and 32 rows. B changes only the
+  kernel. C increases only capacity. D combines both. P omits the override
+  and records the plan actually dispatched. The two screens rotate starting
+  arms over four tile rounds and five capacity rounds, each with its own A.
+  Finalists and production run eight rounds with rotations and reversals,
+  equally often in every position. Compare within a round and workload.
+  JSON includes paired differences, candidate minus A, and wins.
+* Each arm has its own device and model. Each stays resident during the
+  comparison. Load through queue drain includes reading a local file,
+  verification, upload and setup. Setup starts at kernel preparation.
+  First use is one separate 225-ID request per arm with lazy setup, before
+  warming every workload. OS and driver caches may persist. First use is
+  descriptive, with no claim of statistically distinct compilation costs.
+* TTFT starts before tokenization and ends at the first ID. Prefill spans
+  prompt processing through readback after selector setup. Decode runs from
+  first to last sampled ID. Total includes streaming and return. The stop
+  probe requests cancellation just after the first submission of a warm
+  480-ID request and times through queue drain three times. It excludes UI
+  scheduling and initial setup. The next 42-ID request must match the
+  original. Requested buffer sizes exclude driver overhead, other resident
+  arms and isolated timing resources.
+* Isolated layer-zero passes run after generation with the live bindings.
+  Measure 32 rows on Q, K, attention output, gate and down projections.
+  Each pass repeats one dispatch 16 times, dividing elapsed time by 16.
+  Discard one warmup and retain seven observations. Use pass timestamp
+  queries when available. Otherwise drain before encoding and time through
+  queue completion. These are repeated dispatch costs with hot buffers.
+  They do not measure physical memory bandwidth.
+* The first 0.5B exploratory screen overlapped another GPU check. Only the
+  isolated repeat is included. For the screens at `280fac3`, the reset
+  observation's mutable dispatch map also counted 640 subsequent isolated
+  calls. The report checks this separately. The 1.5B Chrome chunk bundle
+  already included the snapshot fix from `62d0da9` when built during that
+  run. The timed records and inference code were unaffected.
+
+### Kernel and correctness
+
+The [blocked shader](../src/q4.js) uses 64 lanes, 32 channels and K = 32.
+The group loads a panel of activations and expands the existing packed
+words and scales into shared FP32 vectors. Each lane accumulates four
+channels for one, two or four rows. A barrier protects each completed
+panel and a second protects readers before overwriting it. An 8, 16 or
+32 token tile therefore has 4, 8 or 16 scalar accumulators per lane and
+uses 5,120, 6,144 or 8,192 bytes of group storage. Workgroup storage and
+register demand can affect occupancy. The measurements do not identify
+the limiting hardware resource. K advances in four-element dot products,
+changing the summation order. All activations and sums stay FP32.
+
+[Operator tests](../tests/operators.js) check both layouts at every distinct
+projection shape against the old kernel and sample independently decoded
+CPU dots on boundary rows and channels. The [scaling test](../tests/scaling.js)
+compares every logit at 16 matching prefixes to both llama.cpp paths,
+serial and A, using the [existing bounds](scaling.md#correctness-criteria)
+including the two documented direct-control exceptions. It checks greedy
+decisions above one logit of margin on both controls. Additional prefixes
+of 33, 63, 64, 65, 225, 480 and 511 IDs test cached decode, including the
+last available slot. A changed suffix must leave an earlier recomputed
+prediction identical. An injected gather setup failure exercises rollback
+to A on a healthy device.
+
+The [0.5B](evidence/tiles-scaling-0.5.json), [1.5B](evidence/tiles-scaling-1.5.json)
+and [3B](evidence/tiles-scaling-3.json) records cover Chrome and Dawn.
+Maximum absolute FP32 errors across the comparison were 0.000087,
+0.000134 and 0.000332 respectively, rounded up. C matched A exactly.
+B and D differed from A by at most 0.000155 across counting and boundary
+checks. The limit remains 0.001.
+
+### Decision
+
+Use **16 tokens × 32 channels with up to 64 IDs per submission** for
+batched Q4 on all three sizes. The data favor the combination. The
+16-token kernel alone lost all eight 0.5B Chrome pairs at 225 IDs.
+Larger chunks alone gave inconsistent 3B gains. Together they won all
+eight TTFT pairs for every size, workload and backend. This is an
+end-to-end interaction. The timings cannot separate dispatch, cache,
+occupancy and scheduling effects.
+
+The 3B Chrome screen put 8, 16 and 32 rows at 721, 619 and 680 ms to
+first ID versus 895 ms for A. The 32-row tile won on isolated FFN gate
+but lost to 16 on down and on the full prompt. The separate 32, 64,
+128, 256 and 512 capacity screen gave 873, 826, 819, 793 and 818 ms.
+Median stop rose from 127 to 238, 456, 942 and 1,770 ms. Advance 64 as
+the smallest increase that halves submissions for 225 IDs. With the
+16-token kernel it also kept typical stop time close to the original.
+
+These are 3B Chrome results from the eight matched rounds at
+`7ee2781`. The two screens used different rounds. All values are ms.
+
+| Arm | 225 first ID | 225 decode | 225 total | 480 first ID | 42 first ID | 225 first use | Stop |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 816.9 | 255.4 | 1070.2 | 1744.7 | 160.4 | 716.5 | 111.4 |
+| B | 544.8 | 242.9 | 788.4 | 1049.5 | 134.4 | 505.8 | 76.8 |
+| C | 802.6 | 264.2 | 1066.8 | 1698.6 | 146.3 | 666.2 | 212.3 |
+| D | 417.6 | 252.6 | 670.7 | 789.9 | 94.2 | 343.7 | 97.8 |
+
+On 3B Chrome, D reduced prompt submissions from 8 to 4 and dispatches
+from 3,504 to 1,756. Requested bytes rose from 2,034,900,288 to
+2,038,832,576. Isolated 32-row FFN gate fell from 1.0813 to 0.3072 ms,
+down from 1.0117 to 0.6554 and Q from 0.2171 to 0.1106. Narrow K rose
+from 0.0287 to 0.1024. On Dawn the primary TTFT moved from 864.8 to
+418.7 ms. Chrome 1.5B moved from 413.3 to 211.2 and 0.5B from 117.4
+to 73.2. For 0.5B Chrome the median drain grew from 15.2 to 17.5 ms.
+On Dawn the 3B D stop range reached 182.2 ms. Single-submission stop
+remains a scheduling bound, with no hard wall-clock guarantee.
+
+### Production repeat and validation
+
+The [production runs](tiles.md) at
+`50c57be2b3614200d84afbcde39c5c7fb355ecdb` compared A with the default
+on fresh models. P dispatched the 16 × 32 tile and 64-row graph on
+every workload with no fallback. These are median times in ms for
+225 → 17. Each row summarizes eight pairs. Stop uses the separate 480-ID probe.
+
+| Runtime | Model | A first ID | P first ID | A total | P total | A stop | P stop |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chrome | 3B | 871.9 | 400.4 | 1135.7 | 662.8 | 101.0 | 98.1 |
+| Dawn | 3B | 855.1 | 399.5 | 1129.5 | 670.4 | 100.8 | 86.5 |
+| Chrome | 1.5B | 392.5 | 200.0 | 568.4 | 371.4 | 50.0 | 52.3 |
+| Dawn | 1.5B | 384.7 | 200.0 | 569.2 | 374.0 | 47.6 | 49.6 |
+| Chrome | 0.5B | 119.1 | 74.7 | 206.0 | 161.1 | 14.9 | 18.4 |
+| Dawn | 0.5B | 125.9 | 81.5 | 218.6 | 172.0 | 14.4 | 18.0 |
+
+Chrome 3B prefill used four submissions. First-use TTFT fell from 720.1
+to 348.8 ms. Warm decode took 265.8 / 259.9 ms. The 480-ID first ID
+fell from 1829.1 to 848.0 ms and the 42-ID first ID from 155.1 to 86.4.
+The smaller models incur extra scratch and several milliseconds of stop
+latency. On 0.5B Dawn at 42 → 49, D won only four total-time pairs.
+In the production repeat P won six. The median paired decode increase
+shrank from 6.35 to 3.0 ms. The same single-row kernels run with the
+same IDs. Scheduling variability remains, and the shorter prefill
+does not guarantee faster completion on every request.
+
+At this revision the clean install, build, 44 unit tests, smoke, GPU,
+model hash checks, real integration, prefill and both scaling commands
+passed locally. Production verification includes full logits on
+[0.5B](evidence/prefill/large/scaling-0.5.json),
+[1.5B](evidence/prefill/large/scaling-1.5.json) and
+[3B](evidence/prefill/large/scaling-3.json). The broader 0.5B suite
+covers Chrome [GGUF](evidence/prefill/large/verify-prefill-gguf-chrome.json)
+and [split](evidence/prefill/large/verify-prefill-split-chrome.json),
+and Dawn [GGUF](evidence/prefill/large/verify-prefill-gguf-native.json)
+and [split](evidence/prefill/large/verify-prefill-split-native.json).
+The [Series 3 comparison](benchmarks.md) uses separate trials and
+different engine formats. On 3B at 225 → 17 the refreshed medians to
+first ID were 459.3 ms for Soku and 279.3 ms for WebLLM. WebLLM finished
+earlier overall. Compare A and P above to isolate the Soku changes.
+The [new archive](evidence/compare/2026-12-22T09-58-47.853Z.json)
+regenerates the table exactly. Only documentation, raw evidence and
+a return link in the tile report renderer changed after measurement.
 
 ## Short-prompt decision for #29
 

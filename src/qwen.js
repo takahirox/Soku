@@ -79,7 +79,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
 
   // Bind the same layer graph to one row for decode or a reusable slab for
   // prefill. Only the packed projections round up the dispatch to whole tiles.
-  function graph(rows, allocate = gpu.buffer.bind(gpu)) {
+  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows) {
     const batch = rows > 1
     const activation = (name, n) => allocate(name, n * rows * 4)
     const x = allocate('residual', width * rows * 4, null,
@@ -99,8 +99,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
         const bindings = [input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]
         if (mode === 'bias') bindings.push(single(name + '.bias'))
         if (batch) {
-          const run = gpu.kernel('matmul.q4_0', (layout ?? gguf).matmul(n, mode), bindings, count / 8)
-          list.push((pass, length) => run(pass, Math.ceil(length / tileRows)))
+          const run = gpu.kernel('matmul.q4_0', (layout ?? gguf).matmul(n, mode, tile), bindings, count / (tile === tileRows ? 8 : 32))
+          list.push((pass, length) => run(pass, Math.ceil(length / tile)))
         } else {
           const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
           const rowsPerGroup = layout ? (layout.rows ?? 8) : 1
@@ -191,28 +191,41 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
 
+  const plan = selectBatch(table.format, device.limits, config, options.prefillPlan)
   let batch
-  async function setupBatch() {
+  async function setupBatch({ capacity, tile }) {
     const start = performance.now()
     const result = await gpu.setupBatch(allocate => {
-      const { x, body } = graph(chunkRows, allocate)
-      const ids = allocate('prompt', chunkRows * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+      const { x, body } = graph(capacity, allocate, tile)
+      const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather }
+      return { x, body, ids, gather, capacity, tile }
     })
     gpu.batchSetupMs = performance.now() - start
     return result
   }
 
-  async function prefill(ids, signal, chunk = chunkRows, output = full) {
-    if (!Number.isInteger(chunk) || chunk < 1 || chunk > chunkRows ||
+  async function prefill(ids, signal, chunk = plan.capacity, output = full) {
+    if (!Number.isInteger(chunk) || chunk < 1 || chunk > plan.capacity ||
         !Number.isInteger(ids?.length) || ids.length < 1 || ids.length > context) throw Error('Invalid prefill length or chunk size')
     for (const id of ids) if (!validToken(id)) throw Error('Token out of range')
     if (signal?.aborted) return
     gpu.check()
-    batch ??= await setupBatch()
-    const upload = new Uint32Array(chunkRows)
+    if (!batch) {
+      gpu.batchFallback = !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
+      try {
+        batch = await setupBatch(plan)
+      } catch (error) {
+        if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === baseline.capacity)) throw error
+        gpu.check()
+        gpu.batchFallback = error.message
+        batch = await setupBatch(baseline)
+      }
+    }
+    chunk = Math.min(batch.capacity, chunk)
+    gpu.batchPlan = { tile: batch.tile, capacity: batch.capacity, chunk }
+    const upload = new Uint32Array(batch.capacity)
     for (let start = 0; start < ids.length && !signal?.aborted; start += chunk) {
       const length = Math.min(chunk, ids.length - start)
       for (let i = 0; i < length; i++) upload[i] = ids[start + i]
@@ -238,15 +251,41 @@ export async function prepare(gpu, tensors, status, options = {}) {
     }
   }
   return { forward, greedy, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf',
-    prefill: supportsBatch(table.format, device.limits, config) ? prefill : undefined }
+    prefill: plan ? prefill : undefined }
 }
 
-export const chunkRows = 32
+export const chunkRows = 64
 const validToken = id => Number.isInteger(id) && id >= 0 && id < vocab
-export function supportsBatch(format, limits, { hidden, headSize } = models.q4_0) {
-  // The serial graph already checked all shared weights and KV buffers.
-  // Its dispatch limit also covers the 32 rows in Y and hidden / 8 in X.
-  const largest = chunkRows * hidden * 4
-  return format === 'q4_0' && supportsCompute(limits, headSize) && limits.maxComputeWorkgroupStorageSize >= tileRows * 2048 &&
-    limits.maxStorageBufferBindingSize >= largest && limits.maxBufferSize >= largest
+const baseline = { tile: tileRows, capacity: 32 }
+const selected = { tile: 16, capacity: chunkRows }
+
+export function tileStorage(tile) {
+  return tile === tileRows ? tile * 2048 : (32 + tile) * 32 * 4
+}
+
+export function selectBatch(format, limits, config = models.q4_0, requested) {
+  const { width, kv, hidden, headSize } = config
+  if (format !== 'q4_0' || !supportsCompute(limits, headSize)) return
+  const { tile, capacity } = requested ?? selected
+  if (![4, 8, 16, 32].includes(tile) || ![32, 64, 128, 256, 512].includes(capacity))
+    throw Error('Invalid Q4 tile or capacity')
+  const grid = limits.maxComputeWorkgroupsPerDimension
+  const largest = Math.max(width, kv, hidden)
+  const bytes = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)
+  // Always retain enough headroom for the original batch graph. All
+  // capacities are whole tiles, including the padded final projection.
+  if (limits.maxComputeWorkgroupStorageSize < tileStorage(tileRows) ||
+      largest / 8 > grid || bytes < baseline.capacity * largest * 4) return
+  const blocked = [width, kv, hidden].every(n => n % 32 === 0) &&
+    limits.maxComputeWorkgroupStorageSize >= tileStorage(tile)
+  let rows = capacity
+  while (rows > context || rows > grid || rows * largest * 4 > bytes) rows /= 2
+  // The tile alone regressed short prompts on the smaller models. Only
+  // enable the measured combination automatically (docs/prefill.md).
+  if (!requested && (!blocked || rows !== chunkRows)) return baseline
+  return { tile: blocked ? tile : tileRows, capacity: rows }
+}
+
+export function supportsBatch(...args) {
+  return Boolean(selectBatch(...args))
 }

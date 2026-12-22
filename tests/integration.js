@@ -69,7 +69,9 @@ function native(variant, prompt, ...options) {
 
 const tagCases = ['toolCall', 'repeatedTags']
 function checkBatch(metrics) {
-  const chunks = Math.ceil(metrics.promptTokens / 32)
+  assert.deepEqual(metrics.batchPlan, { tile: 16, capacity: 64, chunk: 64 })
+  assert.equal(metrics.batchFallback, undefined)
+  const chunks = Math.ceil(metrics.promptTokens / 64)
   assert.equal(metrics.prefill, 'batch')
   assert.equal(metrics.prefillSubmissions, chunks)
   assert.equal(metrics.prefillDispatches, chunks * (5 + 24 * 12) + 8)

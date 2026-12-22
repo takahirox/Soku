@@ -1,12 +1,17 @@
 # Qwen2.5 size comparison
 
+For the current default and refreshed comparison see the
+[prefill experiment](prefill.md#large-model-experiment-for-33) and
+[latest table](benchmarks.md). The original Series 3 results below
+predate the 16-token projection and 64-row chunks.
+
 ## What changed with model size
 
 Soku's short-prompt decode lead over WebLLM did **not** persist consistently
 as the models grew. The [first run](evidence/compare/2026-12-22T06-17-11.165Z.json)
 and [repeat](evidence/compare/2026-12-22T06-21-31.200Z.json) used the same
-source revision, Chrome build and protocol. The [latest table](benchmarks.md)
-shows the repeat. These are 42 → 17 medians, first run / repeat.
+source revision, Chrome build and protocol. These are 42 → 17 medians,
+first run / repeat.
 
 | Model | Soku tok/s | WebLLM tok/s | Soku / WebLLM rate | Soku total ms | WebLLM total ms |
 | --- | ---: | ---: | ---: | ---: | ---: |

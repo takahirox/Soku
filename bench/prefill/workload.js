@@ -95,13 +95,13 @@ async function verifyModel(model, config) {
       check(tokens.eos.has(predictions.at(-1)), 'Expected EOS')
     }
     const errors = {}
-    for (const size of [13, chunkRows]) {
+    for (const size of [13, 32, chunkRows]) {
       let max = 0
       const first = await prefill(ids, undefined, size)
       for (let i = 0; i < predictions.length; i++) {
         const actual = i ? await forward(predictions[i-1], ids.length+i-1, true) : first
         check(actual.length === vocab && greedy(actual) === predictions[i], name + ' greedy mismatch')
-        // Same f32 reduction tree. Allow the operator tolerance for contraction
+        // Allow the existing operator tolerance for FP32 reduction order, contraction
         // and transcendentals, with an absolute floor for near-zero logits.
         for (let j = 0; j < vocab; j++) {
           const ref = reference[i][j], delta = Math.abs(actual[j] - ref)

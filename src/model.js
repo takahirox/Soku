@@ -90,13 +90,15 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
     reason: signal?.aborted ? 'stopped' : reason, ttftMs: first == null ? null : first - start,
     decodeTokensPerSecond: last > first ? (ids.length - 1) * 1000 / (last - first) : null,
     dispatches: gpu.dispatches, submissions: gpu.submissions, gpuBufferBytes: gpu.bytes,
-    prefill: batch ? 'batch' : 'serial', prefillFallback, tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
+    prefill: batch ? 'batch' : 'serial', prefillFallback,
+    batchPlan: batch ? gpu.batchPlan : undefined, batchFallback: batch ? gpu.batchFallback : undefined,
+    tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
   }
 }
 
 export class IntegrityError extends Error {}
 
-export async function load(api, read, status = () => {}, { expectedVariant, onVerified } = {}) {
+export async function load(api, read, status = () => {}, { expectedVariant, onVerified, prefillPlan } = {}) {
   const start = performance.now()
   status('Reading checkpoint')
   const bytes = await read()
@@ -117,7 +119,7 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   status('Initializing WebGPU')
   const gpu = await connect(api)
   try {
-    const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config })
+    const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config, prefillPlan })
     const formats = {}
     for (const { format } of parsed.tensors.values()) formats[format] = (formats[format] ?? 0) + 1
     const info = {
