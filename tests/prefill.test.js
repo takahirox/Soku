@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { connect } from '../src/gpu.js'
 import { generate } from '../src/model.js'
-import { supportsBatch } from '../src/qwen.js'
+import { selectBatch, supportsBatch, tileStorage } from '../src/qwen.js'
+import { models } from '../src/gguf.js'
 
 const limits = {
   maxComputeWorkgroupStorageSize: 8192, maxBufferSize: 622592, maxStorageBufferBindingSize: 622592,
@@ -172,5 +173,27 @@ test('forced setup errors, device loss and execution failures cannot become succ
     await assert.rejects(generate(model, { prompt: 'x', prefill }, () => {}),
       failure === 'lost' ? /device lost/ : failure === 'forced' ? /setup error/ : /queue failed/)
     assert.deepEqual(model.calls, [])
+  }
+})
+
+test('Q4 plans bound padded scratch and both axes on each model', () => {
+  for (const config of [models.q4_0, models['1.5b'], models['3b']]) {
+    const plan = { tile: 32, capacity: 512 }
+    const bytes = 512 * config.hidden * 4
+    const device = { ...limits, maxBufferSize: bytes, maxStorageBufferBindingSize: bytes,
+      maxComputeInvocationsPerWorkgroup: 128, maxComputeWorkgroupSizeX: 128 }
+    const choose = (changes, shape = config) => selectBatch('q4_0', { ...device, ...changes }, shape, plan)
+    assert.deepEqual(choose({}), plan)
+    for (const key of ['maxBufferSize', 'maxStorageBufferBindingSize']) {
+      for (const capacity of [256, 128, 64, 32])
+        assert.deepEqual(choose({ [key]: 2 * capacity * config.hidden * 4 - 1 }), { tile: 32, capacity })
+      assert.equal(choose({ [key]: 32 * config.hidden * 4 - 1 }), undefined)
+    }
+    assert.equal(choose({ maxComputeWorkgroupsPerDimension: 511 }), undefined)
+    assert.equal(choose({}, { ...config, hidden: 8 * 32769 }), undefined)
+    assert.equal(choose({}, { ...config, kv: config.kv + 8 }).tile, 4)
+    assert.equal(selectBatch('f16', device, config, plan), undefined)
+    for (const tile of [4, 8, 16, 32]) assert.ok(tileStorage(tile) <= 8192)
+    assert.throws(() => selectBatch('q4_0', device, config, { tile: 16, capacity: 33 }))
   }
 })

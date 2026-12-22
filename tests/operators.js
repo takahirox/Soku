@@ -3,6 +3,7 @@
 // multiply-add and shader trig/exp approximations. Packed loads must be exact.
 import assert from 'node:assert/strict'
 import { api } from '../src/native.js'
+import { models } from '../src/gguf.js'
 import { connect } from '../src/gpu.js'
 import { split, tileRows } from '../src/q4.js'
 import { control } from '../bench/control.js'
@@ -294,7 +295,70 @@ try {
   await projections()
   await cached()
   await batched()
+  await blockedProjections()
   await causal()
 } finally {
   gpu.close()
+}
+
+// Cover every distinct matrix shape and epilogue. Check every live output
+// against the four-row kernel and independently decode sampled CPU columns
+// at channel boundaries. Reuse the same synthetic GGUF in both layouts.
+async function blockedProjections() {
+  for (const { width, hidden, kv } of [models.q4_0, models['1.5b'], models['3b']]) {
+    for (const [n, channels, mode] of [
+      [width, width, 'bias'], [width, kv, 'bias'], [width, width, 'add'],
+      [width, hidden, 'write'], [hidden, width, 'add'],
+    ]) {
+      const rows = 35, padded = 64
+      const packed = new DataView(new ArrayBuffer(n * channels / 32 * 18))
+      for (let b = 0; b < n * channels / 32; b++) {
+        packed.setFloat16(b * 18, (b % 5 - 2) / 128, true)
+        for (let j = 0; j < 16; j++) packed.setUint8(b * 18 + j + 2, (b * 31 + j * 17 + (b >>> 7)) % 256)
+      }
+      const x = vector(n * padded, i => Math.sin(i * 0.037) / 8)
+      const initial = vector(channels * padded, i => Math.cos(i * 0.21))
+      const bias = initial.slice(0, channels)
+      const xb = input(x), bb = input(bias)
+      const bytes = new Uint8Array(packed.buffer)
+      let reference
+      for (const layout of [control, split]) {
+        const weight = input(layout.pack ? layout.pack(bytes) : bytes)
+        for (const tile of [4, 8, 16, 32]) {
+          const y = input(initial)
+          const args = [xb, weight, y]
+          if (mode === 'bias') args.push(bb)
+          const stage = gpu.staging(y.size)
+          const encoder = device.createCommandEncoder()
+          const pass = encoder.beginComputePass()
+          kernel(layout.matmul(n, mode, tile), args, channels / (tile === 4 ? 8 : 32))(pass, Math.ceil(rows / tile))
+          pass.end()
+          gpu.copyReadback(encoder, y, stage)
+          gpu.submit(encoder)
+          const values = await gpu.read(stage)
+          reference ??= values
+          for (let i = 0; i < rows * channels; i++)
+            assert.ok(Math.abs(values[i] - reference[i]) <= 2e-4 * (1 + Math.abs(reference[i])))
+          for (const r of [0, 7, 16, 31, 34]) for (const c of [0, 3, 31, 32, channels - 1]) {
+            let sum = 0
+            for (let k = 0; k < n; k++) {
+              const base = Math.floor((c * n + k) / 32) * 18
+              const codes = packed.getUint8(base + 2 + k % 16)
+              const w = ((k % 32 < 16 ? codes & 15 : codes >> 4) - 8) * packed.getFloat16(base, true)
+              sum = f32(sum + f32(x[r * n + k] * w))
+            }
+            const i = r * channels + c
+            const expected = sum + (mode === 'add' ? initial[i] : mode === 'bias' ? bias[c] : 0)
+            assert.ok(Math.abs(values[i] - expected) <= 2e-4 * (1 + Math.abs(expected)))
+          }
+          stage.destroy()
+          y.destroy()
+        }
+        weight.destroy()
+      }
+      xb.destroy()
+      bb.destroy()
+      console.log('Q4 tiles and layouts', n, channels, mode)
+    }
+  }
 }
