@@ -3,18 +3,10 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { filename, hashes } from '../../src/artifacts.js'
-import digests from './hashes.json' with { type: 'json' }
+import { pinsFor } from './pins.js'
 import pins from './package.json' with { type: 'json' }
 
 const modules = 'bench/compare/node_modules/'
-const gguf = filename('q4_0')
-const sources = {
-  gguf: 'Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67',
-  mlc: 'mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/32ff081fe7e4dfe4ffb167b94c66fdf11e02b8ad',
-  onnx: 'onnx-community/Qwen2.5-0.5B-Instruct/resolve/22942cb7d7ba4cc81bb4673549ca4d4614469b5e',
-}
-const library = 'https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/b8abdcc3cf23f1ad9ad72c865377d246961ffdc4/web-llm-models/v0_2_87/base/Qwen2-0.5B-Instruct-q4f16_1_cs1k-webgpu.wasm'
 const ort = 'ort-wasm-simd-threaded.asyncify'
 const modulesByRoute = {
   '/wllama.js': '@wllama/wllama/esm/index.js',
@@ -25,7 +17,7 @@ const modulesByRoute = {
   ['/' + ort + '.wasm']: 'onnxruntime-web/dist/' + ort + '.wasm',
 }
 
-export async function prepare() {
+export async function prepare(size = '0.5') {
   const files = new Map()
   const versions = {}
   for (const name of [...Object.keys(pins.dependencies), 'onnxruntime-web']) {
@@ -34,11 +26,10 @@ export async function prepare() {
   }
   for (const [url, module] of Object.entries(modulesByRoute)) files.set(url, modules + module)
   const artifacts = {}
-  for (const [key, sha256] of Object.entries({ ['gguf/' + gguf]: hashes.q4_0, ...digests })) {
-    const [group, ...parts] = key.split('/')
-    const source = group === 'webllm.wasm' ? library :
-      'https://huggingface.co/' + sources[group] + '/' + parts.join('/')
-    const path = group === 'gguf' ? 'models/' + gguf : 'models/compare/' + key
+  const directory = size === '0.5' ? 'models/compare/' : 'models/compare/' + size + '/'
+  for (const [key, { source, sha256 }] of Object.entries(pinsFor(size))) {
+    const [group, name] = key.split('/')
+    const path = group === 'gguf' ? 'models/' + name : directory + key
     const route = group === 'gguf' ? '/model.gguf' : '/' + key.replace(/^mlc\//, 'mlc/resolve/local/')
     const cached = existsSync(path)
     const input = cached ? path : path + '.part'

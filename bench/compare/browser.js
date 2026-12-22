@@ -46,10 +46,10 @@ async function importLocal(path) {
   return library
 }
 const gguf = () => fetch('/model.gguf')
-async function soku() {
+async function soku(config) {
   const { generate, load } = await importLocal('/soku.js')
   const model = await load(navigator.gpu, async () => new Uint8Array(await (await gguf()).arrayBuffer()),
-    undefined, { expectedVariant: 'q4_0' })
+    undefined, config)
   return {
     info: model.info,
     async run(prompt, budget, emit, visible) {
@@ -131,9 +131,8 @@ async function wllama(config) {
   }
 }
 
-async function webllm() {
+async function webllm({ model_id }) {
   const { CreateMLCEngine } = await importLocal('/webllm.js')
-  const model_id = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC'
   const options = { context_window_size: 512, temperature: 0, top_p: 0.00001, repetition_penalty: 1 }
   const engine = await CreateMLCEngine(model_id, { appConfig: { model_list: [{
     model_id, model: location.origin + '/mlc/resolve/local/', model_lib: location.origin + '/webllm.wasm',

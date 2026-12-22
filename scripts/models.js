@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { filename, hashes } from '../src/artifacts.js'
+import { filename, hashes, source } from '../src/artifacts.js'
 
 mkdirSync('models', { recursive: true })
-for (const variant of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(hashes)) {
-  if (!Object.hasOwn(hashes, variant)) throw Error('Choose q4_0 or fp16')
+for (const variant of process.argv.length > 2 ? process.argv.slice(2) : ['q4_0', 'fp16']) {
   const name = filename(variant)
   const path = 'models/' + name
   const download = !existsSync(path)
@@ -13,7 +12,7 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : Object.k
   if (download) {
     console.log('Downloading', name)
     execFileSync('curl', ['-fsSL', '--retry', '2', '-o', input,
-      'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/' + name])
+      source(variant)])
   }
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(input)) hash.update(chunk)

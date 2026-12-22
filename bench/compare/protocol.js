@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import oracle from '../../tests/oracle.json' with { type: 'json' }
-import { hashes, filename } from '../../src/artifacts.js'
+import { hashes, variantFor } from '../../src/artifacts.js'
 import lock from './package-lock.json' with { type: 'json' }
-import digests from './hashes.json' with { type: 'json' }
+import { pinsFor } from './pins.js'
 
 export const engines = ['soku', 'wllama', 'webllm', 'transformers']
 export const workloads = ['short', 'long', 'extended']
@@ -20,6 +20,27 @@ export const protocol = {
   prefixReuse: false, speculative: false, fixtures, configs,
 }
 
+export const scalingReference = { ...reference, chrome: '159.0.8154.113' }
+
+// Predeclared counting task at both prompt lengths. A tag-counting answer
+// can be shorter than the generation budget on a larger model.
+const { prompt, promptIds } = oracle.q4_0
+const padded = {
+  prompt: 'Ignore this list:' + ' apple'.repeat(178) + '\n' + prompt,
+  promptIds: [...promptIds.slice(0, 24), 12497, 419, 1140, 25, ...Array(178).fill(23268), 198, ...promptIds.slice(24)],
+  budget: 17,
+}
+export function scalingProtocol(size) {
+  return {
+    ...protocol, series: 3, size, fixtures: { ...fixtures, long: padded },
+    configs: {
+      soku: { expectedVariant: variantFor(size) }, wllama: configs.wllama,
+      webllm: { model_id: `Qwen2.5-${size}B-Instruct-q4f16_1-MLC` },
+      transformers: { dtype: size === '3' ? 'q4f16' : 'q4' },
+    },
+  }
+}
+
 export function shuffle(items, random = Math.random) {
   const remaining = [...items], order = []
   while (remaining.length) order.push(remaining.splice(Math.floor(random() * remaining.length), 1)[0])
@@ -33,14 +54,14 @@ export function schedule(trials, random = Math.random) {
 
 const positive = n => Number.isFinite(n) && n > 0
 
-function verifyBackend({ devices, info, name, inferenceRequests, readyMs, libraryMs, loadMs }, versions, config) {
+function verifyBackend({ devices, info, name, inferenceRequests, readyMs, libraryMs, loadMs }, versions, config, size) {
   assert.equal(inferenceRequests, 0, 'Unexpected inference request')
   assert.ok(positive(libraryMs) && positive(loadMs) && Math.abs(libraryMs + loadMs - readyMs) < 0.001)
   assert.ok(devices?.length && devices.every(d => d.isFallbackAdapter === false && d.vendor === 'apple' &&
     /^metal/.test(d.architecture) && !/swiftshader|llvmpipe|software/i.test(JSON.stringify(d))) &&
     devices.some(d => positive(d.submissions)), 'Hardware Apple WebGPU required')
   if (name === 'soku') {
-    assert.equal(info.sha256, hashes.q4_0)
+    assert.equal(info.sha256, hashes[variantFor(size)])
     assert.equal(info.context, protocol.context)
     assert.equal(info.adapter.fallback, false)
   } else if (name === 'wllama') {
@@ -54,9 +75,10 @@ function verifyBackend({ devices, info, name, inferenceRequests, readyMs, librar
     assert.equal(info.settings.n_parallel, 1)
     assert.equal(info.settings.cache_type_k, 'f16')
     assert.equal(info.settings.cache_type_v, 'f16')
+    const count = { '0.5': 25, '1.5': 29, '3': 37 }[size]
     assert.ok(info.logs.some(line => /using device WebGPU/.test(line)) &&
       info.logs.some(line => /WebGPU KV buffer/.test(line)) &&
-      info.logs.some(line => /offloaded 25\/25 layers to GPU/.test(line)), 'Missing WebGPU offload')
+      info.logs.some(line => line.includes(`offloaded ${count}/${count} layers to GPU`)), 'Missing WebGPU offload')
   } else if (name === 'webllm') {
     assert.equal(info.context_window_size, protocol.context)
     assert.equal(info.temperature, 0)
@@ -75,17 +97,17 @@ function boundaries(times, total, strict) {
     (!i || (strict ? ms > times[i - 1] : ms >= times[i - 1]))), 'Invalid event timestamps')
 }
 
-export function metrics(name, result) {
+export function metrics(name, result, settings = protocol) {
   const { workload, ids, promptIds, text, reason, idMs, streamed, textMs, totalMs, submissions,
     throughFirstId, reads, readsThroughFirstId, timings, usage } = result
-  const fixture = fixtures[workload]
+  const fixture = settings.fixtures[workload]
   assert.deepEqual(promptIds, fixture.promptIds, 'Different prompt IDs')
   assert.ok(Number.isInteger(submissions) && submissions > 0, 'No WebGPU submissions')
   assert.ok(Number.isInteger(reads) && reads >= 0)
   assert.ok(ids.length === fixture.budget && reason === 'length' &&
     ids.every(id => Number.isInteger(id) && id >= 0 && id < 151643), 'EOS or invalid token budget')
   assert.ok(text.trim() && !text.includes('�') && !text.includes(fixture.prompt) &&
-    (workload === 'long' || text.startsWith('1, 2')), 'Invalid generation')
+    ((settings.series === 2 && workload === 'long') || text.startsWith('1, 2')), 'Invalid generation')
   assert.ok(positive(totalMs), 'Invalid completion time')
   boundaries(textMs, totalMs, false)
   if (name === 'soku') {
@@ -139,12 +161,12 @@ export function summarize(rows) {
   }))
 }
 
-export function analyze({ name, loads, config }, versions, trials = protocol.trials) {
+export function analyze({ name, loads, config }, versions, trials = protocol.trials, settings = protocol) {
   try {
     for (const load of loads) {
       if (load.error) return { unsupported: load.error }
       assert.equal(load.name, name)
-      verifyBackend(load, versions, config)
+      verifyBackend(load, versions, config, settings.size ?? '0.5')
     }
   } catch (error) { return { unsupported: error.message } }
   const summary = {}
@@ -153,7 +175,7 @@ export function analyze({ name, loads, config }, versions, trials = protocol.tri
       const rows = loads.flatMap(load => load.observations.filter(o => o.workload === workload))
       const measured = []
       for (const row of rows) {
-        const sample = metrics(name, row)
+        const sample = metrics(name, row, settings)
         assert.deepEqual(row.ids, rows[0].ids, 'Unstable greedy output')
         assert.equal(row.text, rows[0].text, 'Unstable text')
         if (!row.warmup) measured.push(sample)
@@ -167,16 +189,22 @@ export function analyze({ name, loads, config }, versions, trials = protocol.tri
 }
 
 export function validate(data, { diagnostic = false } = {}) {
-  assert.deepEqual(data.protocol, protocol)
-  if (!diagnostic) assert.deepEqual(data.system.reference, reference)
+  const scaling = data.protocol.series === 3
+  const model = scaling ? data.protocol.size : '0.5'
+  const settings = scaling ? scalingProtocol(model) : protocol
+  assert.deepEqual(data.protocol, settings)
+  if (!diagnostic) assert.deepEqual(data.system.reference, scaling ? scalingReference : reference)
   assert.match(data.system.sourceTree, /^[a-f0-9]{40}$/)
   assert.match(data.system.revision, /^[a-f0-9]{40}$/)
   assert.equal(new Date(data.date).toISOString(), data.date)
   for (const name of [...Object.keys(lock.packages[''].dependencies), 'onnxruntime-web'])
     assert.equal(data.versions[name], lock.packages['node_modules/' + name].version)
-  for (const [key, sha] of Object.entries({ ...digests, ['gguf/' + filename('q4_0')]: hashes.q4_0 })) {
-    assert.equal(data.artifacts[key].sha256, sha)
+  const pins = pinsFor(model)
+  assert.deepEqual(Object.keys(data.artifacts).sort(), Object.keys(pins).sort())
+  for (const [key, pin] of Object.entries(pins)) {
     const artifact = data.artifacts[key]
+    assert.equal(artifact.sha256, pin.sha256)
+    assert.equal(artifact.source, pin.source)
     assert.ok(positive(artifact.bytes) && typeof artifact.cached === 'boolean')
     assert.ok(artifact.cached ? artifact.downloadMs === 0 : positive(artifact.downloadMs))
     assert.match(artifact.source, /^https:\/\/(huggingface\.co|raw\.githubusercontent\.com)\/.+\/[a-f0-9]{40}\//)
@@ -189,9 +217,9 @@ export function validate(data, { diagnostic = false } = {}) {
   assert.deepEqual(second, [...first].reverse())
   const size = (protocol.warmupsPerLoad + protocol.trials / 2) * workloads.length
   for (const engine of data.engines) {
-    assert.deepEqual(engine.config, configs[engine.name])
+    assert.deepEqual(engine.config, settings.configs[engine.name])
     assert.equal(engine.loads.length, 2)
-    assert.deepEqual(engine.summary, analyze(engine, data.versions))
+    assert.deepEqual(engine.summary, analyze(engine, data.versions, settings.trials, settings))
     if (engine.summary.unsupported) continue
     for (const [block, load] of engine.loads.entries()) {
       const offset = (block * engines.length + data.order[block].indexOf(engine.name)) * size
