@@ -184,6 +184,9 @@ test('Q4 plans bound padded scratch and both axes on each model', () => {
       maxComputeInvocationsPerWorkgroup: 128, maxComputeWorkgroupSizeX: 128 }
     const choose = (changes, shape = config) => selectBatch('q4_0', { ...device, ...changes }, shape, plan)
     assert.deepEqual(choose({}), plan)
+    assert.deepEqual(selectBatch('q4_0', device, config), { tile: 16, capacity: 64 })
+    assert.deepEqual(selectBatch('q4_0', { ...device, maxBufferSize: 64 * config.hidden * 4 - 1 }, config),
+      { tile: 4, capacity: 32 })
     for (const key of ['maxBufferSize', 'maxStorageBufferBindingSize']) {
       for (const capacity of [256, 128, 64, 32])
         assert.deepEqual(choose({ [key]: 2 * capacity * config.hidden * 4 - 1 }), { tile: 32, capacity })

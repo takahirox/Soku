@@ -90,7 +90,8 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
     reason: signal?.aborted ? 'stopped' : reason, ttftMs: first == null ? null : first - start,
     decodeTokensPerSecond: last > first ? (ids.length - 1) * 1000 / (last - first) : null,
     dispatches: gpu.dispatches, submissions: gpu.submissions, gpuBufferBytes: gpu.bytes,
-    prefill: batch ? 'batch' : 'serial', prefillFallback, batchPlan: batch ? gpu.batchPlan : undefined, batchFallback: batch ? gpu.batchFallback : undefined,
+    prefill: batch ? 'batch' : 'serial', prefillFallback,
+    batchPlan: batch ? gpu.batchPlan : undefined, batchFallback: batch ? gpu.batchFallback : undefined,
     tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
   }
 }

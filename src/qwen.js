@@ -213,10 +213,11 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (signal?.aborted) return
     gpu.check()
     if (!batch) {
+      gpu.batchFallback = !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
       try {
         batch = await setupBatch(plan)
       } catch (error) {
-        if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === chunkRows)) throw error
+        if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === baseline.capacity)) throw error
         gpu.check()
         gpu.batchFallback = error.message
         batch = await setupBatch(baseline)
@@ -253,18 +254,19 @@ export async function prepare(gpu, tensors, status, options = {}) {
     prefill: plan ? prefill : undefined }
 }
 
-export const chunkRows = 32
+export const chunkRows = 64
 const validToken = id => Number.isInteger(id) && id >= 0 && id < vocab
-const baseline = { tile: tileRows, capacity: chunkRows }
+const baseline = { tile: tileRows, capacity: 32 }
+const selected = { tile: 16, capacity: chunkRows }
 
 export function tileStorage(tile) {
   return tile === tileRows ? tile * 2048 : (32 + tile) * 32 * 4
 }
 
-export function selectBatch(format, limits, config = models.q4_0, requested = baseline) {
+export function selectBatch(format, limits, config = models.q4_0, requested) {
   const { width, kv, hidden, headSize } = config
   if (format !== 'q4_0' || !supportsCompute(limits, headSize)) return
-  const { tile, capacity } = requested
+  const { tile, capacity } = requested ?? selected
   if (![4, 8, 16, 32].includes(tile) || ![32, 64, 128, 256, 512].includes(capacity))
     throw Error('Invalid Q4 tile or capacity')
   const grid = limits.maxComputeWorkgroupsPerDimension
@@ -273,11 +275,14 @@ export function selectBatch(format, limits, config = models.q4_0, requested = ba
   // Always retain enough headroom for the original batch graph. All
   // capacities are whole tiles, including the padded final projection.
   if (limits.maxComputeWorkgroupStorageSize < tileStorage(tileRows) ||
-      largest / 8 > grid || bytes < chunkRows * largest * 4) return
+      largest / 8 > grid || bytes < baseline.capacity * largest * 4) return
   const blocked = [width, kv, hidden].every(n => n % 32 === 0) &&
     limits.maxComputeWorkgroupStorageSize >= tileStorage(tile)
   let rows = capacity
   while (rows > context || rows > grid || rows * largest * 4 > bytes) rows /= 2
+  // The tile alone regressed short prompts on the smaller models. Only
+  // enable the measured combination automatically (docs/prefill.md).
+  if (!requested && (!blocked || rows !== chunkRows)) return baseline
   return { tile: blocked ? tile : tileRows, capacity: rows }
 }
 
