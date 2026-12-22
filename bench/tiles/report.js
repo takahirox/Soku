@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
+import { hashes } from '../../src/artifacts.js'
+
+const row = (...cells) => console.log('| ' + cells.join(' | ') + ' |')
+const fixed = n => n.toFixed(1)
+const range = ({ median, min, max }) => fixed(median) + ' [' + fixed(min) + '–' + fixed(max) + ']'
+const cases = { long: '225 → 17', near: '480 → 17', short: '42 → 17', extended: '42 → 49' }
+console.log('# Q4 prefill measurements for #33\n')
+console.log('See the [protocol and decision](prefill.md#large-model-experiment-for-33). Each heading links the complete raw run. All times are milliseconds. Each request table gives warm medians and ranges. Wins count paired TTFT improvements over A.\n')
+for (const file of process.argv.slice(2)) {
+  const { system, runtime, options, configs, records, summary } = JSON.parse(readFileSync(file))
+  const { arms, schedule, fixtures, variant } = options
+  const names = Object.keys(arms)
+  const n = schedule.length
+  const warm = records.filter(r => Number.isInteger(r.round))
+  assert.deepEqual(warm.map(r => [r.round, r.workload, r.arm]), schedule.flatMap((order, round) =>
+    Object.keys(fixtures).flatMap(key => order.map(arm => [round, key, arm]))))
+  for (const arm of names) {
+    assert.equal(configs[arm].adapter.fallback, false)
+    assert.equal(configs[arm].sha256, hashes[variant])
+    for (const i of names.keys()) assert.equal(schedule.filter(s => s[i] === arm).length, n / names.length)
+  }
+  for (const { round, arm, workload, ids, batchPlan, prefillSubmissions, dispatches, batchFallback, prefillFallback } of records) {
+    const { promptIds, budget } = fixtures[workload]
+    assert.equal(ids.length, budget)
+    assert.deepEqual(ids, records.find(r => r.workload === workload).ids)
+    assert.equal(prefillSubmissions, Math.ceil(promptIds.length / batchPlan.chunk))
+    // Initial screen retained the mutable dispatch map on the reset
+    // observation. Its subsequent isolated passes added 5 x 8 x 16 calls.
+    const extra = round === 'reset' && system.revision.startsWith('280fac3') ? 640 : 0
+    assert.equal(dispatches['matmul.q4_0'], 7 * configs[arm].config.layers * prefillSubmissions + extra)
+    assert.equal(dispatches['greedy.final'], budget)
+    assert.ok(!batchFallback && !prefillFallback)
+  }
+  const id = basename(file)
+  console.log('## [' + id.slice(0, -5) + '](evidence/tiles/' + id + ')\n')
+  console.log('Revision `' + system.revision + '` · ' + n + ' rounds · ' + runtime + '\n')
+  row('IDs', 'Arm', 'Prefill', 'First ID', 'Wins', 'Decode', 'Total', 'Submissions / dispatches to first ID')
+  row('---', '---', '---:', '---:', '---:', '---:', '---:', '---:')
+  for (const [key, label] of Object.entries(cases)) for (const arm of names) {
+    const rows = warm.filter(r => r.workload === key && r.arm === arm)
+    const m = summary[arm][key]
+    for (const metric of ['ttftMs', 'prefillMs', 'decodeMs', 'totalMs']) {
+      const values = rows.map(r => r[metric]).sort((a, b) => a - b)
+      assert.equal(values.length, n)
+      assert.ok(values.every(v => v > 0 && Number.isFinite(v)))
+      assert.equal(m[metric].median, (values[Math.floor(n / 2)] + values[Math.floor((n - 1) / 2)]) / 2)
+      assert.equal(m[metric].min, values[0])
+      assert.equal(m[metric].max, values.at(-1))
+    }
+    row(label, arm, range(m.prefillMs), range(m.ttftMs), arm === 'A' ? '—' : m.ttftMs.wins,
+      range(m.decodeMs), range(m.totalMs), rows[0].prefillSubmissions + ' / ' + rows[0].prefillDispatches)
+  }
+  console.log()
+  row('Arm', 'Tile / capacity', 'GPU bytes', 'Shared bytes', 'Load through drain', 'Setup', 'Batch setup', 'First-use TTFT at 225', 'Stop at 480')
+  row('---', '---:', '---:', '---:', '---:', '---:', '---:', '---:', '---:')
+  for (const arm of names) {
+    const first = records.find(r => r.round === 'first' && r.arm === arm)
+    const c = configs[arm]
+    row(arm, first.batchPlan.tile + ' / ' + first.batchPlan.capacity, first.gpuBufferBytes, first.workgroupBytes,
+      fixed(c.readyMs), fixed(c.setupMs), fixed(first.batchSetupMs), fixed(first.ttftMs), range(c.stop))
+  }
+  console.log()
+  row('Arm', 'Timer', 'Q', 'K', 'Attention output', 'FFN gate', 'FFN down')
+  row('---', '---', '---:', '---:', '---:', '---:', '---:')
+  for (const arm of names) {
+    const { timer, samples } = configs[arm].operators
+    row(arm, timer, ...['attn_q', 'attn_k', 'attn_output', 'ffn_gate', 'ffn_down'].map(k => samples[k].median.toFixed(4)))
+  }
+  console.log()
+}

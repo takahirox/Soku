@@ -120,7 +120,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule }) {
       dispatches['matmul.q4_0'] === prefillSubmissions * model.info.config.layers * 7 &&
       dispatches['greedy.final'] === budget, 'Unexpected path ' + JSON.stringify(result.batchPlan))
     records.push({ arm, workload, round, ids, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
-      decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches, gpuBufferBytes,
+      decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches: { ...dispatches }, gpuBufferBytes,
       workgroupBytes: tileStorage(batchPlan.tile), batchSetupMs: round === 'first' ? model.gpu.batchSetupMs : 0 })
   }
   try {
