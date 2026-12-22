@@ -3,12 +3,17 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <fstream>
 #include <string>
 #include <vector>
 
 int main(int argc, char **argv) {
     const bool tokenize_only = argc == 4 && std::string(argv[3]) == "--tokenize-only";
-    if (argc != 3 && !tokenize_only) return 1;
+    const bool fp32 = argc == 5 && std::string(argv[3]) == "--fp32-logits";
+    const bool save = fp32 || (argc == 5 && std::string(argv[3]) == "--logits");
+    if (argc != 3 && !tokenize_only && !save) return 1;
+    std::ofstream output;
+    if (save) output.open(argv[4], std::ios::binary);
     llama_backend_init();
     auto params = llama_model_default_params();
     params.vocab_only = tokenize_only;
@@ -38,6 +43,10 @@ int main(int argc, char **argv) {
     }
     auto options = llama_context_default_params();
     options.n_ctx = 512;
+    if (fp32) {
+        options.type_k = options.type_v = GGML_TYPE_F32;
+        options.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    }
     auto *ctx = llama_init_from_model(model, options);
     if (!ctx) return 5;
     for (int step = 0; step < 16; step++) {
@@ -47,6 +56,8 @@ int main(int argc, char **argv) {
         llama_token token = -1;
         if (llama_decode(ctx, batch) != 0) return 6;
         auto *logits = llama_get_logits_ith(ctx, -1);
+        if (save && !output.write(reinterpret_cast<char *>(logits),
+                                  llama_vocab_n_tokens(vocab) * sizeof(float))) return 8;
         float best = -INFINITY, second = -INFINITY;
         for (int i = 0; i < llama_vocab_n_tokens(vocab); i++) {
             float x = logits[i];

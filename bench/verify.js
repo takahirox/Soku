@@ -84,7 +84,7 @@ try {
 // Exercise the unmodified GGUF storage on hardware that normally repacks.
 const originalGpu = await connect(api)
 try {
-  const model = await prepare(originalGpu, parsed.tensors, () => {}, null)
+  const model = await prepare(originalGpu, parsed.tensors, () => {}, { q4: null })
   assert.equal(model.weightLayout, 'gguf')
   assert.equal(model.weightBytes, 422782464)
   if (model.prefill) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { history, render } from '../bench/compare/report.js'
-import { analyze, fixtures, metrics, protocol, schedule, summarize, validate, workloads } from '../bench/compare/protocol.js'
+import { analyze, fixtures, metrics, protocol, scalingProtocol, schedule, summarize, validate, workloads } from '../bench/compare/protocol.js'
 
 test('each isolated load warms every fixture then randomizes balanced rounds', () => {
   assert.deepEqual(workloads.map(key => fixtures[key].promptIds.length), [42, 225, 42])
@@ -53,16 +53,19 @@ test('17 text deltas with a buffered final 0.07 ms interval yield no ID rate', (
 })
 
 const archives = readdirSync(history).filter(file => file.endsWith('.json')).sort()
-const read = (file = archives.at(-1)) => JSON.parse(readFileSync(history + '/' + file))
+const read = (file = '2026-12-21T06-57-44.428Z.json') => JSON.parse(readFileSync(history + '/' + file))
 
-test('latest table reproduces from pinned raw timings and independent median ratios', () => {
+test('Series 2 table reproduces from pinned raw timings and independent median ratios', () => {
   for (const path of archives) {
     const run = read(path)
-    if (run.protocol.series === protocol.series) validate(run)
+    if (Array.isArray(run)) render(run)
+    else if (run.protocol.series === protocol.series) validate(run)
   }
   const data = read()
   const table = render(data)
-  assert.equal(table, readFileSync('docs/benchmarks.md', 'utf8'))
+  const current = read(archives.at(-1))
+  assert.equal(render(current), readFileSync('docs/benchmarks.md', 'utf8'))
+  if (Array.isArray(current)) assert.equal(table, readFileSync('docs/benchmarks-series-2.md', 'utf8'))
   const [soku] = data.engines
   const median = rows => (rows.sort((a, b) => a - b)[3] + rows[4]) / 2
   const trials = (engine, key) => engine.loads.flatMap(load =>
@@ -150,4 +153,15 @@ test('configuration audit records offload, valid GGUF answers and the ONNX echo 
         assert.deepEqual(o.ids, soku.loads[0].observations.find(r => r.workload === o.workload).ids)
     }
   }
+})
+
+test('Series 3 requires the declared prompt, sampled ID times and balanced model set', () => {
+  const settings = scalingProtocol('1.5')
+  const long = { ...sample, workload: 'long', promptIds: settings.fixtures.long.promptIds }
+  assert.equal(metrics('transformers', long, settings).decode, 100)
+  assert.throws(() => metrics('transformers', { ...long, promptIds: fixtures.long.promptIds }, settings))
+  assert.throws(() => metrics('transformers', { ...long, reason: 'eos' }, settings))
+  assert.throws(() => metrics('transformers', { ...long, idMs: [] }, settings))
+  assert.throws(() => render([{ protocol: settings }]))
+  assert.throws(() => render({ protocol: settings }), /complete set/)
 })

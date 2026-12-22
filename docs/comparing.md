@@ -5,6 +5,10 @@ Soku defaults. Use the same series to evaluate a performance change. For a
 small difference, repeat the comparison and inspect the spread and individual
 trials before drawing conclusions.
 
+For current commands, model selection, alternative fixtures and the Chrome
+patch update see [Series 3](scaling.md). The sections below document Series 2.
+Use its matching checkout when rerunning that protocol.
+
 ## Run on the reference Mac
 
 Series 2 uses the existing Apple M4 Max Mac16,5 with 64 GiB, macOS 27.2.1

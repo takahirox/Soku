@@ -17,7 +17,7 @@ const modulesByRoute = {
   ['/' + ort + '.wasm']: 'onnxruntime-web/dist/' + ort + '.wasm',
 }
 
-export async function prepare(size = '0.5') {
+export async function prepare(size = '0.5', { ggufOnly = false } = {}) {
   const files = new Map()
   const versions = {}
   for (const name of [...Object.keys(pins.dependencies), 'onnxruntime-web']) {
@@ -29,6 +29,7 @@ export async function prepare(size = '0.5') {
   const directory = size === '0.5' ? 'models/compare/' : 'models/compare/' + size + '/'
   for (const [key, { source, sha256 }] of Object.entries(pinsFor(size))) {
     const [group, name] = key.split('/')
+    if (ggufOnly && group !== 'gguf') continue
     const path = group === 'gguf' ? 'models/' + name : directory + key
     const route = group === 'gguf' ? '/model.gguf' : '/' + key.replace(/^mlc\//, 'mlc/resolve/local/')
     const cached = existsSync(path)

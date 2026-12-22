@@ -47,7 +47,7 @@ export async function prepare(gpu, tensors, status) {
     const model = await original(gpu, tensors, message => {
       if (message === 'Compiling WebGPU kernels') compiled = performance.now()
       status(message)
-    }, measure(weights, 'q4RepackMs'), measure(q8, 'repackMs'))
+    }, { q4: measure(weights, 'q4RepackMs'), q8: measure(q8, 'repackMs') })
     stats.setupMs = performance.now() - compiled
     stats.uploadMs = compiled - start - stats.q4RepackMs - stats.repackMs
     check(shards.length === 5 && compiled, 'Missing Q8 output')

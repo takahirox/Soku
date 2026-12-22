@@ -1,8 +1,8 @@
 // The output shards dispatch up to 32768 groups. RoPE binds five storage
-// buffers and the step uniform. All kernels use at most 64 lanes in X.
-export function supportsCompute(limits) {
-  return limits.maxStorageBuffersPerShaderStage >= 5 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
-    limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeWorkgroupsPerDimension >= 32768 &&
+// buffers and the step uniform. Attention uses one lane per head element.
+export function supportsCompute(limits, lanes = 64) {
+  return limits.maxStorageBuffersPerShaderStage >= 5 && limits.maxComputeInvocationsPerWorkgroup >= lanes &&
+    limits.maxComputeWorkgroupSizeX >= lanes && limits.maxComputeWorkgroupsPerDimension >= 32768 &&
     limits.maxComputeWorkgroupStorageSize >= 2048
 }
 

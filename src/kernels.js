@@ -1,3 +1,5 @@
+import { context, models } from './gguf.js'
+
 // Each source specializes a small compute pipeline. All arithmetic after
 // unpacking is f32, including on devices without shader-f16.
 const step = '@group(0) @binding(0) var<uniform> step: vec2u;' // local embedding row, absolute position
@@ -23,6 +25,17 @@ function unpack(format) {
       let packed = byte(start + 2u + i % 16u);
       let q = (packed >> ((i / 16u % 2u) * 4u)) & 15u;
       return scale(start) * (f32(q) - 8.0);`,
+    // GGML Q6_K packs two 128-value halves. Each group of four
+    // 32-value planes shares high bits and pairs of low nibbles.
+    q6_k: `
+      let start = (i / 256u) * 210u;
+      let halfIndex = (i / 128u) % 2u;
+      let plane = (i / 32u) % 4u;
+      let lo = byte(start + halfIndex * 64u + i % 64u);
+      let hi = byte(start + 128u + halfIndex * 32u + i % 32u);
+      let bits = ((lo >> (4u * (plane / 2u))) & 15u) | (((hi >> (2u * plane)) & 3u) << 4u);
+      let factor = byte(start + 192u + (i / 16u) % 16u);
+      return scale(start + 208u) * f32(i32(factor << 24u) >> 24u) * (f32(bits) - 32.0);`,
     q8_0: `
       let start = (i / 32u) * 34u;
       let q = byte(start + 2u + i % 32u);
@@ -88,53 +101,55 @@ export const swiglu = `
   gate[i] = g / (1.0 + exp(-g)) * up[i];
 }`
 
-// Rotate split halves (NeoX layout). Only the two KV heads write to cache.
-export const rotate = `
+export function attentionKernels({ heads, kvHeads, headSize, kv }) {
+  const half = headSize / 2
+  // Rotate split halves (NeoX layout). Only the two KV heads write to cache.
+  const rotate = `
 ${step}
 @group(0) @binding(1) var<storage, read_write> q: array<f32>;
 @group(0) @binding(2) var<storage, read> k: array<f32>;
 @group(0) @binding(3) var<storage, read> v: array<f32>;
 @group(0) @binding(4) var<storage, read_write> keys: array<f32>;
 @group(0) @binding(5) var<storage, read_write> values: array<f32>;
-@compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u,
+@compute @workgroup_size(${half}) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
   let position = step.y + group.y;
-  let theta = f32(position) * pow(1000000.0, -f32(lane) / 32.0);
+  let theta = f32(position) * pow(1000000.0, -f32(lane) / ${half}.0);
   let c = cos(theta);
   let s = sin(theta);
-  let i = (group.y * 14u + group.x) * 64u + lane;
+  let i = (group.y * ${heads}u + group.x) * ${headSize}u + lane;
   let a = q[i];
-  let b = q[i+32u];
+  let b = q[i+${half}u];
   q[i] = c*a - s*b;
-  q[i+32u] = s*a + c*b;
-  if (group.x < 2u) {
-    let j = position * 128u + group.x * 64u + lane;
-    let source = group.y * 128u + group.x * 64u + lane;
-    keys[j] = c*k[source] - s*k[source+32u];
-    keys[j+32u] = s*k[source] + c*k[source+32u];
+  q[i+${half}u] = s*a + c*b;
+  if (group.x < ${kvHeads}u) {
+    let j = position * ${kv}u + group.x * ${headSize}u + lane;
+    let source = group.y * ${kv}u + group.x * ${headSize}u + lane;
+    keys[j] = c*k[source] - s*k[source+${half}u];
+    keys[j+${half}u] = s*k[source] + c*k[source+${half}u];
     values[j] = v[source];
-    values[j+32u] = v[source+32u];
+    values[j+${half}u] = v[source+${half}u];
   }
 }`
 
-export const attention = `
+  const attention = `
 ${step}
 @group(0) @binding(1) var<storage, read> q: array<f32>;
 @group(0) @binding(2) var<storage, read> keys: array<f32>;
 @group(0) @binding(3) var<storage, read> values: array<f32>;
 @group(0) @binding(4) var<storage, read_write> outVec: array<f32>;
-var<workgroup> scores: array<f32, 512>;
-@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u,
+var<workgroup> scores: array<f32, ${context}>;
+@compute @workgroup_size(${headSize}) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
   let position = step.y + group.y;
-  let head = (group.y * 14u + group.x) * 64u;
-  let kv = (group.x / 7u) * 64u;
-  for (var t = lane; t <= position; t += 64u) {
+  let head = (group.y * ${heads}u + group.x) * ${headSize}u;
+  let kv = (group.x / ${heads / kvHeads}u) * ${headSize}u;
+  for (var t = lane; t <= position; t += ${headSize}u) {
     var score = 0.0;
-    for (var j = 0u; j < 64u; j++) {
-      score += q[head+j] * keys[t*128u + kv+j];
+    for (var j = 0u; j < ${headSize}u; j++) {
+      score += q[head+j] * keys[t*${kv}u + kv+j];
     }
-    scores[t] = score * 0.125;
+    scores[t] = score * ${1 / Math.sqrt(headSize)};
   }
   workgroupBarrier();
   var peak = scores[0];
@@ -143,8 +158,11 @@ var<workgroup> scores: array<f32, 512>;
   var result = 0.0;
   for (var t = 0u; t <= position; t++) {
     let p = exp(scores[t] - peak);
-    result += p * values[t*128u + kv+lane];
+    result += p * values[t*${kv}u + kv+lane];
     total += p;
   }
   outVec[head+lane] = result / total;
 }`
+  return { rotate, attention }
+}
+export const { rotate, attention } = attentionKernels(models.q4_0)

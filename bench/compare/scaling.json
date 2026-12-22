@@ -38,6 +38,7 @@
       "onnx/config.json": "215eb99c4955b0c42ea9f6e0980d922c228950c5dbc09bde6dc451fbba4d21f3",
       "onnx/generation_config.json": "f7e7ce458658b2d40d9eb213b91b77a8bf698845ab89360976722d7ac46928a3",
       "onnx/onnx/model_q4.onnx": "70c24509f760fed9a8f50391165c46a87660197028a42c4547763f1c173ddea6",
+      "onnx/onnx/model_q4f16.onnx": "19dec9f63488016185ba997d5e4492b5ac5b4f7ef1abb45243a91de958838dcd",
       "onnx/tokenizer.json": "a8506e7111b80c6d8635951a02eab0f4e1a8e4e5772da83846579e97b16f61bf",
       "onnx/tokenizer_config.json": "6a14243f0ae04884e597b3f032c05e15de9f417318fdcac24ab4e2680e691430",
       "webllm.wasm": "155ef7359c859f7d646f4c5adc548d779475da3e3196701c7a9d4b82827559a8"

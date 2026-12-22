@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import oracle from '../../tests/oracle.json' with { type: 'json' }
+import { models } from '../../src/gguf.js'
 import { hashes, variantFor } from '../../src/artifacts.js'
 import lock from './package-lock.json' with { type: 'json' }
 import { pinsFor } from './pins.js'
@@ -32,11 +33,12 @@ const padded = {
 }
 export function scalingProtocol(size) {
   return {
-    ...protocol, series: 3, size, fixtures: { ...fixtures, long: padded },
+    ...protocol, series: 3, size, ggufInput: 'File', fixtures: { ...fixtures, long: padded },
     configs: {
       soku: { expectedVariant: variantFor(size) }, wllama: configs.wllama,
       webllm: { model_id: `Qwen2.5-${size}B-Instruct-q4f16_1-MLC` },
-      transformers: { dtype: size === '3' ? 'q4f16' : 'q4' },
+      transformers: size === '1.5' ? { dtype: 'q4', fallback: 'q4f16' } :
+        size === '3' ? { dtype: 'q4f16', streamWeights: true } : configs.transformers,
     },
   }
 }
@@ -75,7 +77,7 @@ function verifyBackend({ devices, info, name, inferenceRequests, readyMs, librar
     assert.equal(info.settings.n_parallel, 1)
     assert.equal(info.settings.cache_type_k, 'f16')
     assert.equal(info.settings.cache_type_v, 'f16')
-    const count = { '0.5': 25, '1.5': 29, '3': 37 }[size]
+    const count = models[variantFor(size)].layers + 1
     assert.ok(info.logs.some(line => /using device WebGPU/.test(line)) &&
       info.logs.some(line => /WebGPU KV buffer/.test(line)) &&
       info.logs.some(line => line.includes(`offloaded ${count}/${count} layers to GPU`)), 'Missing WebGPU offload')
@@ -111,6 +113,10 @@ export function metrics(name, result, settings = protocol) {
   assert.ok(positive(totalMs), 'Invalid completion time')
   boundaries(textMs, totalMs, false)
   if (name === 'soku') {
+    if (settings.series === 3) {
+      assert.equal(result.prefill, 'batch')
+      assert.ok(positive(result.gpuBufferBytes))
+    }
     assert.equal(result.greedyDispatches, ids.length, 'Missing GPU greedy selection')
     assert.ok(!result.prefillFallback, 'Unexpected prefill fallback')
   }
@@ -166,7 +172,18 @@ export function analyze({ name, loads, config }, versions, trials = protocol.tri
     for (const load of loads) {
       if (load.error) return { unsupported: load.error }
       assert.equal(load.name, name)
-      verifyBackend(load, versions, config, settings.size ?? '0.5')
+      if (settings.series === 3) {
+        assert.ok(Number.isSafeInteger(load.startupBufferBytes) && load.startupBufferBytes >= 0,
+          'Missing startup buffer requests')
+        if (name === 'soku') {
+          assert.equal(load.info.variant, variantFor(settings.size))
+          assert.equal(load.info.gpuBufferBytes, load.startupBufferBytes)
+          assert.equal(load.info.weightLayout, 'split')
+        }
+      }
+      assert.equal(Boolean(load.initialError), Boolean(loads[0].initialError), 'Mixed precision across loads')
+      if (load.initialError) assert.ok(config.fallback, 'Unplanned fallback')
+      verifyBackend(load, versions, load.initialError ? { dtype: config.fallback } : config, settings.size ?? '0.5')
     }
   } catch (error) { return { unsupported: error.message } }
   const summary = {}
@@ -220,6 +237,11 @@ export function validate(data, { diagnostic = false } = {}) {
     assert.deepEqual(engine.config, settings.configs[engine.name])
     assert.equal(engine.loads.length, 2)
     assert.deepEqual(engine.summary, analyze(engine, data.versions, settings.trials, settings))
+    if (scaling) for (const load of engine.loads) {
+      assert.equal(load.name, engine.name)
+      assert.ok(load.error?.trim() || (load.info && Array.isArray(load.devices)),
+        'Missing engine attempt or error')
+    }
     if (engine.summary.unsupported) continue
     for (const [block, load] of engine.loads.entries()) {
       const offset = (block * engines.length + data.order[block].indexOf(engine.name)) * size

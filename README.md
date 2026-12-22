@@ -2,7 +2,8 @@
 
 [**Live Demo**](https://takahirox.github.io/Soku/) · [Local quickstart](#quickstart) · [**Browser benchmarks**](docs/benchmarks.md)
 
-Run Qwen2.5-0.5B-Instruct locally with a shared WebGPU inference core.
+Run Qwen2.5-Instruct locally with a shared WebGPU inference core.
+The one-click demo uses 0.5B. Larger checkpoints are opt-in.
 Open the [demo](https://takahirox.github.io/Soku/) in WebGPU-enabled Chrome
 and click **Load model (~429 MB)**. When the status says **Ready**, enter a
 prompt and click **Generate**. GitHub Pages serves only the static app.
@@ -61,6 +62,17 @@ npm run models -- q4_0
   --max-new-tokens 16 --temperature 0 --seed 42
 ```
 
+To select the official larger Q4_0 files, run either or both commands.
+The CLI detects the model from the verified file. The browser's file picker
+also uses the shared loader. Budget several times the file size for setup.
+
+```sh
+npm run models -- 1.5b
+npm run models -- 3b
+./dist/soku --model models/qwen2.5-1.5b-instruct-q4_0.gguf --prompt 'Count from 1 to 20, separated by commas.'
+./dist/soku --model models/qwen2.5-3b-instruct-q4_0.gguf --prompt 'Count from 1 to 20, separated by commas.'
+```
+
 For FP16, run `npm run models -- fp16` and substitute
 `models/qwen2.5-0.5b-instruct-fp16.gguf`. The CLI streams text to stdout
 and writes status and a final JSON record to stderr. The record includes
@@ -106,8 +118,16 @@ and verify cached reuse and no requests during generation.
 - `npm run test:gpu` compares WebGPU operators with small CPU reference calculations.
 - After building and verifying both checkpoints, run `npm run test:real`
   with Chrome installed for native and browser integration and benchmarks.
-- See the [browser comparison protocol](docs/comparing.md) for the reference
-  Mac setup, configuration audit and [Series 2 results](docs/benchmarks.md).
+- `npm test` includes model validation, kernel dimensions and shard boundaries.
+  After [building the llama.cpp oracle](docs/scaling.md#run-the-checks), run
+  `npm run test:scaling` on all three Q4 files or select sizes with
+  `npm run test:scaling -- 1.5 3` for Chrome and Dawn.
+- For the [Series 3 comparison](docs/scaling.md), run
+  `npm ci --ignore-scripts --prefix bench/compare`, `npm run test:compare`,
+  `npm run bench:compare -- --model all` and `npm run bench:compare -- --regression`.
+  Regenerate the [latest report](docs/benchmarks.md) with
+  `npm run bench:report -- <recorded-result>`. See the
+  [Series 2 configuration audit](docs/comparing.md#series-2-results).
 - With the official Q4 checkpoint, run `npm run test:layout` for exact
   unpacking and `npm run bench:layout` for the [hardware comparison](docs/layout.md).
 - Run `npm run test:prefill` with Q4 to compare final logits and cached decode
