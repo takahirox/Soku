@@ -9,10 +9,12 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ variant, fixture, steps }, native) {
+async function exercise({ variant, fixture, steps, plans, longIds }, native) {
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
-  const model = await load(native?.api ?? navigator.gpu, () => read('/model.gguf'), undefined, { expectedVariant: variant })
+  const open = prefillPlan => load(native?.api ?? navigator.gpu, () => read('/model.gguf'), undefined,
+    { expectedVariant: variant, prefillPlan })
+  const model = await open(plans && { tile: 4, capacity: 32 })
   function check(ok, message) { if (!ok) throw Error(message) }
   try {
     const { info, gpu, forward, prefill } = model
@@ -33,8 +35,9 @@ async function exercise({ variant, fixture, steps }, native) {
       if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
     }
     prediction = await prefill(promptIds)
-    const decisions = []
+    const decisions = [], batchLogits = []
     for (const [i, [id, margin]] of steps.entries()) {
+      batchLogits.push(prediction)
       const n = prediction.length
       check(n === 151936 && logits.length === n * steps.length, 'Incomplete logits')
       let max = 0, squares = 0, batchDelta = 0, fp32Max = 0, oracleDelta = 0
@@ -56,6 +59,75 @@ async function exercise({ variant, fixture, steps }, native) {
         (margin <= 1 || (id === greedy && id === sample(serial[i]))), JSON.stringify(result))
       decisions.push(result)
       if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
+    }
+    const trials = []
+    if (plans) {
+      function compare(a, b) {
+        check(a.length === 151936 && a.length === b.length, 'Incomplete comparison')
+        let max = 0
+        for (let j = 0; j < a.length; j++) max = Math.max(max, Math.abs(a[j] - b[j]))
+        check(max <= 0.001, 'Logit error ' + max)
+        return max
+      }
+      const edge = [...longIds, ...longIds, ...longIds.slice(0, 61)]
+      const capacity = plans.at(-1).capacity
+      const lengths = new Set([33, capacity - 1, capacity, capacity + 1, 225, 480, 511])
+      const cases = [...lengths].filter(n => n <= 511).map(n => edge.slice(0, n))
+      const references = []
+      for (const ids of cases) {
+        const initial = await prefill(ids)
+        const next = await forward(steps[0][0], ids.length, true)
+        references.push({ initial, next })
+      }
+      for (const prefillPlan of plans) {
+        const candidate = await open(prefillPlan)
+        try {
+          const { gpu, prefill, forward } = candidate
+          let prediction = await prefill(promptIds)
+          const effective = gpu.batchPlan
+          check(effective.tile === prefillPlan.tile && effective.capacity === prefillPlan.capacity &&
+            !gpu.batchFallback, 'Unexpected fallback')
+          const errors = []
+          for (const [i, [id, margin]] of steps.entries()) {
+            const start = i * 151936
+            const control = fp32.subarray(start, start + 151936)
+            const greedy = sample(prediction)
+            const delta = compare(prediction, control)
+            const baselineDelta = compare(prediction, batchLogits[i])
+            const serialDelta = compare(prediction, serial[i])
+            check(margin <= 1 || greedy === id, 'High-margin greedy mismatch')
+            errors.push({ greedy, delta, baselineDelta, serialDelta })
+            if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
+          }
+          const boundaries = []
+          for (const [index, ids] of cases.entries()) {
+            const initial = await prefill(ids)
+            const next = await forward(steps[0][0], ids.length, true)
+            const ref = references[index]
+            boundaries.push({ length: ids.length, prefill: compare(initial, ref.initial), decode: compare(next, ref.next) })
+          }
+          // Re-evaluate row 32 after changing only later rows of a slab.
+          const prefix = await forward(edge[32], 32, true)
+          await prefill(edge.map((id, i) => i > 32 ? 17 : id))
+          check(compare(prefix, await forward(edge[32], 32, true)) === 0, 'Future-token leak')
+          trials.push({ effective, errors, boundaries })
+        } finally { candidate.gpu.close() }
+      }
+      const retry = await open(plans.at(-1))
+      try {
+        const original = retry.gpu.kernel.bind(retry.gpu)
+        let inject = true
+        retry.gpu.kernel = (...args) => {
+          if (inject && args[0] === 'gather.q4_0') {
+            inject = false
+            throw Error('Injected candidate failure')
+          }
+          return original(...args)
+        }
+        compare(await retry.prefill(promptIds), batchLogits[0])
+        check(retry.gpu.batchFallback?.includes('Injected') && retry.gpu.batchPlan.tile === 4 &&
+          retry.gpu.batchPlan.capacity === 32, 'Expected baseline recovery')
+      } finally { retry.gpu.close() }
     }
     async function stream(stop) {
       const controller = new AbortController()
@@ -79,11 +151,19 @@ async function exercise({ variant, fixture, steps }, native) {
     const reset = await stream(false)
     check(first.text === '1, 2, 3, 4, 5, 6' && stopped.text === '1, ' &&
       JSON.stringify(first) === JSON.stringify(reset), 'Stream or reset mismatch')
-    return { info, decisions, first, stopped, reset: true }
+    return { info, decisions, trials, first, stopped, reset: true }
   } finally { model.gpu.close() }
 }
 
-const selected = process.argv.length > 2 ? process.argv.slice(2) : sizes
+const args = process.argv.slice(2)
+let plans
+if (args[0] === '--tiles') {
+  args.shift()
+  const [tile, capacity] = args.splice(0, 2).map(Number)
+  assert.ok([8, 16, 32].includes(tile) && [64, 128, 256, 512].includes(capacity))
+  plans = [{ tile, capacity: 32 }, { tile: 4, capacity }, { tile, capacity }]
+}
+const selected = args.length ? args : sizes
 for (const size of selected) {
   const variant = variantFor(size)
   const fixture = scalingProtocol(size).fixtures.short
@@ -114,7 +194,7 @@ for (const size of selected) {
   }
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
-  const input = { variant, fixture, steps }
+  const input = { variant, fixture, steps, plans, longIds: scalingProtocol(size).fixtures.long.promptIds }
   const dawn = await exercise(input, { api, runtime, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -123,7 +203,7 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, dawn, chrome }
-    await writeFile('artifacts/scaling-' + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     for (const [name, result] of Object.entries({ chrome, dawn }))
       console.log(size, name, result.first.text, 'maximum direct and FP32 errors',
         ...['max', 'fp32Max'].map(key => Math.max(...result.decisions.map(s => s[key]))))
