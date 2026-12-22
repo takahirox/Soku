@@ -4,6 +4,7 @@ export const formats = {
   1: ['f16', 1, 2],
   2: ['q4_0', 32, 18],
   8: ['q8_0', 32, 34],
+  14: ['q6_k', 256, 210],
 }
 
 export function parseGGUF(bytes) {
@@ -86,25 +87,44 @@ export function parseGGUF(bytes) {
 }
 
 export const context = 512
-export const width = 896, hidden = 4864, kv = 128, layers = 24, vocab = 151936
+export const vocab = 151936
+
+function shape(layers, width, hidden, heads, output) {
+  const headSize = width / heads, kvHeads = 2
+  return Object.freeze({ layers, width, hidden, heads, headSize, kvHeads, kv: kvHeads * headSize, output })
+}
+export const models = Object.freeze({
+  q4_0: shape(24, 896, 4864, 14, 'q8_0'),
+  fp16: shape(24, 896, 4864, 14, 'f16'),
+  '1.5b': shape(28, 1536, 8960, 12, 'q6_k'),
+  '3b': shape(36, 2048, 11008, 16, 'q6_k'),
+})
+// The original operator and layout benchmarks target the default model.
+export const { width, hidden, kv, layers } = models.q4_0
 
 export function validate({ meta, tensors }, variant) {
+  if (!Object.hasOwn(models, variant)) throw Error('Unknown checkpoint variant')
+  const config = models[variant]
+  const { width, hidden, kv, layers, heads, kvHeads, output } = config
   const required = {
     'general.architecture': 'qwen2',
     'qwen2.block_count': layers,
     'qwen2.embedding_length': width,
     'qwen2.feed_forward_length': hidden,
-    'qwen2.attention.head_count': 14,
-    'qwen2.attention.head_count_kv': 2,
+    'qwen2.attention.head_count': heads,
+    'qwen2.attention.head_count_kv': kvHeads,
     'qwen2.rope.freq_base': 1000000,
     'qwen2.attention.layer_norm_rms_epsilon': Math.fround(1e-6),
+    'qwen2.context_length': variant === 'fp16' ? 8192 : 32768,
+    'general.file_type': variant === 'fp16' ? 1 : 2,
+    'tokenizer.ggml.model': 'gpt2',
     'tokenizer.ggml.pre': 'qwen2',
     'tokenizer.ggml.eos_token_id': 151645,
   }
   for (const [key, expected] of Object.entries(required))
     if (meta[key] !== expected) throw Error(`Unsupported ${key}, expected ${expected}`)
   if (meta['tokenizer.ggml.tokens']?.length !== vocab || meta['tokenizer.ggml.token_type']?.length !== vocab ||
-      !meta['tokenizer.ggml.merges']?.length)
+      meta['tokenizer.ggml.merges']?.length !== 151387)
     throw Error('Missing or invalid Qwen vocabulary')
   let count = 0
   function expect(name, shape, format = 'f32') {
@@ -116,7 +136,7 @@ export function validate({ meta, tensors }, variant) {
   const matrix = variant === 'fp16' ? 'f16' : 'q4_0'
   expect('token_embd.weight', [width, vocab], matrix)
   expect('output_norm.weight', [width])
-  expect('output.weight', [width, vocab], variant === 'fp16' ? 'f16' : 'q8_0')
+  expect('output.weight', [width, vocab], output)
   for (let i = 0; i < layers; i++) {
     const prefix = 'blk.' + i + '.'
     for (const norm of ['attn_norm', 'ffn_norm']) expect(prefix + norm + '.weight', [width])
@@ -129,4 +149,5 @@ export function validate({ meta, tensors }, variant) {
     expect(prefix + 'ffn_down.weight', [hidden, width], matrix)
   }
   if (count !== tensors.size) throw Error('Unexpected tensor in checkpoint')
+  return config
 }

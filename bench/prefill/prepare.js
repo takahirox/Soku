@@ -9,5 +9,5 @@ export function select(name) {
 }
 
 export function prepare(gpu, tensors, status) {
-  return original(gpu, tensors, status, layout)
+  return original(gpu, tensors, status, { q4: layout })
 }

@@ -18,12 +18,19 @@ function monitor(report) {
     const { vendor, architecture, device, description, isFallbackAdapter } = this.info
     const gpu = await request.apply(this, args)
     const submissions = new Int32Array(new SharedArrayBuffer(4))
+    const requested = new BigUint64Array(new SharedArrayBuffer(8))
+    const createBuffer = gpu.createBuffer.bind(gpu)
+    gpu.createBuffer = descriptor => {
+      const buffer = createBuffer(descriptor)
+      Atomics.add(requested, 0, BigInt(descriptor.size))
+      return buffer
+    }
     const submit = gpu.queue.submit.bind(gpu.queue)
     gpu.queue.submit = (...args) => {
       Atomics.add(submissions, 0, 1)
       return submit(...args)
     }
-    report({ vendor, architecture, device, description, isFallbackAdapter, submissions, reads })
+    report({ vendor, architecture, device, description, isFallbackAdapter, submissions, reads, requested })
     return gpu
   }
 }
@@ -35,7 +42,9 @@ const count = () => ({
   reads: devices[0] ? Atomics.load(devices[0].reads, 0) : 0,
 })
 export function backend() {
-  return devices.map(({ submissions, reads, ...info }) => ({ ...info, submissions: Atomics.load(submissions, 0) }))
+  return devices.map(({ submissions, reads, requested, ...info }) => ({
+    ...info, submissions: Atomics.load(submissions, 0), requestedBytes: Number(Atomics.load(requested, 0)),
+  }))
 }
 
 let libraryMs
@@ -45,11 +54,11 @@ async function importLocal(path) {
   libraryMs = now() - start
   return library
 }
-const gguf = () => fetch('/model.gguf')
-async function soku() {
-  const { generate, load } = await importLocal('/soku.js')
-  const model = await load(navigator.gpu, async () => new Uint8Array(await (await gguf()).arrayBuffer()),
-    undefined, { expectedVariant: 'q4_0' })
+const gguf = () => document.querySelector('input').files[0]
+async function soku(config) {
+  const { generate, load } = await importLocal(config.previous ? '/previous.js' : '/soku.js')
+  const model = await load(navigator.gpu, async () => new Uint8Array(await gguf().arrayBuffer()),
+    undefined, config)
   return {
     info: model.info,
     async run(prompt, budget, emit, visible) {
@@ -89,7 +98,7 @@ async function wllama(config) {
     { logger: { debug: log, log, warn: log, error: log } })
   const settings = { n_ctx: 512, n_batch: 512, n_parallel: 1, n_gpu_layers: 99, warmup: false,
     log_level: 2, cache_type_k: 'f16', cache_type_v: 'f16', ...config }
-  await engine.loadModel([await (await gguf()).blob()], settings)
+  await engine.loadModel([gguf()], settings)
   const { n_ctx, n_layer, n_batch } = engine.getLoadedContextInfo()
   const complete = (prompt, budget, extra) => engine.createCompletion({
     prompt: chat(prompt), max_tokens: budget, temperature: 0, repeat_penalty: 1, cache_prompt: false,
@@ -131,9 +140,8 @@ async function wllama(config) {
   }
 }
 
-async function webllm() {
+async function webllm({ model_id }) {
   const { CreateMLCEngine } = await importLocal('/webllm.js')
-  const model_id = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC'
   const options = { context_window_size: 512, temperature: 0, top_p: 0.00001, repetition_penalty: 1 }
   const engine = await CreateMLCEngine(model_id, { appConfig: { model_list: [{
     model_id, model: location.origin + '/mlc/resolve/local/', model_lib: location.origin + '/webllm.wasm',
@@ -167,7 +175,7 @@ async function webllm() {
   }
 }
 
-async function transformers({ dtype }) {
+async function transformers({ dtype, streamWeights }) {
   const { env, TextStreamer, AutoTokenizer, AutoModelForCausalLM } = await importLocal('/transformers.js')
   env.allowLocalModels = true
   env.allowRemoteModels = false
@@ -178,7 +186,10 @@ async function transformers({ dtype }) {
   ort.wasm.wasmPaths = location.origin + '/'
   ort.wasm.numThreads = 1
   const tokenizer = await AutoTokenizer.from_pretrained('onnx')
-  const model = await AutoModelForCausalLM.from_pretrained('onnx', { dtype, device: 'webgpu' })
+  // Request the library's streaming reader for the >2 GiB external file.
+  const model = await AutoModelForCausalLM.from_pretrained('onnx', {
+    dtype, device: 'webgpu', progress_callback: streamWeights ? () => {} : undefined,
+  })
   return {
     info: { transformers: env.version, ort: ort.versions.web, provider: 'webgpu', dtype },
     async run(prompt, budget, emit, visible) {
@@ -209,7 +220,8 @@ export async function init(name, config) {
   const start = now()
   adapter = await ({ soku, wllama, webllm, transformers })[name](config)
   const readyMs = now() - start
-  return { readyMs, libraryMs, loadMs: readyMs - libraryMs, info: adapter.info }
+  const startupBufferBytes = backend().reduce((sum, device) => sum + device.requestedBytes, 0)
+  return { startupBufferBytes, readyMs, libraryMs, loadMs: readyMs - libraryMs, info: adapter.info }
 }
 
 export async function trial({ prompt, budget }) {

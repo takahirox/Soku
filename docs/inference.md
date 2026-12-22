@@ -11,14 +11,33 @@ Node and the installed native module. The browser build is self-contained.
 The loader checks the entire file against [the allowed hashes](../src/artifacts.js)
 before interpreting the little-endian GGUF v3 directory. It checks alignment
 (default 32 bytes), byte ranges, overlaps, block divisibility, metadata and all
-291 tensor names, dimensions and formats. The two inspected files have a
-32,768-token training context, 24 blocks, 14 query heads and 2 KV heads of
-64 channels each. The vocabulary has 151,936 entries and 151,387 BPE merges.
+tensor names, dimensions and formats. All four files have 151,936 vocabulary
+entries and 151,387 BPE merges, the same GPT-2 byte alphabet, Qwen2
+pre-tokenization, token types, special IDs and chat template. Each has two
+KV heads. The application caps context at 512 even though GGUF declares
+8,192 positions for FP16 and 32,768 for Q4_0.
 
 | Official file | File bytes | SHA-256 |
 | --- | ---: | --- |
 | qwen2.5-0.5b-instruct-q4_0.gguf | 428730208 | `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed` |
+| qwen2.5-1.5b-instruct-q4_0.gguf | 1066227232 | `dcd819ff094852c38faba6873d8ff0c9d51eadb2844539e52042ae5d647bbfdb` |
+| qwen2.5-3b-instruct-q4_0.gguf | 1997879712 | `670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a` |
 | qwen2.5-0.5b-instruct-fp16.gguf | 1266425696 | `8e0ae26000627ed62de0e78e41860af70094558b9d2913385c842a6aa06cf3fc` |
+
+| Size | Tensors | Layers | Width | FFN | Query heads × channels | KV width | Q4 file output |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 0.5B | 291 | 24 | 896 | 4864 | 14 × 64 | 128 | Q8_0 |
+| 1.5B | 339 | 28 | 1536 | 8960 | 12 × 128 | 256 | Q6_K |
+| 3B | 435 | 36 | 2048 | 11008 | 16 × 128 | 256 | Q6_K |
+
+All GGUFs store separate embedding and output tensors. The two larger
+files have 197 and 253 Q4_0 matrices respectively, one Q6_K output and
+141 and 181 F32 vectors. The [model configuration](../src/gguf.js)
+sets every shape in the shared graph. RoPE rotates half a head per group.
+Attention scales by the inverse square root of the channel count, maps
+7, 6 or 8 query heads to each KV head and requires 64 or 128 lanes.
+
+### Default 0.5B checkpoints
 
 Matrix dimensions below are GGUF order, with contiguous input channels
 first. Block tensors have the prefix `blk.0.` through `blk.23.`.
@@ -51,7 +70,7 @@ one M4 Max was measured. Other signatures retain the original path.
 The shared loader reports `weightLayout` as `split` or `gguf`. It copies
 each Q4 shard's codes and raw scale bits into two planes before upload.
 Eight lanes now read a 64-channel slice with one packed word per lane.
-The Q8 head and F16/F32 tensors retain their GGUF bytes. Downloads,
+The Q8 and Q6_K heads and F16/F32 tensors retain their GGUF bytes. Downloads,
 verification, manual inputs and browser cache entries still use GGUF.
 
 ## Single-token FFN
@@ -60,14 +79,14 @@ For either Q4 layout, the shared graph uses one `ffn.swiglu` dispatch
 per layer during serial prefill and decode. Each group handles eight
 rows, sharing input loads across the gate and up projections. It writes
 one FP32 activation vector directly for the down projection. Default
-greedy decode uses 249 dispatches in one submission per prediction.
+0.5B greedy decode uses 249 dispatches in one submission per prediction.
 
 Fusion requires the existing compute limits and at least 4 KiB of
 workgroup storage. The kernel uses 64 invocations, four storage
-bindings and 608 groups. It adds no adapter identity requirements.
-The graph prepares all 24 bindings before execution. If optional setup
+bindings and FFN width / 8 groups. It adds no adapter identity requirements.
+The graph prepares all layer bindings before execution. If optional setup
 fails on a healthy device or the limits are insufficient, the graph uses
-the original projections and SwiGLU (297 dispatches per greedy prediction).
+the original projections and SwiGLU (297 dispatches per 0.5B greedy prediction).
 Device loss and execution errors propagate. FP16 and batched prefill
 keep their separate projections. See [FFN measurements and limits](fusion.md).
 
@@ -89,6 +108,17 @@ Unknown fallback status and fallback adapters also use scalar. Device
 loss and execution errors propagate. Selection is independent of Q4
 layout, vendor, prefill and sampling. Only one M4 Max was measured.
 See [the Q8 controls, evidence and limitations](q8.md).
+
+## Q6_K output projection
+
+The larger checkpoints use the shared one-workgroup-per-row matrix-vector
+path. The Q8 byte kernel cannot read Q6_K. Each 210-byte block encodes
+256 weights with 128 bytes of low nibbles, 64 bytes of high bits, 16 signed
+sub-block scales and one trailing half scale. The shader reconstructs
+each six-bit value, subtracts 32 and applies both scales in f32. There is
+no weight conversion or reduced precision cache. The largest 3B output
+shard is 52.5 MiB. The Q4 layout selection, FFN fusion, batched prefill
+and greedy selection still apply.
 
 ## Browser loading
 
@@ -123,7 +153,7 @@ creation still follows validation in both runtimes. See the
    selected by operation and shape. There is no CPU model fallback.
 3. The embedding initializes the residual. Each block applies RMSNorm
    (epsilon 1e-6), biased Q/K/V projections and split-half RoPE (base
-   1,000,000). Seven query heads share each KV head. Each head attends
+   1,000,000). Groups of query heads share each KV head. Each head attends
    through the current position with scaled, max-shifted softmax. Output
    projection adds to the residual. A second RMSNorm feeds a SwiGLU gate
    and up projection, then a down projection with residual addition.
@@ -178,8 +208,8 @@ after dispatch propagate. No stochastic RNG step runs on the GPU.
 - One sequence, 512 tokens including template and generation. Input is
   capped at 8192 UTF-8 bytes before BPE. No history or tool templates.
   A new prompt overwrites cache entries from zero before reading them.
-  Each layer reserves two 512 × 128 f32 buffers, totaling 12 MiB across
-  the model. Stop takes effect between submissions, with up to eight
+  Each layer reserves two 512 × KV width f32 buffers, totaling 12, 28 or
+  36 MiB across the model. Stop takes effect between submissions, with up to eight
   serial prefill steps or one 32-token chunk queued at once.
 - Matrices split at 32,768 rows, so each binding is at most 56 MiB.
   Soku checks compute and buffer limits and reports setup or device errors.

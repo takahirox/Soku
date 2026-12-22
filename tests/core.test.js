@@ -35,6 +35,8 @@ test('GGUF honors alignment, relative offsets and block size', () => {
   const model = parseGGUF(fixture({ start: 64 }))
   const tensor = model.tensors.get('a')
   assert.equal(tensor.length, 36)
+  assert.equal(parseGGUF(fixture({ type: 14, width: 256 })).tensors.get('a').length, 420)
+  assert.throws(() => parseGGUF(fixture({ type: 14, width: 128 })), /dimensions/)
   assert.equal(tensor.data[0], 42)
   assert.throws(() => validate(model, 'q4_0'), /general.architecture/)
 })

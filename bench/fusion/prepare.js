@@ -50,7 +50,7 @@ export async function prepare(gpu, tensors, status) {
     const model = await original(gpu, tensors, message => {
       if (message === 'Compiling WebGPU kernels') compiled = performance.now()
       status(message)
-    }, layout === 'split' ? split : null, undefined, fusion)
+    }, { q4: layout === 'split' ? split : null, fusion })
     stats.setupMs = performance.now() - compiled
     check(up !== fused && count === (fused || arm === 'failure' ? layers : 0), 'Unexpected fusion setup')
     if (arm === 'failure') check(!gpu.pipelines.has((layout === 'split' ? split : gguf).fused(width)), 'Rollback failed')

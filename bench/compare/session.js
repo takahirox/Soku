@@ -5,9 +5,9 @@ import { basename, extname } from 'node:path'
 import { chromium } from 'playwright-core'
 import { build } from 'esbuild'
 
-export async function withChrome(files, run) {
+export async function withChrome(files, run, previous) {
   const { outputFiles } = await build({
-    entryPoints: { browser: 'bench/compare/browser.js', soku: 'src/model.js' }, outdir: 'artifacts',
+    entryPoints: { browser: 'bench/compare/browser.js', soku: 'src/model.js', ...(previous && { previous }) }, outdir: 'artifacts',
     bundle: true, format: 'esm', write: false,
   })
   const server = createServer((req, res) => {
@@ -41,7 +41,7 @@ export async function withChrome(files, run) {
 }
 
 // Keep each engine in an isolated context. Only the scheduled page runs.
-export async function openEngine(browser, origin, name, config) {
+export async function openEngine(browser, origin, name, config, ggufPath) {
   const result = { name, observations: [], inferenceRequests: 0 }
   const page = await browser.newPage({ serviceWorkers: 'block' })
   let inference = false
@@ -63,7 +63,20 @@ export async function openEngine(browser, origin, name, config) {
       result.inferenceRequests++
       ws.close()
     })
+    page.on('requestfailed', request => {
+      const url = new URL(request.url())
+      if (url.origin === origin && url.protocol === 'http:')
+        (result.failedRequests ??= []).push({ path: url.pathname, error: request.failure()?.errorText })
+    })
     await page.goto(origin)
+    if (name === 'wllama' || name === 'soku') {
+      await page.evaluate(() => {
+        const input = document.createElement('input')
+        input.type = 'file'
+        document.body.append(input)
+      })
+      await page.setInputFiles('input', ggufPath)
+    }
     const setup = await evaluate(async ({ name, config }) => {
       window.bench = await import('/browser.js')
       return window.bench.init(name, config)
@@ -78,7 +91,10 @@ export async function openEngine(browser, origin, name, config) {
       try {
         const observation = await evaluate(input => window.bench.trial(input), fixture)
         result.observations.push({ workload, sequence, warmup, ...observation })
-      } catch (error) { fail(error) }
+      } catch (error) {
+        fail(error)
+        result.failedTrial = { workload, sequence, warmup }
+      }
     },
     async finish() {
       try {

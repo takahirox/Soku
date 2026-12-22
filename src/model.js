@@ -108,20 +108,20 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   const variant = Object.keys(hashes).find(k => hashes[k] === sha256)
   if (expectedVariant && expectedVariant !== variant)
     throw new IntegrityError(`SHA-256 mismatch for the official ${expectedVariant.toUpperCase()} model.`)
-  if (!variant) throw new IntegrityError('SHA-256 mismatch. Select the official Qwen2.5-0.5B-Instruct Q4_0 or FP16 GGUF.')
+  if (!variant) throw new IntegrityError('SHA-256 mismatch. Select a supported official Qwen2.5-Instruct GGUF.')
   await onVerified?.(bytes)
   status('Reading GGUF and tokenizer')
   const parsed = parseGGUF(bytes)
-  validate(parsed, variant)
+  const config = validate(parsed, variant)
   const tokens = tokenizer(parsed.meta)
   status('Initializing WebGPU')
   const gpu = await connect(api)
   try {
-    const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status)
+    const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config })
     const formats = {}
     for (const { format } of parsed.tensors.values()) formats[format] = (formats[format] ?? 0) + 1
     const info = {
-      variant, sha256, formats, context, adapter: gpu.info, weightBytes, weightLayout,
+      variant, sha256, config, formats, context, adapter: gpu.info, weightBytes, weightLayout,
       gpuBufferBytes: gpu.bytes, loadMs: performance.now() - start,
     }
     return { gpu, forward, prefill, greedy, tokens, info }

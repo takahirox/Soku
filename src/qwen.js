@@ -1,4 +1,4 @@
-import { layers, width, hidden, kv, vocab, context } from './gguf.js'
+import { models, vocab, context } from './gguf.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
 import { outputKernels } from './q8.js'
 import { supportsCompute, SetupError } from './gpu.js'
@@ -7,7 +7,7 @@ import * as wgsl from './kernels.js'
 
 // Even the largest FP16 shard fits in 56 MiB. Shards also keep each
 // one-workgroup-per-row dispatch within WebGPU's 65535 group limit.
-const rowsPerShard = 32768
+export const rowsPerShard = 32768
 
 // The one-row graph already binds larger weights, uses five storage
 // bindings and dispatches more groups. Fusion needs 4 KiB for two reductions.
@@ -23,7 +23,11 @@ export async function setupFusion(gpu, format, build) {
   }
 }
 
-export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8, fusion = true) {
+export async function prepare(gpu, tensors, status, options = {}) {
+  const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
+  const { layers, width, hidden, kv, heads, headSize } = config
+  if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
+  const { rotate, attention } = wgsl.attentionKernels(config)
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -111,8 +115,8 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8,
       project(body, prefix + 'attn_q', norm, q, 'bias')
       project(body, prefix + 'attn_k', norm, k, 'bias')
       project(body, prefix + 'attn_v', norm, v, 'bias')
-      body.push(gpu.kernel('rope', wgsl.rotate, [step, q, k, v, keys, values], 14))
-      body.push(gpu.kernel('attention', wgsl.attention, [step, q, keys, values, attn], 14))
+      body.push(gpu.kernel('rope', rotate, [step, q, k, v, keys, values], heads))
+      body.push(gpu.kernel('attention', attention, [step, q, keys, values, attn], heads))
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
       if (!batch && fused) body.push(fused[i])
@@ -234,15 +238,15 @@ export async function prepare(gpu, tensors, status, q4 = selectQ4(gpu.info), q8,
     }
   }
   return { forward, greedy, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf',
-    prefill: supportsBatch(table.format, device.limits) ? prefill : undefined }
+    prefill: supportsBatch(table.format, device.limits, config) ? prefill : undefined }
 }
 
 export const chunkRows = 32
 const validToken = id => Number.isInteger(id) && id >= 0 && id < vocab
-export function supportsBatch(format, limits) {
+export function supportsBatch(format, limits, { hidden, headSize } = models.q4_0) {
   // The serial graph already checked all shared weights and KV buffers.
   // Its dispatch limit also covers the 32 rows in Y and hidden / 8 in X.
   const largest = chunkRows * hidden * 4
-  return format === 'q4_0' && supportsCompute(limits) && limits.maxComputeWorkgroupStorageSize >= tileRows * 2048 &&
+  return format === 'q4_0' && supportsCompute(limits, headSize) && limits.maxComputeWorkgroupStorageSize >= tileRows * 2048 &&
     limits.maxStorageBufferBindingSize >= largest && limits.maxBufferSize >= largest
 }

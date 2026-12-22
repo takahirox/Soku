@@ -78,6 +78,28 @@ const uniform = gpu.buffer('step', 8, null, GPUBufferUsage.UNIFORM | GPUBufferUs
 const position = t => device.queue.writeBuffer(uniform, 0, new Uint32Array([0, t]))
 
 async function projections() {
+  // Independent Q6_K encoder, with alternating half-word alignment and
+  // negative block/sub-block scales. Cover every code and plane.
+  const packed = new DataView(new ArrayBuffer(2 * 210))
+  const expected = vector(512, i => {
+    const base = Math.floor(i / 256) * 210
+    const scale = base ? -1 / 128 : 1 / 64
+    packed.setFloat16(base + 208, scale, true)
+    const sub = Math.floor(i / 16) * 8 - 128
+    packed.setInt8(base + 192 + Math.floor(i % 256 / 16), sub)
+    const code = (i * 11 + Math.floor(i / 32)) % 64
+    const half = Math.floor(i % 256 / 128)
+    const plane = Math.floor(i % 128 / 32)
+    const low = base + half * 64 + (plane % 2) * 32 + i % 32
+    const high = base + 128 + half * 32 + i % 32
+    packed.setUint8(low, packed.getUint8(low) | ((code & 15) << (plane >= 2 ? 4 : 0)))
+    packed.setUint8(high, packed.getUint8(high) | ((code >> 4) << (plane * 2)))
+    return scale * sub * (code - 32)
+  })
+  const expanded = output(512)
+  await compare('q6_k unpack', [
+    kernel(wgsl.embedding('q6_k', 512), [uniform, input(packed), expanded], 8),
+  ], expanded, expected, 0)
   const x = vector(64, i => Math.sin(i * 0.8)), xb = input(x), y = output(64)
   for (const format of ['q4_0', 'q8_0', 'f16']) {
     const w = matrix(format, 7)
