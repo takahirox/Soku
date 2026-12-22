@@ -150,6 +150,9 @@ function renderScaling(records) {
     '',
     '## Short-prompt decode',
     '',
+    'See [both runs and the scaling conclusion](scaling.md#what-changed-with-model-size) and the',
+    '[matched 0.5B regression check](scaling.md#matched-05b-regression-control).',
+    '',
     'Observed ID delivery after the first prediction, in tokens/s. Each row uses 42 input and 17 generated IDs.',
     '',
     '| Model | Soku | WebLLM | Transformers.js | wllama |',
@@ -216,8 +219,9 @@ function renderScaling(records) {
         ({ libraryMs, loadMs, readyMs, startupBufferBytes })))
       const format = name === 'transformers' ? 'ONNX ' + (loads[0].initialError ? config.fallback : config.dtype) : formats[name]
       const bytes = startup.startupBufferBytes
+      const requested = bytes && bytes.min === bytes.max ? bytes.median.toLocaleString('en-US') : range(bytes)
       lines.push(row([names[name], software[name], format, revision(name), fixed(sizes[name] / 2 ** 20),
-        range(startup.libraryMs), range(startup.loadMs), range(startup.readyMs), bytes ? range(bytes) : 'N/A']))
+        range(startup.libraryMs), range(startup.loadMs), range(startup.readyMs), requested]))
     }
     lines.push('', '### Warm generation', '',
       '| IDs | Engine | First ID ms | First text ms | ID decode tok/s | Decode vs Soku | Total ms | Total speed |',

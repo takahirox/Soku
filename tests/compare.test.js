@@ -165,3 +165,35 @@ test('Series 3 requires the declared prompt, sampled ID times and balanced model
   assert.throws(() => render([{ protocol: settings }]))
   assert.throws(() => render({ protocol: settings }), /complete set/)
 })
+
+test('Series 3 ratios use measured ID intervals and matching models, never failed runs', () => {
+  const records = read('2026-12-22T06-17-11.165Z.json')
+  const table = render(records)
+  assert.deepEqual(records.map(r => r.protocol.size), ['0.5', '1.5', '3'])
+  const medianRate = engine => {
+    const rates = engine.loads.flatMap(load => load.observations
+      .filter(o => !o.warmup && o.workload === 'short')
+      .map(o => 16000 / (o.idMs.at(-1) - o.idMs[0]))).sort((a, b) => a - b)
+    assert.equal(rates.length, 8)
+    return (rates[3] + rates[4]) / 2
+  }
+  const base = medianRate(records[0].engines[0])
+  for (const { protocol, engines: [soku, wllama, webllm] } of records) {
+    const rate = medianRate(soku)
+    assert.ok(table.includes(protocol.size + 'B ' + (rate / medianRate(webllm)).toFixed(2) + '×'))
+    assert.equal(wllama.summary.short.decode, null)
+    if (protocol.size === '0.5') continue
+    const rows = table.split('\n').filter(line => line.startsWith('| ' + protocol.size + 'B | 42 → 17 |'))
+    assert.equal(rows[0].split(' | ')[5], (rate / base).toFixed(2) + '×')
+    assert.ok(!rows[3].includes('×'))
+  }
+  const [, medium, large] = records
+  assert.equal(medium.engines[3].loads[0].info.dtype, 'q4f16')
+  assert.match(medium.engines[3].loads[0].initialError, /bad_alloc/)
+  assert.ok(large.engines[3].summary.unsupported)
+  const changed = structuredClone(records)
+  changed[1].system.revision = 'f'.repeat(40)
+  assert.throws(() => render(changed), /one revision/)
+  large.engines[3].loads[0] = {}
+  assert.throws(() => render(records))
+})

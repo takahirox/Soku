@@ -1,0 +1,593 @@
+{
+  "revision": "6d7f09d175130279e44f5d1e8e58700422656869",
+  "browser": "159.0.8154.113",
+  "oracle": "llama.cpp bb4caa754",
+  "fixture": {
+    "prompt": "Count from 1 to 20, separated by commas.",
+    "promptIds": [
+      151644,
+      8948,
+      198,
+      2610,
+      525,
+      1207,
+      16948,
+      11,
+      3465,
+      553,
+      54364,
+      14817,
+      13,
+      1446,
+      525,
+      264,
+      10950,
+      17847,
+      13,
+      151645,
+      198,
+      151644,
+      872,
+      198,
+      2507,
+      504,
+      220,
+      16,
+      311,
+      220,
+      17,
+      15,
+      11,
+      18663,
+      553,
+      76602,
+      13,
+      151645,
+      198,
+      151644,
+      77091,
+      198
+    ],
+    "budget": 17
+  },
+  "dawn": {
+    "info": {
+      "variant": "3b",
+      "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+      "config": {
+        "layers": 36,
+        "width": 2048,
+        "hidden": 11008,
+        "heads": 16,
+        "headSize": 128,
+        "kvHeads": 2,
+        "kv": 256,
+        "output": "q6_k"
+      },
+      "formats": {
+        "q6_k": 1,
+        "q4_0": 253,
+        "f32": 181
+      },
+      "context": 512,
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "apple-m4-max",
+        "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+        "fallback": false,
+        "maxBindingBytes": 134217728
+      },
+      "weightBytes": 1991923712,
+      "weightLayout": "split",
+      "gpuBufferBytes": 2030966792,
+      "loadMs": 1833.7200410000005
+    },
+    "decisions": [
+      {
+        "id": 16,
+        "margin": 12.8585,
+        "greedy": 16,
+        "rms": 0.19148646807363895,
+        "max": 0.9112119674682617,
+        "batchDelta": 0.00003337860107421875,
+        "oracleDelta": 0.9111733436584473,
+        "fp32Max": 0.00009679794311523438,
+        "directWithinBounds": true
+      },
+      {
+        "id": 11,
+        "margin": 15.9247,
+        "greedy": 11,
+        "rms": 0.14739808027997714,
+        "max": 0.7376611232757568,
+        "batchDelta": 0.000034809112548828125,
+        "oracleDelta": 0.7376985549926758,
+        "fp32Max": 0.00011014938354492188,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 2.91444,
+        "greedy": 220,
+        "rms": 0.17732776283327795,
+        "max": 0.8537330627441406,
+        "batchDelta": 0.000026702880859375,
+        "oracleDelta": 0.8537373542785645,
+        "fp32Max": 0.0001220703125,
+        "directWithinBounds": true
+      },
+      {
+        "id": 17,
+        "margin": 14.4288,
+        "greedy": 17,
+        "rms": 0.9937922664130815,
+        "max": 5.157753944396973,
+        "batchDelta": 0.000034332275390625,
+        "oracleDelta": 5.157978057861328,
+        "fp32Max": 0.0002899169921875,
+        "directWithinBounds": false
+      },
+      {
+        "id": 11,
+        "margin": 29.2952,
+        "greedy": 11,
+        "rms": 0.16250662427790086,
+        "max": 0.8330317735671997,
+        "batchDelta": 0.000026702880859375,
+        "oracleDelta": 0.8330432176589966,
+        "fp32Max": 0.00008749961853027344,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 28.1875,
+        "greedy": 220,
+        "rms": 0.1950685846884537,
+        "max": 0.9492263793945312,
+        "batchDelta": 0.0000286102294921875,
+        "oracleDelta": 0.9492120742797852,
+        "fp32Max": 0.0001125335693359375,
+        "directWithinBounds": true
+      },
+      {
+        "id": 18,
+        "margin": 15.2656,
+        "greedy": 18,
+        "rms": 0.7198819774397707,
+        "max": 3.3738112449645996,
+        "batchDelta": 0.00004100799560546875,
+        "oracleDelta": 3.3739233016967773,
+        "fp32Max": 0.0001780390739440918,
+        "directWithinBounds": false
+      },
+      {
+        "id": 11,
+        "margin": 30.5265,
+        "greedy": 11,
+        "rms": 0.1445297371311232,
+        "max": 0.7449359893798828,
+        "batchDelta": 0.000025093555450439453,
+        "oracleDelta": 0.7449541091918945,
+        "fp32Max": 0.00008678436279296875,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 30.526,
+        "greedy": 220,
+        "rms": 0.18203417597580848,
+        "max": 0.9976286888122559,
+        "batchDelta": 0.000037789344787597656,
+        "oracleDelta": 0.9976253509521484,
+        "fp32Max": 0.00010323524475097656,
+        "directWithinBounds": true
+      },
+      {
+        "id": 19,
+        "margin": 23.4075,
+        "greedy": 19,
+        "rms": 0.17030919546223053,
+        "max": 0.7936496734619141,
+        "batchDelta": 0.000026226043701171875,
+        "oracleDelta": 0.7936961650848389,
+        "fp32Max": 0.0000743865966796875,
+        "directWithinBounds": true
+      },
+      {
+        "id": 11,
+        "margin": 33.5097,
+        "greedy": 11,
+        "rms": 0.14936479279651965,
+        "max": 0.6987118721008301,
+        "batchDelta": 0.00002384185791015625,
+        "oracleDelta": 0.6987147331237793,
+        "fp32Max": 0.00012922286987304688,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 32.6975,
+        "greedy": 220,
+        "rms": 0.14050997325988168,
+        "max": 0.7600324153900146,
+        "batchDelta": 0.000025510787963867188,
+        "oracleDelta": 0.7600057125091553,
+        "fp32Max": 0.00008821487426757812,
+        "directWithinBounds": true
+      },
+      {
+        "id": 20,
+        "margin": 25.462,
+        "greedy": 20,
+        "rms": 0.12602552496499875,
+        "max": 0.6036548614501953,
+        "batchDelta": 0.000021457672119140625,
+        "oracleDelta": 0.603663444519043,
+        "fp32Max": 0.00007486343383789062,
+        "directWithinBounds": true
+      },
+      {
+        "id": 11,
+        "margin": 32.0998,
+        "greedy": 11,
+        "rms": 0.1489562223485204,
+        "max": 0.6711102724075317,
+        "batchDelta": 0.0000209808349609375,
+        "oracleDelta": 0.6711190938949585,
+        "fp32Max": 0.0000730752944946289,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 31.089,
+        "greedy": 220,
+        "rms": 0.156342618967236,
+        "max": 0.7324667572975159,
+        "batchDelta": 0.00003361701965332031,
+        "oracleDelta": 0.7324762940406799,
+        "fp32Max": 0.00010466575622558594,
+        "directWithinBounds": true
+      },
+      {
+        "id": 21,
+        "margin": 21.0408,
+        "greedy": 21,
+        "rms": 0.12378014869817042,
+        "max": 0.5996873378753662,
+        "batchDelta": 0.0000247955322265625,
+        "oracleDelta": 0.5996479988098145,
+        "fp32Max": 0.00007581710815429688,
+        "directWithinBounds": true
+      }
+    ],
+    "first": {
+      "text": "1, 2, 3, 4, 5, 6",
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21
+      ],
+      "dispatches": {
+        "gather.q4_0": 10,
+        "rms": 1240,
+        "matmul.q4_0": 504,
+        "rope": 612,
+        "attention": 612,
+        "swiglu": 72,
+        "matvec.q6_k": 80,
+        "greedy.tiles": 16,
+        "greedy.final": 16,
+        "embedding.q4_0": 15,
+        "matvec.q4_0": 2700,
+        "ffn.swiglu": 540
+      }
+    },
+    "stopped": {
+      "text": "1, ",
+      "ids": [
+        16,
+        11,
+        220
+      ],
+      "dispatches": {
+        "gather.q4_0": 10,
+        "rms": 291,
+        "matmul.q4_0": 504,
+        "rope": 144,
+        "attention": 144,
+        "swiglu": 72,
+        "matvec.q6_k": 15,
+        "greedy.tiles": 3,
+        "greedy.final": 3,
+        "embedding.q4_0": 2,
+        "matvec.q4_0": 360,
+        "ffn.swiglu": 72
+      }
+    },
+    "reset": true
+  },
+  "chrome": {
+    "info": {
+      "variant": "3b",
+      "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+      "config": {
+        "layers": 36,
+        "width": 2048,
+        "hidden": 11008,
+        "heads": 16,
+        "headSize": 128,
+        "kvHeads": 2,
+        "kv": 256,
+        "output": "q6_k"
+      },
+      "formats": {
+        "q6_k": 1,
+        "q4_0": 253,
+        "f32": 181
+      },
+      "context": 512,
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "",
+        "description": "",
+        "fallback": false,
+        "maxBindingBytes": 134217728
+      },
+      "weightBytes": 1991923712,
+      "weightLayout": "split",
+      "gpuBufferBytes": 2030966792,
+      "loadMs": 3112.9450001716614
+    },
+    "decisions": [
+      {
+        "id": 16,
+        "margin": 12.8585,
+        "greedy": 16,
+        "rms": 0.19148646807363895,
+        "max": 0.9112119674682617,
+        "batchDelta": 0.00003337860107421875,
+        "oracleDelta": 0.9111733436584473,
+        "fp32Max": 0.00009679794311523438,
+        "directWithinBounds": true
+      },
+      {
+        "id": 11,
+        "margin": 15.9247,
+        "greedy": 11,
+        "rms": 0.14739808027997714,
+        "max": 0.7376611232757568,
+        "batchDelta": 0.000034809112548828125,
+        "oracleDelta": 0.7376985549926758,
+        "fp32Max": 0.00011014938354492188,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 2.91444,
+        "greedy": 220,
+        "rms": 0.17732776283327795,
+        "max": 0.8537330627441406,
+        "batchDelta": 0.000026702880859375,
+        "oracleDelta": 0.8537373542785645,
+        "fp32Max": 0.0001220703125,
+        "directWithinBounds": true
+      },
+      {
+        "id": 17,
+        "margin": 14.4288,
+        "greedy": 17,
+        "rms": 0.9937922664130815,
+        "max": 5.157753944396973,
+        "batchDelta": 0.000034332275390625,
+        "oracleDelta": 5.157978057861328,
+        "fp32Max": 0.0002899169921875,
+        "directWithinBounds": false
+      },
+      {
+        "id": 11,
+        "margin": 29.2952,
+        "greedy": 11,
+        "rms": 0.16250662427790086,
+        "max": 0.8330317735671997,
+        "batchDelta": 0.000026702880859375,
+        "oracleDelta": 0.8330432176589966,
+        "fp32Max": 0.00008749961853027344,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 28.1875,
+        "greedy": 220,
+        "rms": 0.1950685846884537,
+        "max": 0.9492263793945312,
+        "batchDelta": 0.0000286102294921875,
+        "oracleDelta": 0.9492120742797852,
+        "fp32Max": 0.0001125335693359375,
+        "directWithinBounds": true
+      },
+      {
+        "id": 18,
+        "margin": 15.2656,
+        "greedy": 18,
+        "rms": 0.7198819774397707,
+        "max": 3.3738112449645996,
+        "batchDelta": 0.00004100799560546875,
+        "oracleDelta": 3.3739233016967773,
+        "fp32Max": 0.0001780390739440918,
+        "directWithinBounds": false
+      },
+      {
+        "id": 11,
+        "margin": 30.5265,
+        "greedy": 11,
+        "rms": 0.1445297371311232,
+        "max": 0.7449359893798828,
+        "batchDelta": 0.000025093555450439453,
+        "oracleDelta": 0.7449541091918945,
+        "fp32Max": 0.00008678436279296875,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 30.526,
+        "greedy": 220,
+        "rms": 0.18203417597580848,
+        "max": 0.9976286888122559,
+        "batchDelta": 0.000037789344787597656,
+        "oracleDelta": 0.9976253509521484,
+        "fp32Max": 0.00010323524475097656,
+        "directWithinBounds": true
+      },
+      {
+        "id": 19,
+        "margin": 23.4075,
+        "greedy": 19,
+        "rms": 0.17030919546223053,
+        "max": 0.7936496734619141,
+        "batchDelta": 0.000026226043701171875,
+        "oracleDelta": 0.7936961650848389,
+        "fp32Max": 0.0000743865966796875,
+        "directWithinBounds": true
+      },
+      {
+        "id": 11,
+        "margin": 33.5097,
+        "greedy": 11,
+        "rms": 0.14936479279651965,
+        "max": 0.6987118721008301,
+        "batchDelta": 0.00002384185791015625,
+        "oracleDelta": 0.6987147331237793,
+        "fp32Max": 0.00012922286987304688,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 32.6975,
+        "greedy": 220,
+        "rms": 0.14050997325988168,
+        "max": 0.7600324153900146,
+        "batchDelta": 0.000025510787963867188,
+        "oracleDelta": 0.7600057125091553,
+        "fp32Max": 0.00008821487426757812,
+        "directWithinBounds": true
+      },
+      {
+        "id": 20,
+        "margin": 25.462,
+        "greedy": 20,
+        "rms": 0.12602552496499875,
+        "max": 0.6036548614501953,
+        "batchDelta": 0.000021457672119140625,
+        "oracleDelta": 0.603663444519043,
+        "fp32Max": 0.00007486343383789062,
+        "directWithinBounds": true
+      },
+      {
+        "id": 11,
+        "margin": 32.0998,
+        "greedy": 11,
+        "rms": 0.1489562223485204,
+        "max": 0.6711102724075317,
+        "batchDelta": 0.0000209808349609375,
+        "oracleDelta": 0.6711190938949585,
+        "fp32Max": 0.0000730752944946289,
+        "directWithinBounds": true
+      },
+      {
+        "id": 220,
+        "margin": 31.089,
+        "greedy": 220,
+        "rms": 0.156342618967236,
+        "max": 0.7324667572975159,
+        "batchDelta": 0.00003361701965332031,
+        "oracleDelta": 0.7324762940406799,
+        "fp32Max": 0.00010466575622558594,
+        "directWithinBounds": true
+      },
+      {
+        "id": 21,
+        "margin": 21.0408,
+        "greedy": 21,
+        "rms": 0.12378014869817042,
+        "max": 0.5996873378753662,
+        "batchDelta": 0.0000247955322265625,
+        "oracleDelta": 0.5996479988098145,
+        "fp32Max": 0.00007581710815429688,
+        "directWithinBounds": true
+      }
+    ],
+    "first": {
+      "text": "1, 2, 3, 4, 5, 6",
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21
+      ],
+      "dispatches": {
+        "gather.q4_0": 10,
+        "rms": 1240,
+        "matmul.q4_0": 504,
+        "rope": 612,
+        "attention": 612,
+        "swiglu": 72,
+        "matvec.q6_k": 80,
+        "greedy.tiles": 16,
+        "greedy.final": 16,
+        "embedding.q4_0": 15,
+        "matvec.q4_0": 2700,
+        "ffn.swiglu": 540
+      }
+    },
+    "stopped": {
+      "text": "1, ",
+      "ids": [
+        16,
+        11,
+        220
+      ],
+      "dispatches": {
+        "gather.q4_0": 10,
+        "rms": 291,
+        "matmul.q4_0": 504,
+        "rope": 144,
+        "attention": 144,
+        "swiglu": 72,
+        "matvec.q6_k": 15,
+        "greedy.tiles": 3,
+        "greedy.final": 3,
+        "embedding.q4_0": 2,
+        "matvec.q4_0": 360,
+        "ffn.swiglu": 72
+      }
+    },
+    "reset": true
+  }
+}
