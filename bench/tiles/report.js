@@ -73,3 +73,4 @@ for (const file of process.argv.slice(2)) {
   }
   console.log()
 }
+console.log('[Back to the production decision](prefill.md#decision)')
