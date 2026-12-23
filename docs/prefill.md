@@ -57,8 +57,13 @@ activation bindings exceed device limits, or dimensions do not support
 use serial. A device unable to run serial cannot load the model.
 
 When `shader-f16` is available, production uses the [per-shape schedule](mixed.md#screening-results)
-with FP16 workgroup tiles and FP32 dot products. Activation storage remains
-FP32. Inspect `batchPlan.shapes` for the effective geometry of each projection.
+with FP16 workgroup tiles and FP32 dot products. On fused 3B prefill,
+[direct FP16 stores](precision.md) halve the normalized and activated
+slabs without conversion dispatches. Check `batchPlan.precision.norm`
+and `batchPlan.precision.gate` for those stores. When `precision` is
+absent the graph keeps FP32 slabs. A failed direct setup first retries
+the fused mixed plan with FP32 storage on a healthy device.
+Inspect `batchPlan.shapes` for the effective geometry of each projection.
 When `batchPlan.qkv` is true, three groups of channels share a dispatch.
 When `batchPlan.ffn` is `swiglu`, gate and up share one input panel and
 only the final activation reaches storage. Insufficient binding limits

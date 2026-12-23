@@ -8,7 +8,8 @@ const row = (...cells) => console.log('| ' + cells.join(' | ') + ' |')
 const fixed = n => n.toFixed(1)
 const range = ({ median, min, max }) => fixed(median) + ' [' + fixed(min) + '–' + fixed(max) + ']'
 const cases = { long: '225 → 17', near: '480 → 17', short: '42 → 17', extended: '42 → 49' }
-const combined = process.argv[2] === '--combined'
+const precision = process.argv[2] === '--precision'
+const combined = precision || process.argv[2] === '--combined'
 const attention = process.argv[2] === '--attention'
 const mixed = combined || attention || process.argv[2] === '--mixed'
 if (attention) {
@@ -17,7 +18,8 @@ if (attention) {
   console.log('See the [protocol and decision](attention.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes cover attention.\n')
 } else if (mixed) {
   process.argv.splice(2, 1)
-  if (combined) console.log('# Batched projection fusion measurements for #38\n\nSee the [protocol and decision](combined.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Dashes indicate absent operators.\n')
+  if (precision) console.log('# Prefill precision measurements for #42\n\nSee the [protocol and decision](precision.md). Warm medians [min–max] in ms. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile.\n')
+  else if (combined) console.log('# Batched projection fusion measurements for #38\n\nSee the [protocol and decision](combined.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Dashes indicate absent operators.\n')
   else {
     console.log('# Q4 projection measurements for #35\n')
     console.log('See the [protocol and decision](mixed.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Each heading links the raw evidence.\n')
@@ -58,7 +60,11 @@ for (const file of process.argv.slice(2)) {
     assert.equal(record.batchPlan.chunk, 64)
     assert.equal(Boolean(record.batchPlan.half), configs[record.arm].shaderF16)
     const plan = arms[record.arm] ?? options.expected
-    if (attention) {
+    if (precision) {
+      assert.deepEqual(record.batchPlan.precision, plan.precision)
+      assert.ok(!record.dispatches.convert)
+    }
+    if (attention || precision) {
       const layers = configs[record.arm].config.layers
       const decode = fixtures[record.workload].budget - 1
       assert.equal(record.batchPlan.attention, plan.attention)
@@ -76,7 +82,7 @@ for (const file of process.argv.slice(2)) {
     }
   }
   const id = basename(file)
-  console.log('## [' + id.slice(0, -5) + '](evidence/' + (attention ? 'attention/' : combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
+  console.log('## [' + id.slice(0, -5) + '](evidence/' + (precision ? 'precision/' : attention ? 'attention/' : combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
   console.log('Revision `' + system.revision + '` · ' + n + ' rounds · ' + runtime + '\n')
   row('IDs', 'Arm', 'Prefill', 'First ID', 'Wins', 'Decode', 'Total', 'Submissions / dispatches to first ID')
   row('---', '---', '---:', '---:', '---:', '---:', '---:', '---:')
@@ -106,7 +112,7 @@ for (const file of process.argv.slice(2)) {
       typeof shared === 'number' ? shared : Math.max(...Object.values(shared)),
       fixed(c.readyMs), fixed(c.setupMs), fixed(first.batchSetupMs), fixed(first.ttftMs), range(c.stop))
   }
-  if (options.stopSchedule) {
+  if (options.stopSchedule && arms.P === null) {
     const { stopSchedule } = options
     const { A, P } = configs
     assert.equal(stopSchedule.length, 24)
@@ -127,9 +133,9 @@ for (const file of process.argv.slice(2)) {
   }
   if (!attention || file !== process.argv.at(-1)) console.log()
   if (attention) continue
-  const labels = { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
+  const labels = precision ? { rms: 'RMSNorm', 'batch.qkv': 'QKV', 'batch.swiglu': 'Gate/up/SwiGLU', ffn_down: 'FFN down' } : { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
     attn_output: 'Attention output', ffn_gate: 'FFN gate', ...(mixed && { ffn_up: 'FFN up' }), ffn_down: 'FFN down' }
-  if (combined) Object.assign(labels, { swiglu: 'SwiGLU', 'batch.qkv': 'QKV', 'batch.joint': 'Gate/up', 'batch.swiglu': 'Gate/up/SwiGLU' })
+  if (combined && !precision) Object.assign(labels, { swiglu: 'SwiGLU', 'batch.qkv': 'QKV', 'batch.joint': 'Gate/up', 'batch.swiglu': 'Gate/up/SwiGLU' })
   row('Arm', 'Timer', ...Object.values(labels))
   row('---', '---', ...Object.keys(labels).map(() => '---:'))
   for (const arm of names) {

@@ -76,11 +76,13 @@ ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<f32>;'
   }
 }`
 
-export const rms = `
+function normalize(half) {
+  const value = 'x[base+i] * factor * w[i]'
+  return `${half ? 'enable f16;' : ''}
 ${reduce}
 @group(0) @binding(0) var<storage, read> x: array<f32>;
 @group(0) @binding(1) var<storage, read> w: array<f32>;
-@group(0) @binding(2) var<storage, read_write> y: array<f32>;
+@group(0) @binding(2) var<storage, read_write> y: array<${half ? 'f16' : 'f32'}>;
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
   let n = arrayLength(&w);
@@ -88,8 +90,12 @@ ${reduce}
   var acc = 0.0;
   for (var i = lane; i < n; i += 64u) { acc += x[base+i] * x[base+i]; }
   let factor = inverseSqrt(sum64(lane, acc) / f32(n) + 1e-6);
-  for (var i = lane; i < n; i += 64u) { y[base+i] = x[base+i] * factor * w[i]; }
+  for (var i = lane; i < n; i += 64u) { y[base+i] = ${half ? `f16(clamp(${value}, -65504.0, 65504.0))` : value}; }
 }`
+}
+
+export const rms = normalize(false)
+export const rmsHalf = normalize(true)
 
 export const swiglu = `
 @group(0) @binding(0) var<storage, read_write> gate: array<f32>;

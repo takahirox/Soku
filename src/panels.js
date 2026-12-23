@@ -13,6 +13,9 @@ export function storage({ rows, channels, depth }, half) {
 export function supported(plan, { width, hidden, kv }, limits, features) {
   if (plan.tile !== 16 || plan.capacity !== 64 || (plan.reuse && !plan.half) ||
       (plan.half && !features?.has('shader-f16'))) return false
+  const precision = plan.precision
+  if (precision && (!plan.half || plan.reuse || !plan.qkv || plan.ffn !== 'swiglu' ||
+      (precision.products && !['qkv', 'ffn', 'down', 'all'].includes(precision.products)))) return false
   return projections.every(name => {
     const shape = plan.shapes[name]
     if (!shape) return false

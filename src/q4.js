@@ -37,11 +37,11 @@ fn ${fn}(b: u32, word: u32) -> Terms {
     matvec: (n, mode) => projection(n, mode, unpack, 1),
     matmul: (n, mode, rows = tileRows) => rows === tileRows ?
       projection(n, mode, unpack, rows) : blocked(n, mode, unpack, rows),
-    panel: (n, mode, shape, half, packedInput) => blocked(n, mode, half ?
+    panel: (n, mode, shape, half, packedInput, products) => blocked(n, mode, half ?
       `enable f16;\nstruct Terms { lo: vec4h, hi: vec4h }${weights('w', 1, 'terms', true)}` : unpack,
-      shape.rows, shape.channels, shape.depth, shape.interleave, half, packedInput),
+      shape.rows, shape.channels, shape.depth, shape.interleave, half, packedInput, { products }),
     // Keep each original shard bound so decode and prefill use the same bytes.
-    combined(n, mode, shape, half, kv) {
+    combined(n, mode, shape, half, kv, precision = {}) {
       const type = half ? 'vec4h' : 'vec4f'
       const header = (half ? 'enable f16;\n' : '') + `struct Terms { lo: ${type}, hi: ${type} }`
       const read = mode === 'qkv' ?
@@ -52,7 +52,10 @@ fn terms(b: u32, word: u32) -> Terms {
   return value(b - ${(n + kv) * n / 32}u, word);
 }` : weights('w', 1, 'terms', half) + weights('up', 3, 'upTerms', half)
       return blocked(n, mode, header + read, shape.rows, shape.channels, shape.depth,
-        shape.interleave, half, false, kv)
+        shape.interleave, half, precision.norm, {
+          kv, narrow: mode === 'swiglu' && precision.gate,
+          products: precision.products === 'all' || precision.products === (mode === 'qkv' ? 'qkv' : 'ffn'),
+        })
     },
     gather: (n, first, count) => gather(n, first, count, unpack),
   }
@@ -179,11 +182,14 @@ var<workgroup> high: array<vec4f, ${64 * slots}>;
 // Advance by complete Q4 blocks. Consecutive lanes either read consecutive
 // packed words across a panel or the same word from consecutive channels.
 // Preserve the K reduction order even when staging several blocks together.
-function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false, kv) {
+function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false,
+    { kv, narrow, products } = {}) {
+  if (!half && (packed || products || narrow)) throw Error('Mixed panels require shader-f16')
   const pair = mode === 'joint' || mode === 'swiglu'
   const grouped = mode === 'qkv'
   const inputs = ['a', 'c', 'd', 'e']
-  const dot = (i, prefix) => `vec4f(${inputs.map(v => `dot(v${i}, ${prefix}${v})`).join(', ')})`
+  const product = products ? 'halfDot' : 'dot'
+  const dot = (i, prefix) => `vec4f(${inputs.map(v => `${product}(v${i}, ${prefix}${v})`).join(', ')})`
   function store(i) {
     if (grouped) return `
     if (col < ${n / 4}u) {
@@ -196,8 +202,11 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
       values[row${i} * ${kv / 4}u + c] = sum${i} + vb[c];
     }`
     const dst = `let dst${i} = row${i} * (groups.x * ${cols}u) + col;`
-    if (mode === 'swiglu') return `${dst}
-    y[dst${i}] = sum${i} / (1.0 + exp(-sum${i})) * other${i};`
+    if (mode === 'swiglu') {
+      const value = `sum${i} / (1.0 + exp(-sum${i})) * other${i}`
+      return `${dst}
+    y[dst${i}] = ${narrow ? `vec4h(clamp(${value}, vec4f(-65504), vec4f(65504)))` : value};`
+    }
     return `${dst}
     y[dst${i}] ${mode === 'add' ? '+=' : '='} sum${i}${mode === 'bias' ? ' + bias[col]' : ''};
     ${pair ? `second[dst${i}] = other${i};` : ''}`
@@ -206,11 +215,11 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
   const each = fn => Array.from({ length: rows / stride }, (_, i) => fn(i)).join('\n')
   const type = half ? 'vec4h' : 'vec4f'
   const src = `x[(token + j / ${vectors}u) * ${n / 4}u + b * 8u + j % ${vectors}u]`
-  const widen = v => half ? `vec4f(${v})` : v
+  const widen = v => half && !products ? `vec4f(${v})` : v
   return `
 ${unpack}
 @group(0) @binding(0) var<storage, read> x: array<${packed ? 'vec4h' : 'vec4f'}>;
-@group(0) @binding(2) var<storage, read_write> y: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> y: array<${narrow ? 'vec4h' : 'vec4f'}>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<vec4f>;' : ''}
 ${grouped ? `
 @group(0) @binding(5) var<storage, read_write> keys: array<vec4f>;
@@ -220,6 +229,17 @@ ${grouped ? `
 @group(0) @binding(9) var<uniform> vb: array<vec4f, ${kv / 4}>;` : ''}
 ${mode === 'joint' ? '@group(0) @binding(4) var<storage, read_write> second: array<vec4f>;' : ''}
 ${pair ? `var<workgroup> upWeights: array<${type}, ${channels * vectors}>;` : ''}
+${products ? `
+fn halfDot(a: vec4h, w: vec4h) -> f32 {
+  // A finite half times a magnitude <= 1 cannot overflow. Recover
+  // the entire vector in FP32 before an unsafe multiply can execute.
+  if (any((abs(a) > vec4h(1)) & (abs(w) > vec4h(1)))) {
+    return dot(vec4f(a), vec4f(w));
+  }
+  let bits = bitcast<vec2u>(a * w);
+  let p = vec4f(unpack2x16float(bits.x), unpack2x16float(bits.y));
+  return (p.x + p.y) + (p.z + p.w);
+}` : ''}
 var<workgroup> inputs: array<${type}, ${rows * vectors}>;
 var<workgroup> weights: array<${type}, ${channels * vectors}>;
 @compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,
