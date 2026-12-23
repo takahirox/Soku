@@ -35,3 +35,19 @@ enable f16;
   let j = id.y * ${n / 4}u + id.x;
   y[j] = vec4h(clamp(x[j], vec4f(-65504), vec4f(65504)));
 }`
+
+// Selected jointly with half staging. The FP32 control uses the original
+// blocked schedule on every shape (docs/mixed.md).
+export function tuned(width, half = true) {
+  const small = width === 896
+  const base = geometry()
+  const narrow = geometry(16, 16, 64)
+  const gate = small ? base : geometry(32, 32, 32)
+  return {
+    tile: 16, capacity: 64, half, reuse: false,
+    shapes: {
+      attn_q: narrow, attn_k: narrow, attn_v: narrow, attn_output: small ? base : narrow,
+      ffn_gate: gate, ffn_up: gate, ffn_down: width === 1536 ? geometry(16, 16, 128) : narrow,
+    },
+  }
+}

@@ -122,7 +122,7 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed, expected }) {
   if (screen) {
     const current = await open(api, read, variant, arms.B)
     try {
@@ -158,7 +158,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, screen
     const decodeMs = (budget - 1) * 1000 / result.decodeTokensPerSecond
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
-    const plan = arms[arm]
+    const plan = arms[arm] ?? expected
     if (mixed) {
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')

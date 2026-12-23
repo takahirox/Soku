@@ -1,4 +1,6 @@
-import { geometry, projections } from '../../src/panels.js'
+import { geometry, projections, tuned } from '../../src/panels.js'
+import { models } from '../../src/gguf.js'
+import { variantFor } from '../../src/artifacts.js'
 
 export const candidates = {
   base: geometry(), pair: geometry(16, 32, 64), narrow: geometry(16, 16, 64),
@@ -15,9 +17,6 @@ export function plan(half, choices = {}, reuse = false) {
 
 // Hold geometry fixed across C and D to isolate the effect of precision.
 export function finalists(size) {
-  const choices = { attn_q: 'narrow', attn_k: 'narrow', attn_v: 'narrow', ffn_down: 'narrow' }
-  if (size !== '0.5') Object.assign(choices, {
-    attn_output: 'narrow', ffn_gate: 'square', ffn_up: 'square', ffn_down: size === '1.5' ? 'deep' : 'narrow',
-  })
-  return { A, B: plan(true), C: plan(false, choices), D: plan(true, choices), R: plan(true, {}, true) }
+  const { width } = models[variantFor(size)]
+  return { A, B: plan(true), C: tuned(width, false), D: tuned(width), R: plan(true, {}, true) }
 }

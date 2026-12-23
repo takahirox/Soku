@@ -48,7 +48,7 @@ for (const file of process.argv.slice(2)) {
     metrics('soku', record, { series: 3, fixtures })
     assert.equal(record.batchPlan.chunk, 64)
     assert.equal(Boolean(record.batchPlan.half), configs[record.arm].shaderF16)
-    const plan = arms[record.arm]
+    const plan = arms[record.arm] ?? options.expected
     if (plan) assert.deepEqual(record.batchPlan.shapes, plan.shapes)
   }
   const id = basename(file)

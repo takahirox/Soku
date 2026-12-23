@@ -55,7 +55,8 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
     const screen = mixed && mode === 'screen'
-    const options = { variant, fixtures, arms, schedule, mixed, screen }
+    const expected = mixed && mode === 'production' ? finalists(size).D : undefined
+    const options = { variant, fixtures, arms, schedule, mixed, screen, expected }
     async function save(runtime, data) {
       const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')

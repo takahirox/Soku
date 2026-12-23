@@ -13,9 +13,10 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 async function exercise({ variant, fixture, steps, plans, longIds, extras }, native) {
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
-  const open = prefillPlan => load(native?.api ?? navigator.gpu, () => read('/model.gguf'), undefined,
+  const api = native?.api ?? navigator.gpu
+  const open = (prefillPlan, source = api) => load(source, () => read('/model.gguf'), undefined,
     { expectedVariant: variant, prefillPlan })
-  const model = await open(plans && !extras ? { tile: 4, capacity: 32 } : undefined)
+  const model = await open(plans && !extras ? { tile: 4, capacity: 32 } : { tile: 16, capacity: 64 })
   function check(ok, message) { if (!ok) throw Error(message) }
   try {
     const { info, gpu, forward, prefill } = model
@@ -113,7 +114,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
       }
       return results
     }
-    const trials = []
+    const trials = [], recoveries = []
     if (plans) {
       function compare(a, b) {
         check(a.length === 151936 && a.length === b.length, 'Incomplete comparison')
@@ -133,7 +134,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
         references.push({ initial, next })
       }
       for (const prefillPlan of plans) {
-        const candidate = await open(prefillPlan)
+        const production = prefillPlan.arm === 'D'
+        const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
           let prediction = await prefill(promptIds)
@@ -173,10 +175,35 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
             gpu.submit = submit
             check(compare(await prefill(promptIds), fresh) === 0, 'Reset mismatch')
           }
-          trials.push({ effective, errors, boundaries, quality: extras && await quality(candidate, half) })
+          trials.push({ arm: prefillPlan.arm, effective, production, errors, boundaries, quality: extras && await quality(candidate, half) })
         } finally { candidate.gpu.close() }
       }
-      const retry = await open(plans.at(-1))
+      async function verifyRecovery(candidate, reason) {
+        let prediction = await candidate.prefill(promptIds)
+        const { batchPlan, batchFallback } = candidate.gpu
+        check(batchFallback?.includes(reason) && batchPlan.tile === (extras ? 16 : 4) &&
+          batchPlan.capacity === (extras ? 64 : 32) && !batchPlan.shapes, 'Expected baseline recovery')
+        const errors = []
+        for (const [i, [id]] of steps.entries()) {
+          errors.push({ ...verifyStep(prediction, i), baselineDelta: compare(prediction, batchLogits[i]) })
+          if (i + 1 < steps.length) prediction = await candidate.forward(id, promptIds.length + i, true)
+        }
+        recoveries.push({ batchPlan, batchFallback, errors })
+      }
+      if (extras) {
+        const masked = await open(undefined, {
+          async requestAdapter(options) {
+            const adapter = await api.requestAdapter(options)
+            return { info: adapter.info, features: new Set(), requestDevice(descriptor) {
+              check(!descriptor.requiredFeatures, 'Requested unavailable feature')
+              return adapter.requestDevice(descriptor)
+            } }
+          },
+        })
+        try { await verifyRecovery(masked, 'Unsupported') }
+        finally { masked.gpu.close() }
+      }
+      const retry = await open(extras ? undefined : plans.at(-1))
       try {
         const original = retry.gpu.kernel.bind(retry.gpu)
         let inject = true
@@ -187,9 +214,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
           }
           return original(...args)
         }
-        compare(await retry.prefill(promptIds), batchLogits[0])
-        check(retry.gpu.batchFallback?.includes('Injected') && retry.gpu.batchPlan.tile === (extras ? 16 : 4) &&
-          retry.gpu.batchPlan.capacity === (extras ? 64 : 32) && !retry.gpu.batchPlan.shapes, 'Expected baseline recovery')
+        await verifyRecovery(retry, 'Injected')
       } finally { retry.gpu.close() }
     }
     async function stream(stop) {
@@ -214,7 +239,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
     const reset = await stream(false)
     check(first.text === '1, 2, 3, 4, 5, 6' && stopped.text === '1, ' &&
       JSON.stringify(first) === JSON.stringify(reset), 'Stream or reset mismatch')
-    return { info, decisions, trials, first, stopped, reset: true }
+    return { info, decisions, trials, recoveries, first, stopped, reset: true }
   } finally { model.gpu.close() }
 }
 
@@ -232,7 +257,7 @@ if (args[0] === '--tiles') {
 }
 const selected = args.length ? args : sizes
 for (const size of selected) {
-  if (mixed) plans = Object.values(finalists(size))
+  if (mixed) plans = Object.entries(finalists(size)).map(([arm, plan]) => ({ arm, ...plan }))
   const variant = variantFor(size)
   const fixture = scalingProtocol(size).fixtures.short
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])

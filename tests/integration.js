@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { filename, hashes } from '../src/artifacts.js'
 import { modelURL, modelSize } from '../web/checkpoint.js'
+import { tuned } from '../src/panels.js'
 import { selectQ4 } from '../src/q4.js'
 import { chat } from '../src/tokenizer.js'
 import { openDemo, withDemo } from './smoke.js'
@@ -69,8 +70,13 @@ function native(variant, prompt, ...options) {
 
 const tagCases = ['toolCall', 'repeatedTags']
 function checkBatch(metrics) {
-  assert.deepEqual(metrics.batchPlan, { tile: 16, capacity: 64, chunk: 64 })
-  assert.equal(metrics.batchFallback, undefined)
+  if (metrics.adapter.shaderF16) {
+    assert.deepEqual(metrics.batchPlan, { ...tuned(896), chunk: 64 })
+    assert.equal(metrics.batchFallback, undefined)
+  } else {
+    assert.deepEqual(metrics.batchPlan, { tile: 16, capacity: 64, chunk: 64 })
+    assert.equal(metrics.batchFallback, 'Unsupported projection plan')
+  }
   const chunks = Math.ceil(metrics.promptTokens / 64)
   assert.equal(metrics.prefill, 'batch')
   assert.equal(metrics.prefillSubmissions, chunks)

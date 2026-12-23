@@ -32,7 +32,7 @@ export async function connect(api, half = false) {
   const description = {
     vendor: info.vendor, architecture: info.architecture, device: info.device,
     description: info.description, fallback: info.isFallbackAdapter,
-    maxBindingBytes: limits.maxStorageBufferBindingSize,
+    maxBindingBytes: limits.maxStorageBufferBindingSize, shaderF16: Boolean(device.features?.has('shader-f16')),
   }
   return new Backend(device, description)
 }
