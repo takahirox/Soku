@@ -10,11 +10,20 @@ export class SetupError extends Error {}
 export class BatchSetupError extends SetupError {}
 
 // The backend owns the device and its allocations for exactly one model.
-export async function connect(api) {
+export async function connect(api, half = false) {
   const adapter = await api?.requestAdapter({ powerPreference: 'high-performance' })
   if (!adapter) throw Error('No WebGPU adapter. Check GPU drivers and use a WebGPU browser on localhost.')
   const info = adapter.info ?? {}
-  const device = await adapter.requestDevice({ label: 'Soku' })
+  const requestHalf = half && adapter.features?.has('shader-f16')
+  let device
+  try {
+    device = await adapter.requestDevice(requestHalf ?
+      { label: 'Soku', requiredFeatures: ['shader-f16'] } : { label: 'Soku' })
+  } catch (error) {
+    // A failed request can consume the adapter.
+    if (!requestHalf) throw error
+    return connect(api)
+  }
   const limits = device.limits
   if (!supportsCompute(limits)) {
     device.destroy()

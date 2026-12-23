@@ -1,17 +1,21 @@
 import { load, generate } from '../../src/model.js'
+import { projections as names, storage } from '../../src/panels.js'
+import { gguf, split } from '../../src/q4.js'
+import { candidates } from '../mixed/plans.js'
 import { tileStorage } from '../../src/qwen.js'
 
 function check(ok, message) {
   if (!ok) throw Error(message)
 }
 
-// Enable optional timestamps solely in the experiment. Every arm uses the
-// same device descriptor and only isolated passes actually write timestamps.
+// Request timestamps uniformly. Only isolated passes write them.
 async function open(api, read, variant, plan) {
   const adapter = await api.requestAdapter({ powerPreference: 'high-performance' })
   const requiredFeatures = adapter.features.has('timestamp-query') ? ['timestamp-query'] : []
   const instrumented = { requestAdapter: () => ({
-    info: adapter.info, requestDevice: options => adapter.requestDevice({ ...options, requiredFeatures }),
+    info: adapter.info, features: adapter.features, requestDevice: options => adapter.requestDevice({
+      ...options, requiredFeatures: [...requiredFeatures, ...(options.requiredFeatures ?? [])],
+    }),
   }) }
   const start = performance.now()
   let setup
@@ -27,13 +31,13 @@ async function open(api, read, variant, plan) {
   gpu.kernel = (label, code, bindings, groups) => {
     const run = kernel(label, code, bindings, groups)
     if (label === 'matmul.q4_0' && bindings[1].label.startsWith('blk.0.'))
-      projections[bindings[1].label.split('.')[2]] = run
+      projections[bindings[1].label.split('.')[2]] = { run, bindings }
     return run
   }
-  return { model, projections, info: { ...info, readyMs: ready - start, setupMs: ready - setup } }
+  return { model, projections, info: { ...info, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
 }
 
-async function isolate({ model: { gpu }, projections }) {
+async function isolate({ model: { gpu, info }, projections }, screen = false) {
   const { device, batchPlan: { tile } } = gpu
   const timestamps = device.features.has('timestamp-query')
   const querySet = timestamps && device.createQuerySet({ type: 'timestamp', count: 2 })
@@ -41,7 +45,7 @@ async function isolate({ model: { gpu }, projections }) {
   const stage = timestamps && gpu.staging(16)
   const repeats = 16
   const samples = {}
-  for (const name of ['attn_q', 'attn_k', 'attn_output', 'ffn_gate', 'ffn_down']) {
+  async function measure(label, run, rows) {
     const times = []
     for (let i = 0; i < 8; i++) {
       await device.queue.onSubmittedWorkDone()
@@ -50,7 +54,7 @@ async function isolate({ model: { gpu }, projections }) {
       const pass = encoder.beginComputePass(timestamps ? {
         timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 },
       } : {})
-      for (let j = 0; j < repeats; j++) projections[name](pass, 32 / tile)
+      for (let j = 0; j < repeats; j++) run(pass, 32 / rows)
       pass.end()
       if (timestamps) {
         encoder.resolveQuerySet(querySet, 0, 2, resolve, 0)
@@ -69,7 +73,26 @@ async function isolate({ model: { gpu }, projections }) {
       check(elapsed > 0, 'Invalid projection timing')
       times.push(elapsed / repeats)
     }
-    samples[name] = { warmup: times.shift(), times, ...stats(times) }
+    samples[label] = { warmup: times.shift(), times, ...stats(times) }
+  }
+  for (const name of names) {
+    const { run, bindings } = projections[name]
+    if (!screen) {
+      await measure(name, run, gpu.batchPlan.shapes?.[name].rows ?? tile)
+      continue
+    }
+    const { width, hidden } = info.config
+    const n = name === 'ffn_down' ? hidden : width
+    const m = bindings[2].size / (4 * gpu.batchPlan.capacity)
+    const mode = bindings.length === 4 ? 'bias' : name === 'attn_output' || name === 'ffn_down' ? 'add' : 'write'
+    const layout = info.weightLayout === 'split' ? split : gguf
+    for (const [key, shape] of Object.entries(candidates)) for (const half of [false, true]) {
+      if (storage(shape, half) > device.limits.maxComputeWorkgroupStorageSize ||
+          (half && !device.features.has('shader-f16'))) continue
+      const code = layout.panel(n, mode, shape, half)
+      const kernel = gpu.kernel('screen', code, bindings, m / shape.channels)
+      await measure([name, key, half ? 'half' : 'full'].join('/'), kernel, shape.rows)
+    }
   }
   return { timer: timestamps ? 'timestamp-query' : 'host', repeats, rows: 32, samples }
 }
@@ -99,14 +122,36 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed }) {
+  if (screen) {
+    const current = await open(api, read, variant, arms.B)
+    try {
+      await current.model.prefill(fixtures.long.promptIds)
+      check(current.model.gpu.batchPlan.half, 'Expected mixed graph for screen')
+      return { info: current.info, candidates, operators: await isolate(current, true) }
+    } finally { current.model.gpu.close() }
+  }
   const records = [], models = {}, configs = {}, answers = {}, summary = {}
   const names = Object.keys(arms)
   async function trial(arm, workload, round) {
     const { model } = models[arm]
     const { prompt, promptIds, budget } = fixtures[workload]
+    if (mixed) model.gpu.trace = { copies: [], maps: [] }
+    const streamed = [], idMs = [], textMs = []
+    let text = '', throughFirstId, readsThroughFirstId
     const start = performance.now()
-    const result = await generate(model, { prompt, maxNewTokens: budget }, () => {})
+    const result = await generate(model, { prompt, maxNewTokens: budget }, mixed ? (piece, id) => {
+      if (id != null) {
+        streamed.push(id)
+        idMs.push(performance.now() - start)
+        throughFirstId ??= model.gpu.submissions
+        readsThroughFirstId ??= model.gpu.trace.maps.length
+      }
+      if (piece) {
+        text += piece
+        textMs.push(performance.now() - start)
+      }
+    } : () => {})
     const totalMs = performance.now() - start
     const { ids, dispatches, batchPlan, batchFallback, prefillFallback, prefillMs, ttftMs,
       prefillSubmissions, prefillDispatches, submissions, gpuBufferBytes } = result
@@ -114,14 +159,22 @@ export async function run(api, read, { variant, fixtures, arms, schedule }) {
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
     const plan = arms[arm]
+    if (mixed) {
+      check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
+        batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
+    }
     check(!batchFallback && !prefillFallback && batchPlan &&
       (!plan || (batchPlan.tile === plan.tile && batchPlan.chunk === plan.capacity)) &&
       prefillSubmissions === Math.ceil(promptIds.length / batchPlan.chunk) &&
       dispatches['matmul.q4_0'] === prefillSubmissions * model.info.config.layers * 7 &&
       dispatches['greedy.final'] === budget, 'Unexpected path ' + JSON.stringify(result.batchPlan))
-    records.push({ arm, workload, round, ids, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
+    const events = mixed && { text, streamed, idMs, textMs, throughFirstId, readsThroughFirstId,
+      promptIds: result.promptIds, reads: model.gpu.trace.maps.length, reason: result.reason,
+      nativeDecode: result.decodeTokensPerSecond, greedyDispatches: dispatches['greedy.final'], prefill: result.prefill }
+    records.push({ arm, workload, round, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
       decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches: { ...dispatches }, gpuBufferBytes,
-      workgroupBytes: tileStorage(batchPlan.tile), batchSetupMs: round === 'first' ? model.gpu.batchSetupMs : 0 })
+      workgroupBytes: batchPlan.shapes ? Object.fromEntries(Object.entries(batchPlan.shapes)
+        .map(([key, shape]) => [key, storage(shape, batchPlan.half)])) : tileStorage(batchPlan.tile), batchSetupMs: round === 'first' ? model.gpu.batchSetupMs : 0 })
   }
   try {
     for (const arm of names) {

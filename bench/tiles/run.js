@@ -5,17 +5,21 @@ import { parseArgs } from 'node:util'
 import { filename, sizes, variantFor } from '../../src/artifacts.js'
 import { api } from '../../src/native.js'
 import { withChrome } from '../compare/session.js'
-import { scalingProtocol } from '../compare/protocol.js'
+import { A as production, finalists, plan } from '../mixed/plans.js'
+import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag } } = parseArgs({ options: {
-  mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
+const { values: { mode, model, tile, chunk, tag, mixed } } = parseArgs({ options: {
+  mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 assert.ok(['screen', 'final', 'production'].includes(mode) && /^[-a-z0-9]+$/.test(tag))
 const A = { tile: 4, capacity: 32 }
 const sets = {}
-if (mode === 'screen') {
+if (mixed) {
+  sets['mixed-' + mode] = mode === 'production' ? { A: production, P: null } :
+    mode === 'screen' ? { B: plan(true) } : finalists
+} else if (mode === 'screen') {
   sets.tiles = { A }
   sets.chunks = { A }
   for (const tile of [8, 16, 32]) sets.tiles['B' + tile] = { ...A, tile }
@@ -43,15 +47,19 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
   const fixtures = { long, near, short, extended }
   for (const [name, arms] of Object.entries(sets)) {
     const names = Object.keys(arms)
-    const schedule = Array.from({ length: mode === 'screen' ? names.length : 8 }, (_, i) => {
+    const rounds = mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
+    const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
       const order = [...names.slice(offset), ...names.slice(0, offset)]
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
-    const options = { variant, fixtures, arms, schedule }
+    const screen = mixed && mode === 'screen'
+    const options = { variant, fixtures, arms, schedule, mixed, screen }
     async function save(runtime, data) {
       const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')
+      if (screen) return console.log(path)
+      if (mixed) for (const record of data.records) metrics('soku', record, { series: 3, fixtures })
       console.log(path, 'median TTFT (225,480,42,42 extended)')
       for (const arm of names)
         console.log(arm, ...Object.values(data.summary[arm]).map(s => s.ttftMs.median.toFixed(2)))
@@ -71,7 +79,7 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
       await save('chrome', chrome)
     }, 'bench/tiles/workload.js')
     const dawn = await run(api, () => readFile(file), options)
-    assert.deepEqual(dawn.records.map(r => r.ids), chrome.records.map(r => r.ids))
+    if (!screen) assert.deepEqual(dawn.records.map(r => r.ids), chrome.records.map(r => r.ids))
     await save('dawn', dawn)
   }
 }

@@ -9,7 +9,9 @@
 
 int main(int argc, char **argv) {
     const bool tokenize_only = argc == 4 && std::string(argv[3]) == "--tokenize-only";
-    const bool fp32 = argc == 5 && std::string(argv[3]) == "--fp32-logits";
+    const bool fp32 = (argc == 5 || argc == 6) && std::string(argv[3]) == "--fp32-logits";
+    const int steps = fp32 && argc == 6 ? std::stoi(argv[5]) : 16;
+    if (steps < 1 || steps > 16) return 1;
     const bool save = fp32 || (argc == 5 && std::string(argv[3]) == "--logits");
     if (argc != 3 && !tokenize_only && !save) return 1;
     std::ofstream output;
@@ -32,7 +34,7 @@ int main(int argc, char **argv) {
     std::cout.write(text, len);
     std::vector<llama_token> ids(512);
     int count = llama_tokenize(vocab, text, len, ids.data(), ids.size(), false, true);
-    if (count <= 0 || count > 496) return 4;
+    if (count <= 0 || count > 512 - steps) return 4;
     std::cout << "IDS";
     for (int i = 0; i < count; i++) std::cout << ' ' << ids[i];
     std::cout << '\n';
@@ -49,7 +51,7 @@ int main(int argc, char **argv) {
     }
     auto *ctx = llama_init_from_model(model, options);
     if (!ctx) return 5;
-    for (int step = 0; step < 16; step++) {
+    for (int step = 0; step < steps; step++) {
         // Re-evaluate the entire prefix without reusing any previous KV.
         llama_memory_clear(llama_get_memory(ctx), true);
         auto batch = llama_batch_get_one(ids.data(), count);

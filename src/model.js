@@ -117,7 +117,7 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   const config = validate(parsed, variant)
   const tokens = tokenizer(parsed.meta)
   status('Initializing WebGPU')
-  const gpu = await connect(api)
+  const gpu = await connect(api, variant !== 'fp16' && prefillPlan?.shapes && prefillPlan.half)
   try {
     const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config, prefillPlan })
     const formats = {}
