@@ -9,11 +9,13 @@ import { A as production, finalists, plan } from '../mixed/plans.js'
 import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed: projection, rope } } = parseArgs({ options: {
+const { values: { mode, model, tile, chunk, tag, mixed: projection, rope, 'chrome-screen': chromeScreen } } = parseArgs({ options: {
+  'chrome-screen': { type: 'string' },
   rope: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 assert.ok(['screen', 'final', 'production'].includes(mode) && /^[-a-z0-9]+$/.test(tag))
+assert.ok(!chromeScreen || (rope && model !== 'all'), '--chrome-screen requires --rope and a single --model')
 const A = { tile: 4, capacity: 32 }
 const sets = {}
 const mixed = projection || rope
@@ -73,7 +75,7 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
         console.log(arm, ...Object.values(data.summary[arm]).map(s => s.ttftMs.median.toFixed(2)))
     }
     let chrome
-    await withChrome(new Map(), async (browser, origin) => {
+    if (!chromeScreen) await withChrome(new Map(), async (browser, origin) => {
       system.chrome = browser.version()
       const page = await browser.newPage()
       await page.goto(origin)
@@ -87,7 +89,16 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
       await save('chrome', chrome)
     }, 'bench/tiles/workload.js')
     const dawn = await run(api, () => readFile(file), options)
-    if (!screen) assert.deepEqual(dawn.records.map(r => r.ids), chrome.records.map(r => r.ids))
+    if (chromeScreen) {
+      // A standalone native run can still check all continuations
+      // against the matching browser screen, without reusing timings.
+      const browser = JSON.parse(await readFile(chromeScreen))
+      assert.equal(browser.runtime, 'chrome')
+      assert.deepEqual(browser.options.fixtures, JSON.parse(JSON.stringify(fixtures)))
+      assert.equal(browser.configs.A.sha256, dawn.configs.A.sha256)
+      for (const record of dawn.records)
+        assert.deepEqual(record.ids, browser.records.find(r => r.workload === record.workload).ids)
+    } else if (!screen) assert.deepEqual(dawn.records.map(r => r.ids), chrome.records.map(r => r.ids))
     await save('dawn', dawn)
   }
 }
