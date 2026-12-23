@@ -60,7 +60,9 @@ block starts with a half scale followed by 32 values. Q4_0 uses low and
 high nibbles for the first and second groups of 16, offset by 8. Q8_0
 uses signed bytes. The original path reads the 18- and 34-byte blocks
 from u32 storage and unpacks only the terms in use. F16 weights and scales
-use `unpack2x16float`. Accumulation and activations use f32 throughout.
+use `unpack2x16float`. All accumulation, persistent activations and KV use f32.
+Batched Q4 projections can narrow local inputs and expand weights in
+FP16 with the [mixed-precision schedule](mixed.md).
 
 For verified Q4 checkpoints, [the split layout](layout.md) is selected on
 non-fallback WebGPU adapters reporting vendor `apple`, architecture
@@ -159,16 +161,18 @@ creation still follows validation in both runtimes. See the
    and up projection, then a down projection with residual addition.
 4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
    verified Q4_0 prompts of at least **16 IDs after formatting** when the
-   device supports batching. The [paired measurements](prefill.md#large-model-experiment-for-33)
-   selected 16-token × 32-channel Q4 projections with up to 64 IDs per
-   chunk. A device with insufficient activation limits or a healthy
-   setup failure falls back to the original four-token, 32-row graph.
+   device supports batching. Chunks contain up to 64 IDs. On Q4 models
+   the loader requests `shader-f16` when advertised and retries device
+   creation without it if needed. The [measured panels](mixed.md#screening-results)
+   vary by projection and model width. A missing feature or healthy
+   optional graph failure selects the 16 × 32 × 32 FP32 graph. Limited
+   activation bindings can require the original four-token, 32-row graph.
    Even a one-token user message clears
    this threshold with the pinned chat template. Setup remains lazy and
    the model reuses the graph. Both GGUF and split weights qualify, even
    when adapter identity is unavailable. The signature above only selects
    the weight layout. Shorter prompts, FP16 and devices with insufficient
-   batch limits use serial prefill. If both batch graphs fail setup on a healthy
+   batch limits use serial prefill. If batch setup and recovery fail on a healthy
    device, automatic mode releases the temporary resources, records
    `prefillFallback` and processes the prompt serially from position zero.
    Device loss and execution errors propagate. Both paths run the final norm

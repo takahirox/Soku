@@ -91,6 +91,6 @@ for (const file of process.argv.slice(2)) {
     const { timer, samples } = configs[arm].operators
     row(arm, timer, ...Object.keys(labels).map(k => samples[k].median.toFixed(4)))
   }
-  console.log()
+  if (!mixed || file !== process.argv.at(-1)) console.log()
 }
 if (!mixed) console.log('[Back to the production decision](prefill.md#decision)')

@@ -1,8 +1,9 @@
 # Q4 prompt prefill on WebGPU
 
-See the [large-model measurements and adoption decision](#large-model-experiment-for-33)
-for the current production settings. The original serial versus batch
-experiment below also runs against the current kernels.
+See the [mixed-precision measurements and adoption decision](mixed.md)
+for current projection geometry. The [FP32 experiments](#large-model-experiment-for-33)
+established the 64-ID chunk and fallback schedule. The original serial
+versus batch experiment below remains an FP32 control.
 
 ## Reproduce
 
@@ -50,9 +51,16 @@ activation bindings exceed device limits, or dimensions do not support
 32-channel tiles, use that fallback. If the original graph cannot fit,
 use serial. A device unable to run serial cannot load the model.
 
+When `shader-f16` is available, production uses the [per-shape schedule](mixed.md#screening-results)
+with FP16 workgroup tiles and FP32 dot products. Activation storage remains
+FP32. Inspect `batchPlan.shapes` for the effective geometry of each projection.
+Absent the feature, on insufficient limits or if optional setup fails on
+a healthy device, retain the 16-token × 32-channel FP32 schedule when it
+fits. Request `prefillPlan: { tile: 16, capacity: 64 }` to force this control.
+
 Before the first submission, validation, allocation or internal setup
 errors roll back new buffers, byte counts and pipelines. A healthy
-device retries the original graph. If both fail, automatic mode records
+device retries the FP32 graph. If recovery fails, automatic mode records
 `prefillFallback` and replays serially from zero. Forced batch propagates
 that failure. Device loss, invalid requests and execution errors propagate.
 Generation reports the actual `batchPlan` and any `batchFallback`.
@@ -62,7 +70,7 @@ to `load` for the original graph.
 * Each submission handles up to 64 IDs. Five gather dispatches select
   embedding shards. RMSNorm, RoPE, attention and SwiGLU run on live rows.
   The [blocked kernel](#kernel-and-correctness) rounds only projections to
-  whole tiles. Up to 15 unused rows stay within allocated scratch and
+  whole tiles. Up to 31 unused rows stay within allocated scratch and
   never enter KV or attention.
 * RoPE uses the chunk start plus the local row. A separate dispatch writes
   rotated keys and unrotated values to absolute cache slots before GQA.
@@ -78,6 +86,9 @@ to `load` for the original graph.
   event handling.
 
 ## Correctness protocol
+
+Run `npm run test:mixed` for the [mixed-precision limits and oracle checks](mixed.md#accuracy-results)
+including both fallback cases. The FP32 control retains all checks below.
 
 Packed gathers must match exactly. The [operator suite](../tests/operators.js)
 uses independent FP32 references and the existing finite error bound
