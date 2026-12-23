@@ -78,7 +78,7 @@ async function isolate({ model: { gpu, info }, projections }, screen = false, co
     samples[label] = { warmup: times.shift(), times, ...stats(times) }
   }
   for (const name of names) {
-    if (combined && !projections[name]) continue
+    if (!projections[name] && (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn)) continue
     const { run, bindings } = projections[name]
     if (!screen) {
       await measure(name, run, gpu.batchPlan.shapes?.[name].rows ?? tile)
@@ -97,7 +97,7 @@ async function isolate({ model: { gpu, info }, projections }, screen = false, co
       await measure([name, key, half ? 'half' : 'full'].join('/'), kernel, shape.rows)
     }
   }
-  if (combined) {
+  if (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn) {
     for (const label of ['batch.qkv', 'batch.joint', 'batch.swiglu', 'swiglu']) {
       if (!projections[label]) continue
       const { shapes } = gpu.batchPlan

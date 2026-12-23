@@ -146,7 +146,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         references.push({ initial, next })
       }
       for (const prefillPlan of plans) {
-        const production = combined ? prefillPlan.arm === 'P' : prefillPlan.arm === 'D'
+        // Keep #35's D as a separate-projection control after #38.
+        const production = prefillPlan.arm === 'P'
         const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
@@ -235,7 +236,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           recoveries.push({ batchPlan, batchFallback })
         } finally { retry.gpu.close() }
       }
-      const retry = await open(extras ? undefined : plans.at(-1))
+      const retry = await open(extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
       try {
         const original = retry.gpu.kernel.bind(retry.gpu)
         let inject = true
@@ -296,7 +297,7 @@ for (const size of selected) {
     const arms = combinations(variant)
     plans = [false, true].flatMap(half => Object.entries(combinations(variant, half))
       .map(([arm, plan]) => ({ arm: half ? arm : arm + '32', ...plan })))
-    plans.push({ arm: 'P', ...arms.A })
+    plans.push({ arm: 'P', ...arms.D })
   }
   const fixture = scalingProtocol(size).fixtures.short
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])

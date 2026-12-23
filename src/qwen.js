@@ -133,10 +133,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const [keys, values] = cache[i]
       normalize(body, prefix + 'attn_norm')
       if (qkv) {
-        const attn = suffix => single(prefix + 'attn_' + suffix)
+        const projection = suffix => single(prefix + 'attn_' + suffix)
         combined('qkv', experiment.shapes.attn_q, [
-          attn('q.weight'), q, attn('k.weight'), attn('v.weight'), k, v,
-          attn('q.bias'), attn('k.bias'), attn('v.bias'),
+          projection('q.weight'), q, projection('k.weight'), projection('v.weight'), k, v,
+          projection('q.bias'), projection('k.bias'), projection('v.bias'),
         ], width + 2 * kv)
       } else {
         project(body, prefix + 'attn_q', norm, q, 'bias')
@@ -151,7 +151,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       else {
         if (ffn) {
           combined(ffn, experiment.shapes.ffn_gate, [
-            single(prefix + 'ffn_gate.weight'), gate, single(prefix + 'ffn_up.weight'), ...up ? [up] : [],
+            single(prefix + 'ffn_gate.weight'), gate, single(prefix + 'ffn_up.weight'), ...(up ? [up] : []),
           ], hidden)
         } else {
           project(body, prefix + 'ffn_gate', norm, gate)
@@ -238,7 +238,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather, capacity, tile, details: shapes && { shapes, half, reuse, ...qkv && { qkv }, ...ffn && { ffn } } }
+      return { x, body, ids, gather, capacity, tile, details: shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) } }
     })
     gpu.batchSetupMs = performance.now() - start
     return result
