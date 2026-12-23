@@ -120,7 +120,7 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   status('Initializing WebGPU')
   if (!prefillPlan && variant !== 'fp16') prefillPlan = {
     ...tuned(config.width), qkv: true, ffn: 'swiglu',
-    ...(variant === '3b' && { attention: 'combined' }),
+    ...(variant === '3b' && { attention: 'combined', precision: { norm: true, gate: true } }),
   }
   const half = variant !== 'fp16' && prefillPlan?.shapes && prefillPlan.half
   const gpu = await connect(api, half)

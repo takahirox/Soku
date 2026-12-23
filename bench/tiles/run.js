@@ -59,14 +59,15 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
     const arms = precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     const names = Object.keys(arms)
-    const rounds = mode === 'stores' ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
+    const rounds = mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
       const order = [...names.slice(offset), ...names.slice(0, offset)]
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
     const screen = projections && mode === 'screen'
-    const expected = mode === 'production' ? (size === '3' ? attentionArms(size).C : D) : undefined
+    const expected = mode === 'production' ?
+      (size === '3' ? (precision ? precisionArms(size).B : attentionArms(size).C) : D) : undefined
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.
     const stopSchedule = precision && mode !== 'production' ? schedule : (precision || attention) && mode === 'production' ?

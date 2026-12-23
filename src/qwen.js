@@ -231,7 +231,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
 
-  // A failed experimental graph first retries the original fused graph
+  // A failed precision graph first retries the original fused graph
   // (including its attention plan), then the existing fallback ladder.
   const original = request?.precision ? { ...request, precision: undefined } : request
   const separate = eligible && (request.qkv || request.ffn) ?
@@ -270,25 +270,18 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const name = request?.shapes && !combine ? undefined : request?.attention
       const kernel = name && attentionPlan(name, config, device.limits)
       if (name && !kernel) gpu.batchFallback = 'Unsupported attention plan'
-      if (plan.precision) {
-        try {
-          batch = await setupBatch(plan, kernel)
-        } catch (error) {
-          if (!(error instanceof SetupError)) throw error
-          gpu.check()
-          gpu.batchFallback = error.message
-        }
-      }
       const control = plan.precision ? original : plan
-      if (!batch && kernel) {
+      async function optional(choice) {
         try {
-          batch = await setupBatch(control, kernel)
+          return await setupBatch(choice, kernel)
         } catch (error) {
           if (!(error instanceof SetupError)) throw error
           gpu.check()
           gpu.batchFallback = error.message
         }
       }
+      if (plan.precision) batch = await optional(plan)
+      if (!batch && kernel) batch = await optional(control)
       try {
         batch ??= await setupBatch(control)
       } catch (error) {

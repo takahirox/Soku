@@ -263,7 +263,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           recoveries.push({ batchPlan, batchFallback })
         } finally { retry.gpu.close() }
       }
-      const retry = await open(attention ? (variant === '3b' ? undefined : plans[1]) :
+      const retry = await open(precision && variant === '3b' ? undefined :
+        attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
         extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
       try {
         const original = retry.gpu.kernel.bind(retry.gpu)
@@ -354,7 +355,7 @@ for (const size of selected) {
   }
   if (precision) {
     const arms = precisionArms(size)
-    plans = Object.entries({ ...arms, P: arms.A }).map(([arm, plan]) => ({ arm, ...plan }))
+    plans = Object.entries({ ...arms, P: size === '3' ? arms.B : arms.A }).map(([arm, plan]) => ({ arm, ...plan }))
   }
   const fixture = scalingProtocol(size).fixtures.short
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])
