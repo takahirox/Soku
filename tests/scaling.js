@@ -96,9 +96,9 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
       return { max, rms, greedy, winner, margin, pass }
     }
     const controls = new Map()
-    function matched(key, prediction, half) {
+    function matched(key, prediction, half, kernel) {
       if (!combined) return
-      const name = half + '/' + key
+      const name = [half, kernel, key].join('/')
       if (!controls.has(name)) controls.set(name, prediction)
       const control = controls.get(name)
       let max = 0
@@ -115,7 +115,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         let prediction = await candidate.prefill(ids)
         const comparisons = []
         for (const [i, id] of continuation.entries()) {
-          matched(route + '/' + i, prediction, half)
+          matched(route + '/' + i, prediction, half, candidate.gpu.batchPlan.attention)
           const comparison = measure(prediction, values.subarray(i * 151936, (i + 1) * 151936), half)
           check(id === comparison.winner, 'Oracle ID mismatch')
           comparisons.push(comparison)
@@ -149,7 +149,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
       const prior = [], priorLogits = []
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
-        const production = prefillPlan.arm === 'P' || (attention && prefillPlan.arm === 'A')
+        const production = prefillPlan.arm === 'P' ||
+          (attention && prefillPlan.arm === (variant === '3b' ? 'C' : 'A'))
         const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
@@ -159,14 +160,14 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           check(effective.tile === prefillPlan.tile && effective.capacity === prefillPlan.capacity &&
             !gpu.batchFallback, 'Unexpected fallback')
           const half = Boolean(prefillPlan.half)
-          if (attention) check(effective.attention === prefillPlan.attention, 'Wrong attention')
+          if (attention || combined) check(effective.attention === prefillPlan.attention, 'Wrong attention')
           if (extras) check(JSON.stringify(effective.shapes) === JSON.stringify(prefillPlan.shapes) &&
             effective.half === prefillPlan.half && effective.reuse === prefillPlan.reuse, 'Wrong geometry')
           if (combined || attention) check(effective.qkv === prefillPlan.qkv && effective.ffn === prefillPlan.ffn,
             'Unexpected combined path')
           const errors = []
           for (const [i, [id]] of steps.entries()) {
-            matched('count/' + i, prediction, half)
+            matched('count/' + i, prediction, half, effective.attention)
             if (half) {
               const error = measure(prediction, fp32.subarray(i * 151936, (i + 1) * 151936), true)
               if (attention) {
@@ -185,8 +186,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           for (const [index, ids] of cases.entries()) {
             const initial = await prefill(ids)
             const next = await forward(steps[0][0], ids.length, true)
-            matched('prefill/' + index, initial, half)
-            matched('decode/' + index, next, half)
+            matched('prefill/' + index, initial, half, effective.attention)
+            matched('decode/' + index, next, half, effective.attention)
             const ref = references[index]
             const delta = half ? (a, b) => measure(a, b, true) : compare
             let versusA
@@ -215,7 +216,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         let prediction = await candidate.prefill(promptIds)
         const { batchPlan, batchFallback } = candidate.gpu
         check(batchFallback?.includes(reason) && batchPlan.tile === (extras ? 16 : 4) &&
-          batchPlan.capacity === (extras ? 64 : 32) && !batchPlan.shapes, 'Expected baseline recovery')
+          batchPlan.capacity === (extras ? 64 : 32) && !batchPlan.shapes && !batchPlan.attention,
+          'Expected baseline recovery')
         const errors = []
         for (const [i, [id]] of steps.entries()) {
           errors.push({ ...verifyStep(prediction, i), baselineDelta: compare(prediction, batchLogits[i]) })
@@ -251,7 +253,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           recoveries.push({ batchPlan, batchFallback })
         } finally { retry.gpu.close() }
       }
-      const retry = await open(attention ? plans[1] : extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
+      const retry = await open(attention ? (variant === '3b' ? undefined : plans[1]) :
+        extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
       try {
         const original = retry.gpu.kernel.bind(retry.gpu)
         let inject = true
@@ -326,7 +329,9 @@ for (const size of selected) {
     const arms = combinations(variant)
     plans = [false, true].flatMap(half => Object.entries(combinations(variant, half))
       .map(([arm, plan]) => ({ arm: half ? arm : arm + '32', ...plan })))
-    plans.push({ arm: 'P', ...arms.D })
+    // Compare fusion bit-for-bit with the same attention on both sides.
+    if (size === '3') plans.push({ arm: 'A37', ...arms.A, attention: 'combined' })
+    plans.push({ arm: 'P', ...arms.D, ...(size === '3' && { attention: 'combined' }) })
   }
   const fixture = scalingProtocol(size).fixtures.short
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])

@@ -64,7 +64,7 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
     const screen = projections && mode === 'screen'
-    const expected = mode === 'production' ? D : undefined
+    const expected = mode === 'production' ? (size === '3' ? attentionArms(size).C : D) : undefined
     const options = { variant, fixtures, arms, schedule, mixed, combined, attention, screen, expected }
     async function save(runtime, data) {
       const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'

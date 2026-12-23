@@ -118,7 +118,10 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   const config = validate(parsed, variant)
   const tokens = tokenizer(parsed.meta)
   status('Initializing WebGPU')
-  if (!prefillPlan && variant !== 'fp16') prefillPlan = { ...tuned(config.width), qkv: true, ffn: 'swiglu' }
+  if (!prefillPlan && variant !== 'fp16') prefillPlan = {
+    ...tuned(config.width), qkv: true, ffn: 'swiglu',
+    ...(variant === '3b' && { attention: 'combined' }),
+  }
   const half = variant !== 'fp16' && prefillPlan?.shapes && prefillPlan.half
   const gpu = await connect(api, half)
   try {

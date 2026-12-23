@@ -258,7 +258,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (!batch) {
       gpu.batchFallback = request?.shapes && !combine ? 'Unsupported projection plan' :
         !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
-      const name = request?.attention
+      // Keep the reference shader on projection fallback paths.
+      const name = request?.shapes && !combine ? undefined : request?.attention
       const kernel = name && attentionPlan(name, config, device.limits)
       if (name && !kernel) gpu.batchFallback = 'Unsupported attention plan'
       if (kernel) {
