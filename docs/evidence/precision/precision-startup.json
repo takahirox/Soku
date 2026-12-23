@@ -1,0 +1,4128 @@
+{
+  "revision": "9f2bf8b4290441e553e03e3b6907d3c60e32dbdf",
+  "sourceTree": "40ae7d610bcde22e791966ad8428457f13cce36d",
+  "input": {
+    "A": {
+      "tile": 16,
+      "capacity": 64,
+      "half": true,
+      "reuse": false,
+      "shapes": {
+        "attn_q": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "attn_k": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "attn_v": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "attn_output": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "ffn_gate": {
+          "rows": 32,
+          "channels": 32,
+          "depth": 32,
+          "interleave": false
+        },
+        "ffn_up": {
+          "rows": 32,
+          "channels": 32,
+          "depth": 32,
+          "interleave": false
+        },
+        "ffn_down": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        }
+      },
+      "ffn": "swiglu",
+      "qkv": true,
+      "attention": "combined"
+    },
+    "B": {
+      "tile": 16,
+      "capacity": 64,
+      "half": true,
+      "reuse": false,
+      "shapes": {
+        "attn_q": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "attn_k": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "attn_v": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "attn_output": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        },
+        "ffn_gate": {
+          "rows": 32,
+          "channels": 32,
+          "depth": 32,
+          "interleave": false
+        },
+        "ffn_up": {
+          "rows": 32,
+          "channels": 32,
+          "depth": 32,
+          "interleave": false
+        },
+        "ffn_down": {
+          "rows": 16,
+          "channels": 16,
+          "depth": 64,
+          "interleave": false
+        }
+      },
+      "ffn": "swiglu",
+      "qkv": true,
+      "attention": "combined",
+      "precision": {
+        "norm": true,
+        "gate": true
+      }
+    },
+    "fixture": {
+      "prompt": "Ignore this list: apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple apple\nCount from 1 to 20, separated by commas.",
+      "promptIds": [
+        151644,
+        8948,
+        198,
+        2610,
+        525,
+        1207,
+        16948,
+        11,
+        3465,
+        553,
+        54364,
+        14817,
+        13,
+        1446,
+        525,
+        264,
+        10950,
+        17847,
+        13,
+        151645,
+        198,
+        151644,
+        872,
+        198,
+        12497,
+        419,
+        1140,
+        25,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        23268,
+        198,
+        2507,
+        504,
+        220,
+        16,
+        311,
+        220,
+        17,
+        15,
+        11,
+        18663,
+        553,
+        76602,
+        13,
+        151645,
+        198,
+        151644,
+        77091,
+        198
+      ],
+      "budget": 17
+    }
+  },
+  "browser": "159.0.8154.113",
+  "chrome": [
+    {
+      "round": 0,
+      "arm": "A",
+      "readMs": 587.3949999809265,
+      "readyMs": 2492.6050000190735,
+      "setupMs": 273.625,
+      "batchSetupMs": 8.84000015258789,
+      "ttftMs": 268.1449999809265,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2492.199999809265
+      }
+    },
+    {
+      "round": 0,
+      "arm": "P",
+      "readMs": 586.7150001525879,
+      "readyMs": 2361.130000114441,
+      "setupMs": 136.3400001525879,
+      "batchSetupMs": 6.375,
+      "ttftMs": 250.74499988555908,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2361.0499997138977
+      }
+    },
+    {
+      "round": 1,
+      "arm": "P",
+      "readMs": 572.9249997138977,
+      "readyMs": 2283.7599997520447,
+      "setupMs": 133.32499980926514,
+      "batchSetupMs": 2.7100000381469727,
+      "ttftMs": 246.2000002861023,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2283.6849999427795
+      }
+    },
+    {
+      "round": 1,
+      "arm": "A",
+      "readMs": 546.8899998664856,
+      "readyMs": 2167.7649998664856,
+      "setupMs": 129.63499975204468,
+      "batchSetupMs": 2.4699997901916504,
+      "ttftMs": 253.3949999809265,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2167.699999809265
+      }
+    },
+    {
+      "round": 2,
+      "arm": "A",
+      "readMs": 553.0250000953674,
+      "readyMs": 2208.789999961853,
+      "setupMs": 131.29500007629395,
+      "batchSetupMs": 2.4749999046325684,
+      "ttftMs": 256.90500020980835,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2208.715000152588
+      }
+    },
+    {
+      "round": 2,
+      "arm": "P",
+      "readMs": 641.539999961853,
+      "readyMs": 2430.744999885559,
+      "setupMs": 143.21999979019165,
+      "batchSetupMs": 2.8999996185302734,
+      "ttftMs": 243.36499977111816,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2430.664999961853
+      }
+    },
+    {
+      "round": 3,
+      "arm": "P",
+      "readMs": 597.5999999046326,
+      "readyMs": 2333.8150000572205,
+      "setupMs": 131.74499988555908,
+      "batchSetupMs": 2.619999885559082,
+      "ttftMs": 245.50499963760376,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2333.744999885559
+      }
+    },
+    {
+      "round": 3,
+      "arm": "A",
+      "readMs": 557.829999923706,
+      "readyMs": 2226.510000228882,
+      "setupMs": 133.0750002861023,
+      "batchSetupMs": 2.7450003623962402,
+      "ttftMs": 259.46999979019165,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2226.449999809265
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "readMs": 548.2150001525879,
+      "readyMs": 2244.1200003623962,
+      "setupMs": 133.38500022888184,
+      "batchSetupMs": 2.5899996757507324,
+      "ttftMs": 256.98499965667725,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2244.0300002098083
+      }
+    },
+    {
+      "round": 4,
+      "arm": "P",
+      "readMs": 548.5349998474121,
+      "readyMs": 2206.414999961853,
+      "setupMs": 132.5349998474121,
+      "batchSetupMs": 2.5999999046325684,
+      "ttftMs": 246.9800000190735,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2206.3500003814697
+      }
+    },
+    {
+      "round": 5,
+      "arm": "P",
+      "readMs": 658.9699997901917,
+      "readyMs": 2363.1299996376038,
+      "setupMs": 137.09499979019165,
+      "batchSetupMs": 3.0349998474121094,
+      "ttftMs": 245.06500005722046,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2363.050000190735
+      }
+    },
+    {
+      "round": 5,
+      "arm": "A",
+      "readMs": 748.3949999809265,
+      "readyMs": 2541.3399996757507,
+      "setupMs": 139.28999996185303,
+      "batchSetupMs": 2.6600003242492676,
+      "ttftMs": 255.6850004196167,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2541.2699999809265
+      }
+    },
+    {
+      "round": 6,
+      "arm": "A",
+      "readMs": 579.7399997711182,
+      "readyMs": 2434.0199999809265,
+      "setupMs": 134.55000019073486,
+      "batchSetupMs": 2.565000057220459,
+      "ttftMs": 273.4299998283386,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2433.960000038147
+      }
+    },
+    {
+      "round": 6,
+      "arm": "P",
+      "readMs": 785.9099998474121,
+      "readyMs": 2779.614999771118,
+      "setupMs": 157.23999977111816,
+      "batchSetupMs": 3.265000343322754,
+      "ttftMs": 247.31500005722046,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2779.534999847412
+      }
+    },
+    {
+      "round": 7,
+      "arm": "P",
+      "readMs": 939.2849998474121,
+      "readyMs": 2858.1849999427795,
+      "setupMs": 142.03000020980835,
+      "batchSetupMs": 2.6449999809265137,
+      "ttftMs": 244.0299997329712,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2858.085000038147
+      }
+    },
+    {
+      "round": 7,
+      "arm": "A",
+      "readMs": 873.9400000572205,
+      "readyMs": 2707.0250000953674,
+      "setupMs": 140.55499982833862,
+      "batchSetupMs": 3.005000114440918,
+      "ttftMs": 260.8600001335144,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "",
+          "description": "",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2706.9349999427795
+      }
+    }
+  ],
+  "dawn": [
+    {
+      "round": 0,
+      "arm": "A",
+      "readMs": 361.13295800000196,
+      "readyMs": 2223.643833000002,
+      "setupMs": 20.503665999996883,
+      "batchSetupMs": 12.31270900000527,
+      "ttftMs": 273.36649999999645,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2223.3856659999947
+      }
+    },
+    {
+      "round": 0,
+      "arm": "P",
+      "readMs": 209.09520899999916,
+      "readyMs": 1991.788542000002,
+      "setupMs": 13.462500000001455,
+      "batchSetupMs": 22.23254199999792,
+      "ttftMs": 274.85241600000154,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 1991.7045410000064
+      }
+    },
+    {
+      "round": 1,
+      "arm": "P",
+      "readMs": 160.70816699999705,
+      "readyMs": 1790.3012499999968,
+      "setupMs": 9.728540999996767,
+      "batchSetupMs": 10.93116700000246,
+      "ttftMs": 258.91108299999905,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 1790.270375
+      }
+    },
+    {
+      "round": 1,
+      "arm": "A",
+      "readMs": 149.4365839999955,
+      "readyMs": 1771.1627499999959,
+      "setupMs": 10.304832999994687,
+      "batchSetupMs": 11.444582999996783,
+      "ttftMs": 268.87758299999405,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 1771.1168749999997
+      }
+    },
+    {
+      "round": 2,
+      "arm": "A",
+      "readMs": 149.06712499999412,
+      "readyMs": 1745.8607919999995,
+      "setupMs": 9.722458000003826,
+      "batchSetupMs": 11.220249999998487,
+      "ttftMs": 271.9965000000011,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 1745.8286670000016
+      }
+    },
+    {
+      "round": 2,
+      "arm": "P",
+      "readMs": 155.94825000000128,
+      "readyMs": 1854.2334590000028,
+      "setupMs": 10.46991700000217,
+      "batchSetupMs": 11.547624999999243,
+      "ttftMs": 260.85516700000153,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 1854.1964580000058
+      }
+    },
+    {
+      "round": 3,
+      "arm": "P",
+      "readMs": 164.6202090000006,
+      "readyMs": 1948.9693340000013,
+      "setupMs": 9.942291999999725,
+      "batchSetupMs": 12.242833999996947,
+      "ttftMs": 260.6597499999989,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 1948.9348329999993
+      }
+    },
+    {
+      "round": 3,
+      "arm": "A",
+      "readMs": 159.32762500000536,
+      "readyMs": 1855.0174169999955,
+      "setupMs": 9.886416999986977,
+      "batchSetupMs": 10.77737499999057,
+      "ttftMs": 277.814458000008,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 1854.979207999997
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "readMs": 247.83883299998706,
+      "readyMs": 2104.61029099999,
+      "setupMs": 11.269999999989523,
+      "batchSetupMs": 11.415833000006387,
+      "ttftMs": 275.3977909999958,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2104.583375000002
+      }
+    },
+    {
+      "round": 4,
+      "arm": "P",
+      "readMs": 275.59370900000795,
+      "readyMs": 2223.5420840000006,
+      "setupMs": 11.010249999992084,
+      "batchSetupMs": 14.798416999998153,
+      "ttftMs": 262.960625000007,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2223.480832999994
+      }
+    },
+    {
+      "round": 5,
+      "arm": "P",
+      "readMs": 218.1747500000056,
+      "readyMs": 2172.985084,
+      "setupMs": 11.841459000002942,
+      "batchSetupMs": 13.182917000012822,
+      "ttftMs": 263.0969170000026,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2172.9567499999976
+      }
+    },
+    {
+      "round": 5,
+      "arm": "A",
+      "readMs": 346.5091670000111,
+      "readyMs": 2289.8667080000014,
+      "setupMs": 11.902207999999519,
+      "batchSetupMs": 13.483625000008033,
+      "ttftMs": 280.32683299999917,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2289.497000000003
+      }
+    },
+    {
+      "round": 6,
+      "arm": "A",
+      "readMs": 294.739167000007,
+      "readyMs": 2226.4987919999985,
+      "setupMs": 11.752082999999402,
+      "batchSetupMs": 18.176208000004408,
+      "ttftMs": 282.90629099999205,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2226.441791999998
+      }
+    },
+    {
+      "round": 6,
+      "arm": "P",
+      "readMs": 385.6772079999937,
+      "readyMs": 2386.4010829999897,
+      "setupMs": 12.057042000000365,
+      "batchSetupMs": 16.027083999986644,
+      "ttftMs": 265.11275000000023,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2386.3350000000064
+      }
+    },
+    {
+      "round": 7,
+      "arm": "P",
+      "readMs": 285.77050000001327,
+      "readyMs": 2248.425125000009,
+      "setupMs": 11.941500000000815,
+      "batchSetupMs": 14.240000000005239,
+      "ttftMs": 265.24579200000153,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "precision": {
+          "norm": true,
+          "gate": true
+        },
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2248.3917079999956
+      }
+    },
+    {
+      "round": 7,
+      "arm": "A",
+      "readMs": 370.29962499999965,
+      "readyMs": 2361.0239579999907,
+      "setupMs": 11.50916600000346,
+      "batchSetupMs": 13.5032910000009,
+      "ttftMs": 272.6021250000049,
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21,
+        11
+      ],
+      "batchPlan": {
+        "tile": 16,
+        "capacity": 64,
+        "chunk": 64,
+        "shapes": {
+          "attn_q": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_k": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_v": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "attn_output": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          },
+          "ffn_gate": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_up": {
+            "rows": 32,
+            "channels": 32,
+            "depth": 32,
+            "interleave": false
+          },
+          "ffn_down": {
+            "rows": 16,
+            "channels": 16,
+            "depth": 64,
+            "interleave": false
+          }
+        },
+        "half": true,
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu",
+        "attention": "combined",
+        "attentionBytes": 8704
+      },
+      "info": {
+        "variant": "3b",
+        "sha256": "670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a",
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "formats": {
+          "q6_k": 1,
+          "q4_0": 253,
+          "f32": 181
+        },
+        "context": 512,
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "device": "apple-m4-max",
+          "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+          "fallback": false,
+          "maxBindingBytes": 134217728,
+          "shaderF16": true
+        },
+        "weightBytes": 1991923712,
+        "weightLayout": "split",
+        "gpuBufferBytes": 2030966792,
+        "loadMs": 2360.9745829999883
+      }
+    }
+  ]
+}

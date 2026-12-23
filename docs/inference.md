@@ -69,9 +69,13 @@ block starts with a half scale followed by 32 values. Q4_0 uses low and
 high nibbles for the first and second groups of 16, offset by 8. Q8_0
 uses signed bytes. The original path reads the 18- and 34-byte blocks
 from u32 storage and unpacks only the terms in use. F16 weights and scales
-use `unpack2x16float`. All accumulation, persistent activations and KV use f32.
+use `unpack2x16float`. All accumulation, residuals and KV use f32.
 Batched Q4 projections can narrow local inputs and expand weights in
-FP16 with the [mixed-precision schedule](mixed.md).
+FP16 with the [mixed-precision schedule](mixed.md). On the fused 3B
+path the [RMSNorm and SwiGLU stores](precision.md) clamp FP32 results
+to the finite half range and round directly into reusable FP16 slabs.
+The grouped QKV, gate/up and down kernels load these operands directly.
+All production panel products and sums use FP32.
 
 For verified Q4 checkpoints, [the split layout](layout.md) is selected on
 non-fallback WebGPU adapters reporting vendor `apple`, architecture
@@ -176,7 +180,8 @@ creation still follows validation in both runtimes. See the
    creation without it if needed. The [measured panels](mixed.md#screening-results)
    vary by projection and model width. With sufficient bindings, one
    dispatch writes biased Q, K and V and another computes gate/up and
-   SwiGLU together. A healthy device can retry separate mixed panels if
+   SwiGLU together. A failed direct-store setup first retries fusion with
+   FP32 storage. A healthy device can retry separate mixed panels if
    combined setup fails. Missing half support or failed mixed setup
    selects the 16 × 32 × 32 FP32 graph. Limited
    activation bindings can require the original four-token, 32-row graph.

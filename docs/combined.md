@@ -1,5 +1,7 @@
 # Batched Q4 projection fusion for #38
 
+See [direct FP16 activation storage](precision.md) for the later 3B change.
+
 ## Reproduce
 
 Use the [reference Mac, verified models and CPU oracle build](scaling.md#run-the-checks).
