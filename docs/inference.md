@@ -89,8 +89,9 @@ bindings and FFN width / 8 groups. It adds no adapter identity requirements.
 The graph prepares all layer bindings before execution. If optional setup
 fails on a healthy device or the limits are insufficient, the graph uses
 the original projections and SwiGLU (297 dispatches per 0.5B greedy prediction).
-Device loss and execution errors propagate. FP16 and batched prefill
-keep their separate projections. See [FFN measurements and limits](fusion.md).
+Device loss and execution errors propagate. The FP16 checkpoint keeps
+separate projections. See [single-row FFN measurements](fusion.md) and
+[batched QKV and FFN fusion](combined.md).
 
 ## Q8 output projection
 
@@ -164,8 +165,11 @@ creation still follows validation in both runtimes. See the
    device supports batching. Chunks contain up to 64 IDs. On Q4 models
    the loader requests `shader-f16` when advertised and retries device
    creation without it if needed. The [measured panels](mixed.md#screening-results)
-   vary by projection and model width. A missing feature or healthy
-   optional graph failure selects the 16 × 32 × 32 FP32 graph. Limited
+   vary by projection and model width. With sufficient bindings, one
+   dispatch writes biased Q, K and V and another computes gate/up and
+   SwiGLU together. A healthy device can retry separate mixed panels if
+   combined setup fails. Missing half support or failed mixed setup
+   selects the 16 × 32 × 32 FP32 graph. Limited
    activation bindings can require the original four-token, 32-row graph.
    Even a one-token user message clears
    this threshold with the pinned chat template. Setup remains lazy and

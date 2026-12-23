@@ -1,7 +1,7 @@
 # Q4 prompt prefill on WebGPU
 
-See the [mixed-precision measurements and adoption decision](mixed.md)
-for current projection geometry. The [FP32 experiments](#large-model-experiment-for-33)
+See [batched QKV and FFN fusion](combined.md) for the current default
+and [mixed precision](mixed.md) for projection geometry. The [FP32 experiments](#large-model-experiment-for-33)
 established the 64-ID chunk and fallback schedule. The original serial
 versus batch experiment below remains an FP32 control.
 
@@ -54,13 +54,16 @@ use serial. A device unable to run serial cannot load the model.
 When `shader-f16` is available, production uses the [per-shape schedule](mixed.md#screening-results)
 with FP16 workgroup tiles and FP32 dot products. Activation storage remains
 FP32. Inspect `batchPlan.shapes` for the effective geometry of each projection.
-Absent the feature, on insufficient limits or if optional setup fails on
-a healthy device, retain the 16-token × 32-channel FP32 schedule when it
-fits. Request `prefillPlan: { tile: 16, capacity: 64 }` to force this control.
+When `batchPlan.qkv` is true, three groups of channels share a dispatch.
+When `batchPlan.ffn` is `swiglu`, gate and up share one input panel and
+only the final activation reaches storage. Insufficient binding limits
+or failed combined setup on a healthy device retain separate mixed
+projections. Without half support or after failed mixed setup, use the
+16-token × 32-channel FP32 schedule when it fits. Request `prefillPlan: { tile: 16, capacity: 64 }` to force this control.
 
 Before the first submission, validation, allocation or internal setup
 errors roll back new buffers, byte counts and pipelines. A healthy
-device retries the FP32 graph. If recovery fails, automatic mode records
+device can retry separate projections and then the FP32 graph. If recovery fails, automatic mode records
 `prefillFallback` and replays serially from zero. Forced batch propagates
 that failure. Device loss, invalid requests and execution errors propagate.
 Generation reports the actual `batchPlan` and any `batchFallback`.
@@ -68,7 +71,8 @@ For controlled measurements, pass `prefillPlan: { tile: 4, capacity: 32 }`
 to `load` for the original graph.
 
 * Each submission handles up to 64 IDs. Five gather dispatches select
-  embedding shards. RMSNorm, RoPE, attention and SwiGLU run on live rows.
+  embedding shards. RMSNorm, RoPE, attention and standalone SwiGLU
+  run on live rows. Fused SwiGLU runs on the padded projection tile.
   The [blocked kernel](#kernel-and-correctness) rounds only projections to
   whole tiles. Up to 31 unused rows stay within allocated scratch and
   never enter KV or attention.
@@ -78,15 +82,18 @@ to `load` for the original graph.
   including earlier chunks. The final chunk copies only its last residual
   to the serial output norm and Q8 or Q6_K head. Decode starts at the prompt length.
   A fresh prompt overwrites its visible prefix, including after cancellation.
-* Scratch costs `capacity × (4 × width + 2 × KV width + 2 × hidden + 1) × 4`
+* Separate scratch costs `capacity × (4 × width + 2 × KV width + 2 × hidden + 1) × 4`
   bytes including IDs. At 64 rows this is 3,473,664 bytes for 0.5B,
-  6,291,712 for 1.5B and 7,864,576 for 3B. The largest new binding is
+  6,291,712 for 1.5B and 7,864,576 for 3B. Fused SwiGLU removes one hidden slab, leaving
+  2,228,480, 3,997,952 and 5,046,528 bytes respectively. The largest binding is
   `64 × hidden × 4`. Upload only live IDs and an eight-byte uniform.
   Stop is checked between completed chunks. Synchronous setup can delay
   event handling.
 
 ## Correctness protocol
 
+Run `npm run test:combined` for both fused operators, the real-model
+comparisons with separate panels and setup recovery.
 Run `npm run test:mixed` for the [mixed-precision limits and oracle checks](mixed.md#accuracy-results)
 including both fallback cases. The FP32 control retains all checks below.
 

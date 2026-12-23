@@ -1,5 +1,7 @@
 # Q4 FFN fusion (#23)
 
+See [batched QKV and FFN fusion](combined.md) for the subsequent prefill changes.
+
 ## What changes
 
 Each of the 24 layers projects the same 896 normalized values onto
