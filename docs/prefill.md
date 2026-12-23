@@ -5,6 +5,9 @@ and [mixed precision](mixed.md) for projection geometry. The [FP32 experiments](
 established the 64-ID chunk and fallback schedule. The original serial
 versus batch experiment below remains an FP32 control.
 
+See the [attention experiments](attention.md) for the separate shared
+softmax and tiled KV controls, verification and measurements.
+
 ## Reproduce
 
 Use the [quickstart prerequisites](../README.md#quickstart), Chrome and a
