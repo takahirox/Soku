@@ -122,7 +122,7 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed, expected }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed, attention, expected }) {
   if (screen) {
     const current = await open(api, read, variant, arms.B)
     try {
@@ -160,6 +160,8 @@ export async function run(api, read, { variant, fixtures, arms, schedule, screen
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
     const plan = arms[arm] ?? expected
     if (mixed) {
+      if (attention) check(batchPlan.attention === plan.attention &&
+        dispatches.attention === model.info.config.layers * (prefillSubmissions + budget - 1), 'Unexpected attention path')
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
     }
@@ -192,7 +194,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, screen
       for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
       await trial(arm, 'short', 'reset')
       configs[arm].stop = { stopMs, ...stats(stopMs) }
-      configs[arm].operators = await isolate(current)
+      if (!attention) configs[arm].operators = await isolate(current)
       summary[arm] = {}
       for (const workload in fixtures) {
         const rows = name => records.filter(r => r.arm === name && r.workload === workload && Number.isInteger(r.round))

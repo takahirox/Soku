@@ -8,8 +8,13 @@ const row = (...cells) => console.log('| ' + cells.join(' | ') + ' |')
 const fixed = n => n.toFixed(1)
 const range = ({ median, min, max }) => fixed(median) + ' [' + fixed(min) + '–' + fixed(max) + ']'
 const cases = { long: '225 → 17', near: '480 → 17', short: '42 → 17', extended: '42 → 49' }
-const mixed = process.argv[2] === '--mixed'
-if (mixed) {
+const attention = process.argv[2] === '--attention'
+const mixed = attention || process.argv[2] === '--mixed'
+if (attention) {
+  process.argv.splice(2, 1)
+  console.log('# Prefill attention measurements for #37\n')
+  console.log('See the [protocol and decision](attention.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes cover attention.\n')
+} else if (mixed) {
   process.argv.splice(2, 1)
   console.log('# Q4 projection measurements for #35\n')
   console.log('See the [protocol and decision](mixed.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Each heading links the raw evidence.\n')
@@ -49,10 +54,11 @@ for (const file of process.argv.slice(2)) {
     assert.equal(record.batchPlan.chunk, 64)
     assert.equal(Boolean(record.batchPlan.half), configs[record.arm].shaderF16)
     const plan = arms[record.arm] ?? options.expected
+    if (attention) assert.equal(record.batchPlan.attention, plan?.attention)
     if (plan) assert.deepEqual(record.batchPlan.shapes, plan.shapes)
   }
   const id = basename(file)
-  console.log('## [' + id.slice(0, -5) + '](evidence/' + (mixed ? 'mixed/' : 'tiles/') + id + ')\n')
+  console.log('## [' + id.slice(0, -5) + '](evidence/' + (attention ? 'attention/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
   console.log('Revision `' + system.revision + '` · ' + n + ' rounds · ' + runtime + '\n')
   row('IDs', 'Arm', 'Prefill', 'First ID', 'Wins', 'Decode', 'Total', 'Submissions / dispatches to first ID')
   row('---', '---', '---:', '---:', '---:', '---:', '---:', '---:')
@@ -76,13 +82,14 @@ for (const file of process.argv.slice(2)) {
   for (const arm of names) {
     const first = records.find(r => r.round === 'first' && r.arm === arm)
     const c = configs[arm]
-    const shared = first.workgroupBytes
+    const shared = attention ? first.batchPlan.attentionBytes ?? 2048 : first.workgroupBytes
     const tile = first.batchPlan.shapes ? (first.batchPlan.half ? 'FP16' : 'FP32') : first.batchPlan.tile
     row(arm, tile + ' / ' + first.batchPlan.capacity, first.gpuBufferBytes,
       typeof shared === 'number' ? shared : Math.max(...Object.values(shared)),
       fixed(c.readyMs), fixed(c.setupMs), fixed(first.batchSetupMs), fixed(first.ttftMs), range(c.stop))
   }
   console.log()
+  if (attention) continue
   const labels = { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
     attn_output: 'Attention output', ffn_gate: 'FFN gate', ...(mixed && { ffn_up: 'FFN up' }), ffn_down: 'FFN down' }
   row('Arm', 'Timer', ...Object.values(labels))
