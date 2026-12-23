@@ -1,3 +1,5 @@
+import { capture, weights } from './range.js'
+import { precisionArms } from '../bench/tiles/precision.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile, writeFile, mkdtemp, unlink, rmdir } from 'node:fs/promises'
@@ -12,7 +14,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ variant, fixture, steps, plans, longIds, extras, combined, attention }, native) {
+async function exercise({ variant, fixture, steps, plans, longIds, extras, combined, attention, precision, sampleWeights }, native) {
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
   const api = native?.api ?? navigator.gpu
@@ -96,9 +98,10 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
       return { max, rms, greedy, winner, margin, pass }
     }
     const controls = new Map()
+    let arithmetic
     function matched(key, prediction, half, kernel) {
-      if (!combined) return
-      const name = [half, kernel, key].join('/')
+      if (!combined && !precision) return
+      const name = [half, kernel, arithmetic, key].join('/')
       if (!controls.has(name)) controls.set(name, prediction)
       const control = controls.get(name)
       let max = 0
@@ -154,16 +157,21 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
+          arithmetic = prefillPlan.precision?.products
+          const sampleRange = precision && prefillPlan.arm === 'A' &&
+            (native?.capture ?? (await import('/previous.js')).capture)(gpu, sampleWeights)
           let prediction = await prefill(promptIds)
           const fresh = prediction
           const effective = gpu.batchPlan
           check(effective.tile === prefillPlan.tile && effective.capacity === prefillPlan.capacity &&
             !gpu.batchFallback, 'Unexpected fallback')
           const half = Boolean(prefillPlan.half)
-          if (attention || combined) check(effective.attention === prefillPlan.attention, 'Wrong attention')
+          if (precision) check(JSON.stringify(effective.precision) === JSON.stringify(prefillPlan.precision) &&
+            !gpu.dispatches.convert, 'Wrong precision')
+          if (attention || combined || precision) check(effective.attention === prefillPlan.attention, 'Wrong attention')
           if (extras) check(JSON.stringify(effective.shapes) === JSON.stringify(prefillPlan.shapes) &&
             effective.half === prefillPlan.half && effective.reuse === prefillPlan.reuse, 'Wrong geometry')
-          if (combined || attention) check(effective.qkv === prefillPlan.qkv && effective.ffn === prefillPlan.ffn,
+          if (combined || attention || precision) check(effective.qkv === prefillPlan.qkv && effective.ffn === prefillPlan.ffn,
             'Unexpected combined path')
           const errors = []
           for (const [i, [id]] of steps.entries()) {
@@ -183,8 +191,10 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
             if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
           }
           const boundaries = []
+          let range
           for (const [index, ids] of cases.entries()) {
             const initial = await prefill(ids)
+            if (sampleRange && ids.length === 225) range = await sampleRange(33)
             const next = await forward(steps[0][0], ids.length, true)
             matched('prefill/' + index, initial, half, effective.attention)
             matched('decode/' + index, next, half, effective.attention)
@@ -209,7 +219,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
             gpu.submit = submit
             check(compare(await prefill(promptIds), fresh) === 0, 'Reset mismatch')
           }
-          trials.push({ arm: prefillPlan.arm, effective, production, errors, boundaries, quality: extras && await quality(candidate, half) })
+          trials.push({ arm: prefillPlan.arm, effective, production, range, errors, boundaries, quality: extras && await quality(candidate, half) })
         } finally { candidate.gpu.close() }
       }
       async function verifyRecovery(candidate, reason) {
@@ -226,7 +236,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         recoveries.push({ batchPlan, batchFallback, errors })
       }
       if (extras) {
-        const masked = await open(undefined, {
+        const masked = await open(precision ? plans.find(p => p.arm === 'D') : undefined, {
           async requestAdapter(options) {
             const adapter = await api.requestAdapter(options)
             return { info: adapter.info, features: new Set(), requestDevice(descriptor) {
@@ -265,7 +275,15 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           }
           return original(...args)
         }
-        if (attention) {
+        if (precision) {
+          const prediction = await retry.prefill(promptIds)
+          const { batchPlan, batchFallback } = retry.gpu
+          check(batchFallback?.includes('Injected') && !batchPlan.precision && batchPlan.half &&
+            batchPlan.qkv && batchPlan.ffn === 'swiglu' && batchPlan.attention === plans[0].attention,
+            'Expected original mixed graph')
+          matched('count/0', prediction, true, batchPlan.attention)
+          recoveries.push({ batchPlan, batchFallback })
+        } else if (attention) {
           const prediction = await retry.prefill(promptIds)
           const { batchPlan, batchFallback } = retry.gpu
           check(batchFallback?.includes('Injected') && !batchPlan.attention && batchPlan.half &&
@@ -299,7 +317,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
     const reset = await stream(false)
     check(first.text === '1, 2, 3, 4, 5, 6' && stopped.text === '1, ' &&
       JSON.stringify(first) === JSON.stringify(reset), 'Stream or reset mismatch')
-    return { info, decisions, trials, recoveries, ...(combined && { exactControlVectors: controls.size }), first, stopped, reset: true }
+    return { info, decisions, trials, recoveries, ...((combined || precision) && { exactControlVectors: controls.size }), first, stopped, reset: true }
   } finally { model.gpu.close() }
 }
 
@@ -307,7 +325,8 @@ const args = process.argv.slice(2)
 let plans
 const attention = args[0] === '--attention'
 const combined = args[0] === '--combined'
-const mixed = attention || combined || args[0] === '--mixed'
+const precision = args[0] === '--precision'
+const mixed = precision || attention || combined || args[0] === '--mixed'
 if (mixed) {
   args.shift()
 }
@@ -332,6 +351,10 @@ for (const size of selected) {
     // Compare fusion bit-for-bit with the same attention on both sides.
     if (size === '3') plans.push({ arm: 'A37', ...arms.A, attention: 'combined' })
     plans.push({ arm: 'P', ...arms.D, ...(size === '3' && { attention: 'combined' }) })
+  }
+  if (precision) {
+    const arms = precisionArms(size)
+    plans = Object.entries({ ...arms, P: arms.A }).map(([arm, plan]) => ({ arm, ...plan }))
   }
   const fixture = scalingProtocol(size).fixtures.short
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])
@@ -378,8 +401,9 @@ for (const size of selected) {
   }
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
-  const input = { variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
-  const dawn = await exercise(input, { api, runtime, read: path => readFile(files.get(path)) })
+  const sampleWeights = precision && weights(await readFile(path), variant)
+  const input = { precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
     await page.goto(origin)
@@ -387,11 +411,15 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
-      if (combined || attention) {
+      if (combined || attention || precision) {
         const control = backend.trials.find(t => t.arm === (attention || trial.effective.half ? 'A' : 'A32'))
-        assert.deepEqual(trial.quality.map(q => q.ids), control.quality.map(q => q.ids))
+        const ids = t => t.quality.map(q => q.ids)
+        if (precision && trial.effective.precision?.products) {
+          if (JSON.stringify(ids(trial)) !== JSON.stringify(ids(control)))
+            console.log('Review free generation differences', size, trial.arm)
+        } else assert.deepEqual(ids(trial), ids(control))
       }
       const results = [...trial.errors, ...trial.quality.flatMap(q => q.comparisons),
         ...trial.boundaries.flatMap(b => [b.prefill, b.decode, ...Object.values(b.versusA ?? {})])]
@@ -404,5 +432,5 @@ for (const size of selected) {
     for (const [name, result] of Object.entries({ chrome, dawn }))
       console.log(size, name, result.first.text, 'maximum direct and FP32 errors',
         ...['max', 'fp32Max'].map(key => Math.max(...result.decisions.map(s => s[key]))))
-  })
+  }, precision ? 'tests/range.js' : undefined)
 }

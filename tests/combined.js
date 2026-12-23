@@ -2,7 +2,8 @@ import { connect } from '../src/gpu.js'
 import { models } from '../src/gguf.js'
 import { gguf, split } from '../src/q4.js'
 import { tuned } from '../src/panels.js'
-import { swiglu } from '../src/kernels.js'
+import { narrow, dot4, normalized } from './products.js'
+import { rms, rmsHalf, swiglu } from '../src/kernels.js'
 
 function check(actual, expected, label) {
   if (!(Math.abs(actual - expected) <= 2e-4 * (1 + Math.abs(expected))))
@@ -10,19 +11,22 @@ function check(actual, expected, label) {
 }
 
 // Read nibbles and binary16 scales directly from the original GGUF bytes.
-function dot(data, x, n, row, col, half) {
+function dot(data, x, n, row, col, half, products) {
+  const inputs = [], weights = []
   let sum = 0
   for (let i = 0; i < n; i++) {
     const offset = Math.floor((col * n + i) / 32) * 18
     const pair = data.getUint8(offset + 2 + i % 16)
     const weight = ((i % 32 < 16 ? pair & 15 : pair >> 4) - 8) * data.getFloat16(offset, true)
     const a = x[row * n + i]
-    sum += half ? Math.f16round(a) * Math.f16round(weight) : a * weight
+    inputs[i % 4] = half ? narrow(a) : a
+    weights[i % 4] = half ? Math.f16round(weight) : weight
+    if (i % 4 === 3) sum = Math.fround(sum + dot4(inputs, weights, products))
   }
   return sum
 }
 
-async function exercise(gpu, { width: n, kv, hidden }, layout, half) {
+async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = false) {
   const { device } = gpu
   const rows = 35
   const { shapes } = tuned(n, half)
@@ -35,7 +39,36 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half) {
   const x = Float32Array.from({ length: 64 * n }, (_, i) => Math.cos(i / 13) * 0.17)
   x.fill(0, 0, 4 * n)
   for (const [i, v] of [0, 1024, -1024, 0.001].entries()) x[i * n] = v
+  const precision = { norm: true, gate: true, products: products ? 'all' : undefined }
   const input = buffer(x.byteLength, new Uint8Array(x.buffer))
+  async function evaluate(code, bindings, groups, count, type) {
+    const out = bindings[2], stage = gpu.staging(out.size)
+    const run = gpu.kernel('precision', code, bindings, groups)
+    const encoder = device.createCommandEncoder()
+    const pass = encoder.beginComputePass()
+    run(pass, count)
+    pass.end()
+    gpu.copyReadback(encoder, out, stage)
+    gpu.submit(encoder)
+    const result = await gpu.read(stage, type)
+    stage.destroy()
+    return result
+  }
+  const upload = values => buffer(values.byteLength, new Uint8Array(values.buffer))
+  const packed = half && upload(Float16Array.from(x, narrow))
+  if (half) {
+    const weights = new Float32Array(n).fill(1)
+    weights.set([1e6, -1e6, 0, -0])
+    const w = upload(weights)
+    const full = await evaluate(rms, [input, w, buffer(x.byteLength)], 1, rows, Float32Array)
+    const direct = await evaluate(rmsHalf, [input, w, buffer(x.byteLength / 2)], 1, rows, Float16Array)
+    for (let i = 0; i < rows * n; i++)
+      if (!Object.is(direct[i], narrow(full[i]))) throw Error('RMS operand ' + i)
+    for (const r of [0, 1, 2, 3, 34]) {
+      const ref = normalized(x.subarray(r * n, (r + 1) * n), weights)
+      for (const i of [0, 1, 2, 3, 64, n - 1]) check(direct[r * n + i], ref[i], 'rms')
+    }
+  }
   function matrix(name, m, seed, biased = false) {
     const data = new DataView(new ArrayBuffer(n * m / 32 * 18))
     for (let b = 0; b < n * m / 32; b++) {
@@ -51,8 +84,8 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half) {
     const out = buffer(64 * m * 4)
     const args = [input, w, out]
     if (biased) args.push(b)
-    const run = gpu.kernel(name, layout.panel(n, biased ? 'bias' : 'write', shape, half), args, m / shape.channels)
-    const cpu = (r, c) => dot(data, x, n, r, c, half) + (biased ? bias[c] : 0)
+    const run = gpu.kernel(name, layout.panel(n, biased ? 'bias' : 'write', shape, half, false, products), args, m / shape.channels)
+    const cpu = (r, c) => dot(data, x, n, r, c, half, products) + (biased ? bias[c] : 0)
     return { name, w, out, b, cpu, m, separate: pass => run(pass, Math.ceil(rows / shape.rows)) }
   }
   const q = matrix('attn_q', n, 1, true), k = matrix('attn_k', kv, 2, true)
@@ -99,14 +132,48 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half) {
       args[args.indexOf(output.out)] = fresh
       output.out = fresh
     }
-    const kernel = gpu.kernel(mode, layout.combined(n, mode, shape, half, kv), [input, ...args], m / shape.channels)
+    const kernel = gpu.kernel(mode, layout.combined(n, mode, shape, half, kv, half ? { ...precision, gate: false } : {}), [packed || input, ...args], m / shape.channels)
     await compare(mode, outputs, pass => kernel(pass, Math.ceil(rows / shape.rows)))
   }
   await combined('qkv', [q, k, v], [q.w, q.out, k.w, v.w, k.out, v.out, q.b, k.b, v.b], shapes.attn_q, n + 2 * kv)
   await combined('joint', [g, u], [g.w, g.out, u.w, u.out], shapes.ffn_gate, hidden)
   await combined('swiglu', [g], [g.w, g.out, u.w], shapes.ffn_gate, hidden)
+  let extremes
+  if (half) {
+    const shape = shapes.ffn_gate
+    const gate = buffer(64 * hidden * 2)
+    const direct = await evaluate(layout.combined(n, 'swiglu', shape, true, kv, precision),
+      [packed, g.w, gate, u.w], hidden / shape.channels, Math.ceil(rows / shape.rows), Float16Array)
+    for (let i = 0; i < rows * hidden; i++)
+      if (!Object.is(direct[i], narrow(expected.get('swiglu')[i]))) throw Error('SwiGLU operand ' + i)
+    // Exercise the down shape, with one column per case and nonzero residual.
+    const down = shapes.ffn_down
+    const data = new DataView(new ArrayBuffer(n * hidden / 32 * 18))
+    for (let b = 0; b < n * hidden / 32; b++) {
+      const col = Math.floor(b * 32 / hidden) % 4
+      data.setFloat16(18 * b, [1, 0.75, 2, 2 ** -11][col], true)
+      for (let i = 0; i < 16; i++) data.setUint8(18 * b + 2 + i, 0x99)
+    }
+    const bytes = new Uint8Array(data.buffer)
+    const weights = upload(layout.pack ? layout.pack(bytes) : bytes)
+    const values = new Float16Array(64 * hidden)
+    values.fill(1, 0, hidden)
+    values[0] = 65504
+    values[hidden] = 1 + 2 ** -10
+    values[2 * hidden] = 2 ** -14
+    values[34 * hidden] = -65504
+    const output = await evaluate(layout.panel(hidden, 'add', down, true, true, products),
+      [upload(values), weights, upload(new Float32Array(64 * n).fill(2 ** -24))],
+      n / down.channels, Math.ceil(rows / down.rows), Float32Array)
+    extremes = []
+    for (const r of [0, 1, 2, 34]) for (let c = 0; c < 4; c++) {
+      const ref = Math.fround(dot(data, values, hidden, r, c, true, products) + 2 ** -24)
+      if (output[r * n + c] !== ref) throw Error(['down', r, c, ref, output[r * n + c]].join(' '))
+      extremes.push(ref)
+    }
+  }
   for (const b of buffers) b.destroy()
-  return { n, kv, hidden, rows, half, layout: layout.pack ? 'split' : 'gguf', maxDelta }
+  return { n, kv, hidden, rows, half, products, extremes, layout: layout.pack ? 'split' : 'gguf', maxDelta }
 }
 
 export async function verify(api) {
@@ -115,9 +182,11 @@ export async function verify(api) {
     const records = []
     if (gpu.info.fallback !== false) throw Error('Hardware GPU required')
     for (const variant of ['q4_0', '1.5b', '3b'])
-      for (const layout of [gguf, split])
+      for (const layout of [gguf, split]) {
         for (const half of gpu.info.shaderF16 ? [false, true] : [false])
           records.push(await exercise(gpu, models[variant], layout, half))
+        if (gpu.info.shaderF16) records.push(await exercise(gpu, models[variant], layout, true, true))
+      }
     return { adapter: gpu.info, records }
   } finally { gpu.close() }
 }

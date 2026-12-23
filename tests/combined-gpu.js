@@ -12,7 +12,7 @@ if (process.argv.includes('--browser')) {
     const page = await browser.newPage()
     await page.goto(origin)
     const chrome = await page.evaluate(async () => (await import('/previous.js')).verify(navigator.gpu))
-    for (const result of [chrome, dawn]) assert.equal(result.records.length, 12)
+    for (const result of [chrome, dawn]) assert.equal(result.records.length, 18)
     const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
     await mkdir('artifacts', { recursive: true })
     await writeFile('artifacts/combined-operators.json',

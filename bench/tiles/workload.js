@@ -32,7 +32,7 @@ async function open(api, read, variant, plan) {
     const run = kernel(label, code, bindings, groups)
     if (label === 'matmul.q4_0' && bindings[1].label.startsWith('blk.0.'))
       projections[bindings[1].label.split('.')[2]] = { run, bindings }
-    if (label.startsWith('batch.') || label === 'swiglu')
+    if (label.startsWith('batch.') || label === 'swiglu' || label === 'rms')
       projections[label] ??= { run, bindings }
     return run
   }
@@ -98,6 +98,7 @@ async function isolate({ model: { gpu, info }, projections }, screen = false, co
     }
   }
   if (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn) {
+    if (projections.rms) await measure('rms', projections.rms.run, 1)
     for (const label of ['batch.qkv', 'batch.joint', 'batch.swiglu', 'swiglu']) {
       if (!projections[label]) continue
       const { shapes } = gpu.batchPlan
@@ -133,7 +134,7 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, attention, expected }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, precision, attention, expected }) {
   if (screen) {
     const current = await open(api, read, variant, arms.B)
     try {
@@ -171,7 +172,9 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
     const plan = arms[arm] ?? expected
     if (mixed) {
-      if (attention) check(batchPlan.attention === plan.attention &&
+      if (precision) check(JSON.stringify(batchPlan.precision) === JSON.stringify(plan.precision) &&
+        !dispatches.convert && model.gpu.device.features.has('shader-f16'), 'Unexpected precision path')
+      if (attention || precision) check(batchPlan.attention === plan.attention &&
         dispatches.attention === model.info.config.layers * (prefillSubmissions + budget - 1), 'Unexpected attention path')
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')

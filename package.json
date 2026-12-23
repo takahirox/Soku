@@ -33,6 +33,8 @@
     "bench:mixed": "node bench/tiles/run.js --mixed",
     "test:mixed": "node tests/scaling.js --mixed",
     "test:combined": "node tests/combined-gpu.js --browser && node tests/scaling.js --combined",
+    "test:precision": "node tests/combined-gpu.js --browser && node tests/scaling.js --precision",
+    "bench:precision": "node bench/tiles/run.js --precision",
     "bench:combined": "node bench/tiles/run.js --combined",
     "bench:attention": "node bench/tiles/run.js --attention",
     "test:attention": "node bench/attention/run.js && node tests/scaling.js --attention"

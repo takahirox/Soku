@@ -90,19 +90,19 @@ export async function prepare(gpu, tensors, status, options = {}) {
   // prefill. Tiled kernels round up to whole groups and mask trailing rows.
   function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment, kernel) {
     const batch = rows > 1
-    const activation = (name, n) => allocate(name, n * rows * 4)
+    const { qkv, ffn, precision } = experiment ?? {}
+    const activation = (name, n, half) => allocate(name, n * rows * (half ? 2 : 4))
     const x = allocate('residual', width * rows * 4, null,
       GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
-    const norm = batch ? activation('normalized', width) : normalized
+    const norm = batch ? activation('normalized', width, precision?.norm) : normalized
     const compact = experiment?.reuse && allocate('half norm', width * rows * 2)
     const q = activation('query', width), k = activation('key', kv), v = activation('value', kv)
     const attn = activation('attention', width)
-    const gate = batch ? activation('gate', hidden) : activated
-    const { qkv, ffn } = experiment ?? {}
+    const gate = batch ? activation('gate', hidden, precision?.gate) : activated
     const up = (batch ? ffn !== 'swiglu' : !fused) ? activation('up', hidden) : undefined
     const body = [], head = []
     function normalize(list, name) {
-      list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
+      list.push(gpu.kernel('rms', precision?.norm ? wgsl.rmsHalf : wgsl.rms, [x, single(name + '.weight'), norm], 1))
       if (compact) list.push(gpu.kernel('convert', convert(width), [norm, compact], Math.ceil(width / 256)))
     }
     function project(list, name, input, output, mode = 'write', override) {
@@ -114,7 +114,11 @@ export async function prepare(gpu, tensors, status, options = {}) {
         if (batch) {
           const shape = experiment?.shapes[name.split('.')[2]]
           const source = layout ?? gguf
-          const code = shape ? source.panel(n, mode, shape, experiment.half, packed) : source.matmul(n, mode, tile)
+          const down = input === gate
+          const direct = down && precision?.gate
+          const products = down && ['down', 'all'].includes(precision?.products)
+          const code = shape ? source.panel(n, mode, shape, experiment.half, packed || direct, products) :
+            source.matmul(n, mode, tile)
           const run = gpu.kernel('matmul.q4_0', code, bindings, count / (shape?.channels ?? (tile === tileRows ? 8 : 32)))
           list.push((pass, length) => run(pass, Math.ceil(length / (shape?.rows ?? tile))))
         } else {
@@ -125,7 +129,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       }
     }
     function combined(mode, shape, buffers, channels) {
-      const code = (table.layout ?? gguf).combined(width, mode, shape, experiment.half, kv)
+      const code = (table.layout ?? gguf).combined(width, mode, shape, experiment.half, kv, precision)
       const run = gpu.kernel('batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
       body.push((pass, length) => run(pass, Math.ceil(length / shape.rows)))
     }
@@ -227,13 +231,16 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
 
+  // A failed experimental graph first retries the original fused graph
+  // (including its attention plan), then the existing fallback ladder.
+  const original = request?.precision ? { ...request, precision: undefined } : request
   const separate = eligible && (request.qkv || request.ffn) ?
-    { ...request, qkv: undefined, ffn: undefined } : undefined
+    { ...original, qkv: undefined, ffn: undefined } : undefined
   const experiment = combine ? request : separate
   const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
   let batch
   async function setupBatch(choice, kernel) {
-    const { capacity, tile, shapes, half, reuse, qkv, ffn } = choice
+    const { capacity, tile, shapes, half, reuse, qkv, ffn, precision } = choice
     const start = performance.now()
     const result = await gpu.setupBatch(allocate => {
       const { x, body } = graph(capacity, allocate, tile, shapes && choice, kernel)
@@ -242,6 +249,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
       return { x, body, ids, gather, capacity, tile, details: {
         ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
+        ...(precision && { precision }),
         ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes }),
       } }
     })
@@ -262,7 +270,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const name = request?.shapes && !combine ? undefined : request?.attention
       const kernel = name && attentionPlan(name, config, device.limits)
       if (name && !kernel) gpu.batchFallback = 'Unsupported attention plan'
-      if (kernel) {
+      if (plan.precision) {
         try {
           batch = await setupBatch(plan, kernel)
         } catch (error) {
@@ -271,8 +279,18 @@ export async function prepare(gpu, tensors, status, options = {}) {
           gpu.batchFallback = error.message
         }
       }
+      const control = plan.precision ? original : plan
+      if (!batch && kernel) {
+        try {
+          batch = await setupBatch(control, kernel)
+        } catch (error) {
+          if (!(error instanceof SetupError)) throw error
+          gpu.check()
+          gpu.batchFallback = error.message
+        }
+      }
       try {
-        batch ??= await setupBatch(plan)
+        batch ??= await setupBatch(control)
       } catch (error) {
         if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === baseline.capacity)) throw error
         gpu.check()
