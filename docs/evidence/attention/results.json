@@ -1,5 +1,5 @@
 {
-  "revision": "68d9dae9999e526cf2b98ea604cb49a7f194e453",
+  "revision": "9da5db84c4ab0f355f1a784475c98ff226e43b38",
   "oracle": "llama.cpp bb4caa754",
   "native": {
     "q4_0": {
@@ -34,8 +34,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 2385.883166,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 477.49458300000003,
       "promptIds": [
         151644,
         8948,
@@ -101,15 +101,16 @@
       ],
       "generated": 16,
       "reason": "length",
-      "ttftMs": 44.64762500000006,
-      "decodeTokensPerSecond": 162.63696010790784,
+      "ttftMs": 33.40329200000002,
+      "decodeTokensPerSecond": 281.64893282937703,
       "dispatches": {
         "gather.q4_0": 5,
         "rms": 784,
-        "matmul.q4_0": 168,
+        "batch.qkv": 24,
         "rope": 384,
         "attention": 384,
-        "swiglu": 24,
+        "matmul.q4_0": 48,
+        "batch.swiglu": 24,
         "matvec.q8_0": 80,
         "greedy.tiles": 16,
         "greedy.final": 16,
@@ -168,11 +169,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 1.6763750000000073,
-      "prefillMs": 40.92275000000018,
-      "prefillDispatches": 301,
+      "tokenizationMs": 1.3040419999999813,
+      "prefillMs": 31.024999999999977,
+      "prefillDispatches": 205,
       "prefillSubmissions": 1
     },
     "fp16": {
@@ -207,7 +210,7 @@
       "weightBytes": 1260477952,
       "weightLayout": "gguf",
       "gpuBufferBytes": 1274331840,
-      "loadMs": 2219.337333,
+      "loadMs": 886.2354170000001,
       "promptIds": [
         151644,
         8948,
@@ -273,8 +276,8 @@
       ],
       "generated": 16,
       "reason": "length",
-      "ttftMs": 209.64116700000022,
-      "decodeTokensPerSecond": 153.4770219318664,
+      "ttftMs": 162.59041700000012,
+      "decodeTokensPerSecond": 194.0147535027038,
       "dispatches": {
         "embedding.f16": 57,
         "rms": 2752,
@@ -287,8 +290,8 @@
       },
       "submissions": 57,
       "prefill": "serial",
-      "tokenizationMs": 1.832332999999835,
-      "prefillMs": 205.73629200000005,
+      "tokenizationMs": 1.3130419999999958,
+      "prefillMs": 160.0439580000001,
       "prefillDispatches": 12146,
       "prefillSubmissions": 42
     },
@@ -324,8 +327,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 1152.348291,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 487.833667,
       "promptIds": [
         151644,
         8948,
@@ -432,15 +435,16 @@
       ],
       "generated": 64,
       "reason": "length",
-      "ttftMs": 44.41141700000003,
-      "decodeTokensPerSecond": 196.35601142619936,
+      "ttftMs": 32.06424999999996,
+      "decodeTokensPerSecond": 269.35902211182315,
       "dispatches": {
         "gather.q4_0": 5,
         "rms": 3136,
-        "matmul.q4_0": 168,
+        "batch.qkv": 24,
         "rope": 1536,
         "attention": 1536,
-        "swiglu": 24,
+        "matmul.q4_0": 48,
+        "batch.swiglu": 24,
         "matvec.q8_0": 320,
         "greedy.tiles": 64,
         "greedy.final": 64,
@@ -499,11 +503,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 2.258542000000034,
-      "prefillMs": 39.73037499999987,
-      "prefillDispatches": 301,
+      "tokenizationMs": 1.294749999999965,
+      "prefillMs": 29.49750000000006,
+      "prefillDispatches": 205,
       "prefillSubmissions": 1
     },
     "repeatedTags": {
@@ -538,8 +544,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 667.709458,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 481.1455,
       "promptIds": [
         151644,
         8948,
@@ -834,15 +840,16 @@
       ],
       "generated": 62,
       "reason": "eos",
-      "ttftMs": 86.23487499999999,
-      "decodeTokensPerSecond": 154.86129600499112,
+      "ttftMs": 70.69095799999997,
+      "decodeTokensPerSecond": 173.30864569669177,
       "dispatches": {
         "gather.q4_0": 20,
         "rms": 3231,
-        "matmul.q4_0": 672,
+        "batch.qkv": 96,
         "rope": 1584,
         "attention": 1584,
-        "swiglu": 96,
+        "matmul.q4_0": 192,
+        "batch.swiglu": 96,
         "matvec.q8_0": 315,
         "greedy.tiles": 63,
         "greedy.final": 63,
@@ -901,11 +908,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 1.8070829999999205,
-      "prefillMs": 82.583125,
-      "prefillDispatches": 1180,
+      "tokenizationMs": 1.3415830000000142,
+      "prefillMs": 68.12695800000006,
+      "prefillDispatches": 796,
       "prefillSubmissions": 4
     }
   },
@@ -1046,7 +1055,7 @@
         8
       ],
       "updates": 64,
-      "dispatchCalls": 15988,
+      "dispatchCalls": 15892,
       "variant": "q4_0",
       "sha256": "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
       "config": {
@@ -1076,8 +1085,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 896,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 607.1000003814697,
       "promptIds": [
         151644,
         8948,
@@ -1184,15 +1193,16 @@
       ],
       "generated": 64,
       "reason": "length",
-      "ttftMs": 15,
-      "decodeTokensPerSecond": 241.5644170012471,
+      "ttftMs": 12.400000095367432,
+      "decodeTokensPerSecond": 269.8072805139186,
       "dispatches": {
         "gather.q4_0": 5,
         "rms": 3136,
-        "matmul.q4_0": 168,
+        "batch.qkv": 24,
         "rope": 1536,
         "attention": 1536,
-        "swiglu": 24,
+        "matmul.q4_0": 48,
+        "batch.swiglu": 24,
         "matvec.q8_0": 320,
         "greedy.tiles": 64,
         "greedy.final": 64,
@@ -1251,11 +1261,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 0.20000028610229492,
-      "prefillMs": 14.799999713897705,
-      "prefillDispatches": 301,
+      "tokenizationMs": 0.09999990463256836,
+      "prefillMs": 12.300000190734863,
+      "prefillDispatches": 205,
       "prefillSubmissions": 1
     },
     "repeatedTags": {
@@ -1391,7 +1403,7 @@
         8
       ],
       "updates": 62,
-      "dispatchCalls": 16618,
+      "dispatchCalls": 16234,
       "variant": "q4_0",
       "sha256": "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
       "config": {
@@ -1421,8 +1433,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 896,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 607.1000003814697,
       "promptIds": [
         151644,
         8948,
@@ -1717,15 +1729,16 @@
       ],
       "generated": 62,
       "reason": "eos",
-      "ttftMs": 60.299999713897705,
-      "decodeTokensPerSecond": 164.86486486486487,
+      "ttftMs": 47.60000038146973,
+      "decodeTokensPerSecond": 176.55571635311142,
       "dispatches": {
         "gather.q4_0": 20,
         "rms": 3231,
-        "matmul.q4_0": 672,
+        "batch.qkv": 96,
         "rope": 1584,
         "attention": 1584,
-        "swiglu": 96,
+        "matmul.q4_0": 192,
+        "batch.swiglu": 96,
         "matvec.q8_0": 315,
         "greedy.tiles": 63,
         "greedy.final": 63,
@@ -1784,11 +1797,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 0.39999961853027344,
-      "prefillMs": 59.90000009536743,
-      "prefillDispatches": 1180,
+      "tokenizationMs": 0.3000001907348633,
+      "prefillMs": 47.30000019073486,
+      "prefillDispatches": 796,
       "prefillSubmissions": 4
     },
     "interrupted": {
@@ -1821,8 +1836,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 896,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 607.1000003814697,
       "promptIds": [
         151644,
         8948,
@@ -1876,10 +1891,11 @@
       "dispatches": {
         "gather.q4_0": 5,
         "rms": 49,
-        "matmul.q4_0": 168,
+        "batch.qkv": 24,
         "rope": 24,
         "attention": 24,
-        "swiglu": 24,
+        "matmul.q4_0": 48,
+        "batch.swiglu": 24,
         "matvec.q8_0": 5,
         "greedy.tiles": 1,
         "greedy.final": 1
@@ -1935,11 +1951,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 0.40000009536743164,
-      "prefillMs": 13.099999904632568,
-      "prefillDispatches": 301,
+      "tokenizationMs": 0.3000001907348633,
+      "prefillMs": 10.599999904632568,
+      "prefillDispatches": 205,
       "prefillSubmissions": 1
     },
     "base": "/Soku/",
@@ -1983,7 +2001,7 @@
         8
       ],
       "updates": 16,
-      "dispatchCalls": 4036,
+      "dispatchCalls": 3940,
       "variant": "q4_0",
       "sha256": "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
       "config": {
@@ -2013,8 +2031,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 896,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 607.1000003814697,
       "promptIds": [
         151644,
         8948,
@@ -2080,15 +2098,16 @@
       ],
       "generated": 16,
       "reason": "length",
-      "ttftMs": 56.700000286102295,
-      "decodeTokensPerSecond": 230.414746881322,
+      "ttftMs": 33.59999990463257,
+      "decodeTokensPerSecond": 286.2595414637436,
       "dispatches": {
         "gather.q4_0": 5,
         "rms": 784,
-        "matmul.q4_0": 168,
+        "batch.qkv": 24,
         "rope": 384,
         "attention": 384,
-        "swiglu": 24,
+        "matmul.q4_0": 48,
+        "batch.swiglu": 24,
         "matvec.q8_0": 80,
         "greedy.tiles": 16,
         "greedy.final": 16,
@@ -2147,16 +2166,19 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 1.200000286102295,
-      "prefillMs": 53.299999713897705,
-      "prefillDispatches": 301,
+      "tokenizationMs": 0.9000000953674316,
+      "prefillMs": 31,
+      "prefillDispatches": 205,
       "prefillSubmissions": 1
     },
     "stopped": {
-      "text": "Here are the numbers from 1 to 200, one",
+      "text": "Here are the numbers from 1 to 200, one per",
       "copies": [
+        8,
         8,
         8,
         8,
@@ -2188,10 +2210,11 @@
         8,
         8,
         8,
+        8,
         8
       ],
-      "updates": 14,
-      "dispatchCalls": 3787,
+      "updates": 15,
+      "dispatchCalls": 3940,
       "variant": "q4_0",
       "sha256": "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
       "config": {
@@ -2221,8 +2244,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 896,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 607.1000003814697,
       "promptIds": [
         151644,
         8948,
@@ -2285,27 +2308,29 @@
         15,
         15,
         11,
-        825
+        825,
+        817
       ],
-      "generated": 14,
+      "generated": 15,
       "reason": "stopped",
-      "ttftMs": 13.400000095367432,
-      "decodeTokensPerSecond": 254.40313159024996,
+      "ttftMs": 11.599999904632568,
+      "decodeTokensPerSecond": 267.6864259385411,
       "dispatches": {
         "gather.q4_0": 5,
-        "rms": 735,
-        "matmul.q4_0": 168,
-        "rope": 360,
-        "attention": 360,
-        "swiglu": 24,
-        "matvec.q8_0": 75,
-        "greedy.tiles": 15,
-        "greedy.final": 15,
-        "embedding.q4_0": 14,
-        "matvec.q4_0": 1680,
-        "ffn.swiglu": 336
+        "rms": 784,
+        "batch.qkv": 24,
+        "rope": 384,
+        "attention": 384,
+        "matmul.q4_0": 48,
+        "batch.swiglu": 24,
+        "matvec.q8_0": 80,
+        "greedy.tiles": 16,
+        "greedy.final": 16,
+        "embedding.q4_0": 15,
+        "matvec.q4_0": 1800,
+        "ffn.swiglu": 360
       },
-      "submissions": 15,
+      "submissions": 16,
       "prefill": "batch",
       "batchPlan": {
         "tile": 16,
@@ -2356,11 +2381,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 0.3000001907348633,
-      "prefillMs": 13.099999904632568,
-      "prefillDispatches": 301,
+      "tokenizationMs": 0.19999980926513672,
+      "prefillMs": 11.400000095367432,
+      "prefillDispatches": 205,
       "prefillSubmissions": 1
     },
     "japanese": {
@@ -2388,7 +2415,7 @@
         8
       ],
       "updates": 8,
-      "dispatchCalls": 2293,
+      "dispatchCalls": 2197,
       "variant": "q4_0",
       "sha256": "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
       "config": {
@@ -2418,8 +2445,8 @@
       },
       "weightBytes": 422782464,
       "weightLayout": "split",
-      "gpuBufferBytes": 440090560,
-      "loadMs": 896,
+      "gpuBufferBytes": 438845376,
+      "loadMs": 607.1000003814697,
       "promptIds": [
         151644,
         8948,
@@ -2470,15 +2497,16 @@
       ],
       "generated": 8,
       "reason": "eos",
-      "ttftMs": 15.599999904632568,
-      "decodeTokensPerSecond": 256.4102590974199,
+      "ttftMs": 12.099999904632568,
+      "decodeTokensPerSecond": 272.373537823864,
       "dispatches": {
         "gather.q4_0": 5,
         "rms": 441,
-        "matmul.q4_0": 168,
+        "batch.qkv": 24,
         "rope": 216,
         "attention": 216,
-        "swiglu": 24,
+        "matmul.q4_0": 48,
+        "batch.swiglu": 24,
         "matvec.q8_0": 45,
         "greedy.tiles": 9,
         "greedy.final": 9,
@@ -2537,11 +2565,13 @@
           }
         },
         "half": true,
-        "reuse": false
+        "reuse": false,
+        "qkv": true,
+        "ffn": "swiglu"
       },
-      "tokenizationMs": 1.3999996185302734,
-      "prefillMs": 14.200000286102295,
-      "prefillDispatches": 301,
+      "tokenizationMs": 1.0999999046325684,
+      "prefillMs": 11,
+      "prefillDispatches": 205,
       "prefillSubmissions": 1
     },
     "resetIds": [

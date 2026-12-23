@@ -1,5 +1,5 @@
 {
-  "revision": "68d9dae9999e526cf2b98ea604cb49a7f194e453",
+  "revision": "9da5db84c4ab0f355f1a784475c98ff226e43b38",
   "browser": "159.0.8154.113",
   "oracle": "llama.cpp bb4caa754",
   "fixture": {
@@ -82,7 +82,7 @@
       "weightBytes": 1991923712,
       "weightLayout": "split",
       "gpuBufferBytes": 2030966792,
-      "loadMs": 2408.8929999999964
+      "loadMs": 1843.8707910000012
     },
     "decisions": [
       {
@@ -387,7 +387,7 @@
       "weightBytes": 1991923712,
       "weightLayout": "split",
       "gpuBufferBytes": 2030966792,
-      "loadMs": 6386.650000095367
+      "loadMs": 3441.795000076294
     },
     "decisions": [
       {

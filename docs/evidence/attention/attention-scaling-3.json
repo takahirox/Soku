@@ -1,5 +1,5 @@
 {
-  "revision": "68d9dae9999e526cf2b98ea604cb49a7f194e453",
+  "revision": "9da5db84c4ab0f355f1a784475c98ff226e43b38",
   "browser": "159.0.8154.113",
   "oracle": "llama.cpp bb4caa754",
   "fixture": {
@@ -764,7 +764,7 @@
       "weightBytes": 1991923712,
       "weightLayout": "split",
       "gpuBufferBytes": 2030966792,
-      "loadMs": 1954.778999999995
+      "loadMs": 2012.2805830000143
     },
     "decisions": [
       {
@@ -1028,9 +1028,11 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
-        "production": true,
+        "production": false,
         "errors": [
           {
             "max": 0.021653175354003906,
@@ -1859,6 +1861,8 @@
           },
           "half": true,
           "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu",
           "attention": "shared",
           "attentionBytes": 2176
         },
@@ -2691,6 +2695,8 @@
           },
           "half": true,
           "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu",
           "attention": "blocked",
           "attentionBytes": 8448
         },
@@ -3523,10 +3529,12 @@
           },
           "half": true,
           "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu",
           "attention": "combined",
           "attentionBytes": 8704
         },
-        "production": false,
+        "production": true,
         "errors": [
           {
             "max": 0.017653942108154297,
@@ -6179,7 +6187,9 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "batchFallback": "WebGPU batch setup failed: Injected candidate failure",
         "delta": {
@@ -6283,7 +6293,7 @@
       "weightBytes": 1991923712,
       "weightLayout": "split",
       "gpuBufferBytes": 2030966792,
-      "loadMs": 7472.505000114441
+      "loadMs": 3388.5250000953674
     },
     "decisions": [
       {
@@ -6547,9 +6557,11 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
-        "production": true,
+        "production": false,
         "errors": [
           {
             "max": 0.021653175354003906,
@@ -7378,6 +7390,8 @@
           },
           "half": true,
           "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu",
           "attention": "shared",
           "attentionBytes": 2176
         },
@@ -8210,6 +8224,8 @@
           },
           "half": true,
           "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu",
           "attention": "blocked",
           "attentionBytes": 8448
         },
@@ -9042,10 +9058,12 @@
           },
           "half": true,
           "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu",
           "attention": "combined",
           "attentionBytes": 8704
         },
-        "production": false,
+        "production": true,
         "errors": [
           {
             "max": 0.017653942108154297,
@@ -11698,7 +11716,9 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "batchFallback": "WebGPU batch setup failed: Injected candidate failure",
         "delta": {

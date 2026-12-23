@@ -5,8 +5,10 @@ and [mixed precision](mixed.md) for projection geometry. The [FP32 experiments](
 established the 64-ID chunk and fallback schedule. The original serial
 versus batch experiment below remains an FP32 control.
 
-See the [attention experiments](attention.md) for the separate shared
-softmax and tiled KV controls, verification and measurements.
+On the fused mixed 3B path, [tiled attention](attention.md) shares KV
+panels across four query rows and shares softmax weights within each row.
+The 480-ID trials motivated this choice. The 0.5B and 1.5B paths keep
+the original attention shader, as do FP32 fallback and serial decode.
 
 ## Reproduce
 
