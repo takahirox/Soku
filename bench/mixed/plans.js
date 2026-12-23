@@ -13,4 +13,11 @@ export function plan(half, choices = {}, reuse = false) {
   return { ...A, shapes, half, reuse }
 }
 
-export const finalists = { A, B: plan(true), R: plan(true, {}, true) }
+// Hold geometry fixed across C and D to isolate the effect of precision.
+export function finalists(size) {
+  const choices = { attn_q: 'narrow', attn_k: 'narrow', attn_v: 'narrow', ffn_down: 'narrow' }
+  if (size !== '0.5') Object.assign(choices, {
+    attn_output: 'narrow', ffn_gate: 'square', ffn_up: 'square', ffn_down: 'deep',
+  })
+  return { A, B: plan(true), C: plan(false, choices), D: plan(true, choices), R: plan(true, {}, true) }
+}

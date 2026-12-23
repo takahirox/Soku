@@ -223,7 +223,6 @@ let plans
 const mixed = args[0] === '--mixed'
 if (mixed) {
   args.shift()
-  plans = Object.values(finalists)
 }
 if (args[0] === '--tiles') {
   args.shift()
@@ -233,6 +232,7 @@ if (args[0] === '--tiles') {
 }
 const selected = args.length ? args : sizes
 for (const size of selected) {
+  if (mixed) plans = Object.values(finalists(size))
   const variant = variantFor(size)
   const fixture = scalingProtocol(size).fixtures.short
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])

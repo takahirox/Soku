@@ -18,7 +18,7 @@ const A = { tile: 4, capacity: 32 }
 const sets = {}
 if (mixed) {
   sets['mixed-' + mode] = mode === 'production' ? { A: production, P: null } :
-    mode === 'screen' ? { B: plan(true) } : finalists
+    mode === 'screen' ? { B: plan(true) } : null
 } else if (mode === 'screen') {
   sets.tiles = { A }
   sets.chunks = { A }
@@ -45,7 +45,8 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
   const near = { prompt: long.prompt.replace(' apple', ' apple'.repeat(256)), budget: 17,
     promptIds: [...long.promptIds.slice(0, 28), ...Array(255).fill(23268), ...long.promptIds.slice(28)] }
   const fixtures = { long, near, short, extended }
-  for (const [name, arms] of Object.entries(sets)) {
+  for (const [name, controls] of Object.entries(sets)) {
+    const arms = controls ?? finalists(size)
     const names = Object.keys(arms)
     const rounds = mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
