@@ -11,7 +11,8 @@ const cases = { long: '225 → 17', near: '480 → 17', short: '42 → 17', exte
 const precision = process.argv[2] === '--precision'
 const combined = precision || process.argv[2] === '--combined'
 const attention = process.argv[2] === '--attention'
-const mixed = combined || attention || process.argv[2] === '--mixed'
+const rope = process.argv[2] === '--rope'
+const mixed = rope || combined || attention || process.argv[2] === '--mixed'
 if (attention) {
   process.argv.splice(2, 1)
   console.log('# Prefill attention measurements for #37\n')
@@ -21,8 +22,8 @@ if (attention) {
   if (precision) console.log('# Prefill precision measurements for #42\n\nSee the [protocol and decision](precision.md). Warm medians [min–max] in ms. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile.\n')
   else if (combined) console.log('# Batched projection fusion measurements for #38\n\nSee the [protocol and decision](combined.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Dashes indicate absent operators.\n')
   else {
-    console.log('# Q4 projection measurements for #35\n')
-    console.log('See the [protocol and decision](mixed.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Each heading links the raw evidence.\n')
+    console.log(rope ? '# RoPE measurements for #39\n' : '# Q4 projection measurements for #35\n')
+    console.log('See the [protocol and decision](' + (rope ? 'rope' : 'mixed') + '.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Each heading links the raw evidence.\n')
   }
 } else {
   console.log('# Q4 prefill measurements for #33\n')
@@ -53,6 +54,14 @@ for (const file of process.argv.slice(2)) {
     const extra = round === 'reset' && system.revision.startsWith('280fac3') && !fixedBundle ? 640 : 0
     assert.equal(dispatches['matmul.q4_0'], (7 - (batchPlan.qkv ? 3 : 0) - (batchPlan.ffn ? 2 : 0)) * configs[arm].config.layers * prefillSubmissions + extra)
     assert.equal(dispatches['greedy.final'], budget)
+    if (rope) {
+      const lookup = arm === 'B'
+      const { layers } = configs[arm].config
+      assert.equal(Boolean(batchPlan.ropeTable), lookup)
+      assert.equal(dispatches['rope.init'] ?? 0, Number(lookup && round === 'first'))
+      assert.equal(dispatches['rope.lookup'] ?? 0, lookup ? layers * prefillSubmissions : 0)
+      assert.equal(dispatches.rope, layers * (budget - 1 + (lookup ? 0 : prefillSubmissions)))
+    }
     assert.ok(!batchFallback && !prefillFallback)
   }
   if (mixed) for (const record of records) {
@@ -60,11 +69,11 @@ for (const file of process.argv.slice(2)) {
     assert.equal(record.batchPlan.chunk, 64)
     assert.equal(Boolean(record.batchPlan.half), configs[record.arm].shaderF16)
     const plan = arms[record.arm] ?? options.expected
-    if (precision) {
+    if (precision || rope) {
       assert.deepEqual(record.batchPlan.precision, plan.precision)
       assert.ok(!record.dispatches.convert)
     }
-    if (attention || precision) {
+    if (attention || precision || rope) {
       const layers = configs[record.arm].config.layers
       const decode = fixtures[record.workload].budget - 1
       assert.equal(record.batchPlan.attention, plan.attention)
@@ -72,7 +81,7 @@ for (const file of process.argv.slice(2)) {
       assert.equal(record.dispatches['ffn.swiglu'], layers * decode)
     }
     if (plan) assert.deepEqual(record.batchPlan.shapes, plan.shapes)
-    if (combined || attention) {
+    if (combined || attention || rope) {
       assert.equal(record.batchPlan.qkv, plan.qkv)
       assert.equal(record.batchPlan.ffn, plan.ffn)
       const blocks = configs[record.arm].config.layers * record.prefillSubmissions
@@ -82,7 +91,7 @@ for (const file of process.argv.slice(2)) {
     }
   }
   const id = basename(file)
-  console.log('## [' + id.slice(0, -5) + '](evidence/' + (precision ? 'precision/' : attention ? 'attention/' : combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
+  console.log('## [' + id.slice(0, -5) + '](evidence/' + (rope ? 'rope/' : precision ? 'precision/' : attention ? 'attention/' : combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
   console.log('Revision `' + system.revision + '` · ' + n + ' rounds · ' + runtime + '\n')
   row('IDs', 'Arm', 'Prefill', 'First ID', 'Wins', 'Decode', 'Total', 'Submissions / dispatches to first ID')
   row('---', '---', '---:', '---:', '---:', '---:', '---:', '---:')
@@ -94,6 +103,10 @@ for (const file of process.argv.slice(2)) {
       assert.equal(values.length, n)
       assert.ok(values.every(v => v > 0 && Number.isFinite(v)))
       assert.equal(m[metric].median, (values[Math.floor(n / 2)] + values[Math.floor((n - 1) / 2)]) / 2)
+      if (rope) {
+        const baseline = warm.filter(r => r.workload === key && r.arm === 'A')
+        assert.equal(m[metric].wins, rows.filter((r, i) => r[metric] < baseline[i][metric]).length)
+      }
       assert.equal(m[metric].min, values[0])
       assert.equal(m[metric].max, values.at(-1))
     }
@@ -112,14 +125,15 @@ for (const file of process.argv.slice(2)) {
       typeof shared === 'number' ? shared : Math.max(...Object.values(shared)),
       fixed(c.readyMs), fixed(c.setupMs), fixed(first.batchSetupMs), fixed(first.ttftMs), range(c.stop))
   }
-  if (options.stopSchedule && arms.P === null) {
+  if (options.stopSchedule && (rope || arms.P === null)) {
     const { stopSchedule } = options
-    const { A, P } = configs
+    const other = names[1]
+    const { A, [other]: candidate } = configs
     assert.equal(stopSchedule.length, 24)
     const mid = stopSchedule.length / 2
     const median = sorted => (sorted[mid - 1] + sorted[mid]) / 2
-    for (const [i, order] of stopSchedule.entries()) assert.deepEqual(order, i % 2 ? ['P', 'A'] : ['A', 'P'])
-    for (const { stop } of [A, P]) {
+    for (const [i, order] of stopSchedule.entries()) assert.deepEqual(order, i % 2 ? names.toReversed() : names)
+    for (const { stop } of [A, candidate]) {
       const sorted = stop.stopMs.toSorted((a, b) => a - b)
       assert.equal(sorted.length, stopSchedule.length)
       assert.ok(sorted.every(ms => Number.isFinite(ms) && ms > 0))
@@ -127,20 +141,21 @@ for (const file of process.argv.slice(2)) {
       assert.equal(stop.median, median(sorted))
       assert.equal(stop.max, sorted.at(-1))
     }
-    const deltas = P.stop.stopMs.map((ms, i) => ms - A.stop.stopMs[i]).sort((a, b) => a - b)
-    console.log('\nP stopped faster in ' + deltas.filter(ms => ms < 0).length +
-      ' of 24 alternating pairs. Median P − A was ' + fixed(median(deltas)) + ' ms.')
+    const deltas = candidate.stop.stopMs.map((ms, i) => ms - A.stop.stopMs[i]).sort((a, b) => a - b)
+    console.log('\n' + other + ' stopped faster in ' + deltas.filter(ms => ms < 0).length +
+      ' of 24 alternating pairs. Median ' + other + ' − A was ' + fixed(median(deltas)) + ' ms.')
   }
   if (!attention || file !== process.argv.at(-1)) console.log()
   if (attention) continue
-  const labels = precision ? { rms: 'RMSNorm', 'batch.qkv': 'QKV', 'batch.swiglu': 'Gate/up/SwiGLU', ffn_down: 'FFN down' } : { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
+  const labels = rope ? { '0/42': 'Position 0 × 42', '192/33': '192 × 33', '448/64': '448 × 64', init: 'Table construction' } :
+    precision ? { rms: 'RMSNorm', 'batch.qkv': 'QKV', 'batch.swiglu': 'Gate/up/SwiGLU', ffn_down: 'FFN down' } : { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
     attn_output: 'Attention output', ffn_gate: 'FFN gate', ...(mixed && { ffn_up: 'FFN up' }), ffn_down: 'FFN down' }
   if (combined && !precision) Object.assign(labels, { swiglu: 'SwiGLU', 'batch.qkv': 'QKV', 'batch.joint': 'Gate/up', 'batch.swiglu': 'Gate/up/SwiGLU' })
   row('Arm', 'Timer', ...Object.values(labels))
   row('---', '---', ...Object.keys(labels).map(() => '---:'))
   for (const arm of names) {
     const { timer, samples } = configs[arm].operators
-    row(arm, timer, ...Object.keys(labels).map(k => samples[k]?.median.toFixed(4) ?? '—'))
+    row(arm, timer, ...Object.keys(labels).map(k => samples[k]?.median.toFixed(rope ? 6 : 4) ?? '—'))
   }
   if (!mixed || file !== process.argv.at(-1)) console.log()
 }

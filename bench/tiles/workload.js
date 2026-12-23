@@ -26,28 +26,29 @@ async function open(api, read, variant, plan) {
   await gpu.device.queue.onSubmittedWorkDone()
   check(info.adapter.fallback === false && model.prefill, 'Hardware Q4 batching required')
   const ready = performance.now()
-  const projections = {}
+  const projections = {}, rotations = {}
   const kernel = gpu.kernel.bind(gpu)
   gpu.kernel = (label, code, bindings, groups) => {
     const run = kernel(label, code, bindings, groups)
+    if (label.startsWith('rope')) rotations[label] ??= { run, bindings }
     if (label === 'matmul.q4_0' && bindings[1].label.startsWith('blk.0.'))
       projections[bindings[1].label.split('.')[2]] = { run, bindings }
     if (label.startsWith('batch.') || label === 'swiglu' || label === 'rms')
       projections[label] ??= { run, bindings }
     return run
   }
-  return { model, projections, info: { ...info, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
+  return { model, projections, rotations, info: { ...info, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
 }
 
-async function isolate({ model: { gpu, info }, projections }, screen = false, combined = false) {
+async function isolate({ model: { gpu, info }, projections, rotations }, screen = false, combined = false, rope = false) {
   const { device, batchPlan: { tile } } = gpu
   const timestamps = device.features.has('timestamp-query')
   const querySet = timestamps && device.createQuerySet({ type: 'timestamp', count: 2 })
   const resolve = timestamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
   const stage = timestamps && gpu.staging(16)
-  const repeats = 16
+  const repeats = rope ? 512 : 16
   const samples = {}
-  async function measure(label, run, rows) {
+  async function measure(label, run, groups) {
     const times = []
     for (let i = 0; i < 8; i++) {
       await device.queue.onSubmittedWorkDone()
@@ -56,7 +57,7 @@ async function isolate({ model: { gpu, info }, projections }, screen = false, co
       const pass = encoder.beginComputePass(timestamps ? {
         timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 },
       } : {})
-      for (let j = 0; j < repeats; j++) run(pass, 32 / rows)
+      for (let j = 0; j < repeats; j++) run(pass, groups)
       pass.end()
       if (timestamps) {
         encoder.resolveQuerySet(querySet, 0, 2, resolve, 0)
@@ -72,16 +73,25 @@ async function isolate({ model: { gpu, info }, projections }, screen = false, co
         elapsed = performance.now() - start
       }
       gpu.check()
-      check(elapsed > 0, 'Invalid projection timing')
+      check(elapsed > 0, 'Invalid operator timing')
       times.push(elapsed / repeats)
     }
     samples[label] = { warmup: times.shift(), times, ...stats(times) }
+  }
+  if (rope) {
+    const { run, bindings } = rotations['rope.lookup'] ?? rotations.rope
+    for (const [position, rows] of [[0, 42], [192, 33], [448, 64]]) {
+      device.queue.writeBuffer(bindings[0], 0, new Uint32Array([0, position]))
+      await measure(position + '/' + rows, run, rows)
+    }
+    if (rotations['rope.init']) await measure('init', rotations['rope.init'].run, 1)
+    return { timer: timestamps ? 'timestamp-query' : 'host', repeats, samples, workgroupBytes: 0 }
   }
   for (const name of names) {
     if (!projections[name] && (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn)) continue
     const { run, bindings } = projections[name]
     if (!screen) {
-      await measure(name, run, gpu.batchPlan.shapes?.[name].rows ?? tile)
+      await measure(name, run, 32 / (gpu.batchPlan.shapes?.[name].rows ?? tile))
       continue
     }
     const { width, hidden } = info.config
@@ -94,7 +104,7 @@ async function isolate({ model: { gpu, info }, projections }, screen = false, co
           (half && !device.features.has('shader-f16'))) continue
       const code = layout.panel(n, mode, shape, half)
       const kernel = gpu.kernel('screen', code, bindings, m / shape.channels)
-      await measure([name, key, half ? 'half' : 'full'].join('/'), kernel, shape.rows)
+      await measure([name, key, half ? 'half' : 'full'].join('/'), kernel, 32 / shape.rows)
     }
   }
   if (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn) {
@@ -134,7 +144,7 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, precision, attention, expected }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected }) {
   if (screen) {
     const current = await open(api, read, variant, arms.B)
     try {
@@ -171,16 +181,24 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
     const plan = arms[arm] ?? expected
+    if (rope) {
+      const lookup = Boolean(plan.ropeTable)
+      const layers = model.info.config.layers
+      check(!model.gpu.ropeFallback && Boolean(batchPlan.ropeTable) === lookup &&
+        (dispatches['rope.init'] ?? 0) === Number(lookup && round === 'first') &&
+        (dispatches['rope.lookup'] ?? 0) === (lookup ? layers * prefillSubmissions : 0) &&
+        dispatches.rope === layers * (budget - 1 + (lookup ? 0 : prefillSubmissions)), 'Unexpected RoPE path')
+    }
     if (mixed) {
-      if (precision) check(JSON.stringify(batchPlan.precision) === JSON.stringify(plan.precision) &&
+      if (precision || rope) check(JSON.stringify(batchPlan.precision) === JSON.stringify(plan.precision) &&
         !dispatches.convert && model.gpu.device.features.has('shader-f16'), 'Unexpected precision path')
-      if (attention || precision) check(batchPlan.attention === plan.attention &&
+      if (attention || precision || rope) check(batchPlan.attention === plan.attention &&
         dispatches.attention === model.info.config.layers * (prefillSubmissions + budget - 1), 'Unexpected attention path')
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
     }
     const blocks = prefillSubmissions * model.info.config.layers
-    if (combined || attention) {
+    if (combined || attention || rope) {
       check(batchPlan.qkv === plan.qkv && batchPlan.ffn === plan.ffn &&
         (dispatches['batch.qkv'] ?? 0) === (plan.qkv ? blocks : 0) &&
         (dispatches['batch.' + plan.ffn] ?? 0) === (plan.ffn ? blocks : 0) &&
@@ -220,7 +238,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       if (!stopSchedule) for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
       await trial(arm, 'short', 'reset')
       configs[arm].stop = { stopMs, ...stats(stopMs) }
-      if (!attention) configs[arm].operators = await isolate(current, false, combined)
+      if (!attention) configs[arm].operators = await isolate(current, false, combined, rope)
       summary[arm] = {}
       for (const workload in fixtures) {
         const rows = name => records.filter(r => r.arm === name && r.workload === workload && Number.isInteger(r.round))
