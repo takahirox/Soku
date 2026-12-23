@@ -8,11 +8,15 @@ const row = (...cells) => console.log('| ' + cells.join(' | ') + ' |')
 const fixed = n => n.toFixed(1)
 const range = ({ median, min, max }) => fixed(median) + ' [' + fixed(min) + '–' + fixed(max) + ']'
 const cases = { long: '225 → 17', near: '480 → 17', short: '42 → 17', extended: '42 → 49' }
-const mixed = process.argv[2] === '--mixed'
+const combined = process.argv[2] === '--combined'
+const mixed = combined || process.argv[2] === '--mixed'
 if (mixed) {
   process.argv.splice(2, 1)
-  console.log('# Q4 projection measurements for #35\n')
-  console.log('See the [protocol and decision](mixed.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Each heading links the raw evidence.\n')
+  if (combined) console.log('# Batched projection fusion measurements for #38\n\nSee the [protocol and decision](combined.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Dashes indicate absent operators.\n')
+  else {
+    console.log('# Q4 projection measurements for #35\n')
+    console.log('See the [protocol and decision](mixed.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Each heading links the raw evidence.\n')
+  }
 } else {
   console.log('# Q4 prefill measurements for #33\n')
   console.log('See the [protocol and decision](prefill.md#large-model-experiment-for-33). Each heading links the complete raw run. All times are milliseconds. Each request table gives warm medians and ranges. Wins count paired TTFT improvements over A.\n')
@@ -40,7 +44,7 @@ for (const file of process.argv.slice(2)) {
     // The 1.5B Chrome chunk bundle already included the snapshot fix.
     const fixedBundle = variant === '1.5b' && runtime === 'chrome' && arms.C64
     const extra = round === 'reset' && system.revision.startsWith('280fac3') && !fixedBundle ? 640 : 0
-    assert.equal(dispatches['matmul.q4_0'], 7 * configs[arm].config.layers * prefillSubmissions + extra)
+    assert.equal(dispatches['matmul.q4_0'], (7 - (batchPlan.qkv ? 3 : 0) - (batchPlan.ffn ? 2 : 0)) * configs[arm].config.layers * prefillSubmissions + extra)
     assert.equal(dispatches['greedy.final'], budget)
     assert.ok(!batchFallback && !prefillFallback)
   }
@@ -50,9 +54,17 @@ for (const file of process.argv.slice(2)) {
     assert.equal(Boolean(record.batchPlan.half), configs[record.arm].shaderF16)
     const plan = arms[record.arm] ?? options.expected
     if (plan) assert.deepEqual(record.batchPlan.shapes, plan.shapes)
+    if (combined) {
+      assert.equal(record.batchPlan.qkv, plan.qkv)
+      assert.equal(record.batchPlan.ffn, plan.ffn)
+      const blocks = configs[record.arm].config.layers * record.prefillSubmissions
+      assert.equal(record.dispatches['batch.qkv'] ?? 0, plan.qkv ? blocks : 0)
+      assert.equal(record.dispatches['batch.' + plan.ffn] ?? 0, plan.ffn ? blocks : 0)
+      assert.equal(record.dispatches.swiglu ?? 0, plan.ffn === 'swiglu' ? 0 : blocks)
+    }
   }
   const id = basename(file)
-  console.log('## [' + id.slice(0, -5) + '](evidence/' + (mixed ? 'mixed/' : 'tiles/') + id + ')\n')
+  console.log('## [' + id.slice(0, -5) + '](evidence/' + (combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
   console.log('Revision `' + system.revision + '` · ' + n + ' rounds · ' + runtime + '\n')
   row('IDs', 'Arm', 'Prefill', 'First ID', 'Wins', 'Decode', 'Total', 'Submissions / dispatches to first ID')
   row('---', '---', '---:', '---:', '---:', '---:', '---:', '---:')
@@ -85,11 +97,12 @@ for (const file of process.argv.slice(2)) {
   console.log()
   const labels = { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
     attn_output: 'Attention output', ffn_gate: 'FFN gate', ...(mixed && { ffn_up: 'FFN up' }), ffn_down: 'FFN down' }
+  if (combined) Object.assign(labels, { swiglu: 'SwiGLU', 'batch.qkv': 'QKV', 'batch.joint': 'Gate/up', 'batch.swiglu': 'Gate/up/SwiGLU' })
   row('Arm', 'Timer', ...Object.values(labels))
   row('---', '---', ...Object.keys(labels).map(() => '---:'))
   for (const arm of names) {
     const { timer, samples } = configs[arm].operators
-    row(arm, timer, ...Object.keys(labels).map(k => samples[k].median.toFixed(4)))
+    row(arm, timer, ...Object.keys(labels).map(k => samples[k]?.median.toFixed(4) ?? '—'))
   }
   if (!mixed || file !== process.argv.at(-1)) console.log()
 }

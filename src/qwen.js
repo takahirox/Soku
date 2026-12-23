@@ -1,5 +1,5 @@
 import { models, vocab, context } from './gguf.js'
-import { convert, supported } from './panels.js'
+import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
 import { outputKernels } from './q8.js'
 import { supportsCompute, SetupError } from './gpu.js'
@@ -28,6 +28,11 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
+  const request = options.prefillPlan
+  const normal = selectBatch(tensors.get('token_embd.weight').format, gpu.device.limits, config)
+  const eligible = request?.shapes && normal && normal !== baseline &&
+    supported(request, config, gpu.device.limits, gpu.device.features)
+  const combine = eligible && canCombine(request, config, gpu.device.limits)
   const { rotate, attention } = wgsl.attentionKernels(config)
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
@@ -47,7 +52,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
         scratch ??= new Uint8Array(rowsPerShard * width / 32 * (q8?.pack ? 34 : 18))
         bytes = layout.pack(bytes, scratch)
       }
-      const buffer = gpu.buffer(name, bytes.length, bytes, GPUBufferUsage.STORAGE)
+      const uniform = combine && request.qkv && name.endsWith('.bias')
+      const buffer = gpu.buffer(name, bytes.length, bytes,
+        GPUBufferUsage.STORAGE | (uniform ? GPUBufferUsage.UNIFORM : 0))
       parts.push({ buffer, first, count })
     }
     weights.set(name, { parts, format, layout, n: shape[0] })
@@ -90,7 +97,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
     const q = activation('query', width), k = activation('key', kv), v = activation('value', kv)
     const attn = activation('attention', width)
     const gate = batch ? activation('gate', hidden) : activated
-    const up = batch || !fused ? activation('up', hidden) : undefined
+    const { qkv, ffn } = experiment ?? {}
+    const up = (batch ? ffn !== 'swiglu' : !fused) ? activation('up', hidden) : undefined
     const body = [], head = []
     function normalize(list, name) {
       list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
@@ -115,22 +123,41 @@ export async function prepare(gpu, tensors, status, options = {}) {
         }
       }
     }
+    function combined(mode, shape, buffers, channels) {
+      const code = (table.layout ?? gguf).combined(width, mode, shape, experiment.half, kv)
+      const run = gpu.kernel('batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
+      body.push((pass, length) => run(pass, Math.ceil(length / shape.rows)))
+    }
     for (let i = 0; i < layers; i++) {
       const prefix = 'blk.' + i + '.'
       const [keys, values] = cache[i]
       normalize(body, prefix + 'attn_norm')
-      project(body, prefix + 'attn_q', norm, q, 'bias')
-      project(body, prefix + 'attn_k', norm, k, 'bias')
-      project(body, prefix + 'attn_v', norm, v, 'bias')
+      if (qkv) {
+        const attn = suffix => single(prefix + 'attn_' + suffix)
+        combined('qkv', experiment.shapes.attn_q, [
+          attn('q.weight'), q, attn('k.weight'), attn('v.weight'), k, v,
+          attn('q.bias'), attn('k.bias'), attn('v.bias'),
+        ], width + 2 * kv)
+      } else {
+        project(body, prefix + 'attn_q', norm, q, 'bias')
+        project(body, prefix + 'attn_k', norm, k, 'bias')
+        project(body, prefix + 'attn_v', norm, v, 'bias')
+      }
       body.push(gpu.kernel('rope', rotate, [step, q, k, v, keys, values], heads))
       body.push(gpu.kernel('attention', attention, [step, q, keys, values, attn], heads))
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
       if (!batch && fused) body.push(fused[i])
       else {
-        project(body, prefix + 'ffn_gate', norm, gate)
-        project(body, prefix + 'ffn_up', norm, up)
-        body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
+        if (ffn) {
+          combined(ffn, experiment.shapes.ffn_gate, [
+            single(prefix + 'ffn_gate.weight'), gate, single(prefix + 'ffn_up.weight'), ...up ? [up] : [],
+          ], hidden)
+        } else {
+          project(body, prefix + 'ffn_gate', norm, gate)
+          project(body, prefix + 'ffn_up', norm, up)
+        }
+        if (up) body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
       }
       project(body, prefix + 'ffn_down', gate, x, 'add')
     }
@@ -198,21 +225,20 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
 
-  const request = options.prefillPlan
-  const normal = selectBatch(table.format, device.limits, config)
-  const experiment = request?.shapes && normal && normal !== baseline &&
-    supported(request, config, device.limits, device.features) ? request : undefined
+  const separate = eligible && (request.qkv || request.ffn) ?
+    { ...request, qkv: undefined, ffn: undefined } : undefined
+  const experiment = combine ? request : separate
   const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
   let batch
   async function setupBatch(choice) {
-    const { capacity, tile, shapes, half, reuse } = choice
+    const { capacity, tile, shapes, half, reuse, qkv, ffn } = choice
     const start = performance.now()
     const result = await gpu.setupBatch(allocate => {
       const { x, body } = graph(capacity, allocate, tile, shapes && choice)
       const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather, capacity, tile, details: shapes && { shapes, half, reuse } }
+      return { x, body, ids, gather, capacity, tile, details: shapes && { shapes, half, reuse, ...qkv && { qkv }, ...ffn && { ffn } } }
     })
     gpu.batchSetupMs = performance.now() - start
     return result
@@ -225,7 +251,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (signal?.aborted) return
     gpu.check()
     if (!batch) {
-      gpu.batchFallback = request?.shapes && !experiment ? 'Unsupported projection plan' :
+      gpu.batchFallback = request?.shapes && !combine ? 'Unsupported projection plan' :
         !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
       try {
         batch = await setupBatch(plan)
@@ -233,7 +259,14 @@ export async function prepare(gpu, tensors, status, options = {}) {
         if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === baseline.capacity)) throw error
         gpu.check()
         gpu.batchFallback = error.message
-        batch = await setupBatch(experiment ? normal : baseline)
+        if (separate && combine) {
+          try { batch = await setupBatch(separate) }
+          catch (retry) {
+            if (!(retry instanceof SetupError)) throw retry
+            gpu.check()
+          }
+        }
+        batch ??= await setupBatch(experiment ? normal : baseline)
       }
     }
     chunk = Math.min(batch.capacity, chunk)
