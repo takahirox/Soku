@@ -25,6 +25,13 @@ export async function setupFusion(gpu, format, build) {
   }
 }
 
+export function supportsRopeTable(limits, { headSize }) {
+  const bytes = context * headSize * 4
+  return [64, 128].includes(headSize) && supportsCompute(limits, headSize) &&
+    limits.maxStorageBuffersPerShaderStage >= 6 && limits.maxBindingsPerBindGroup >= 7 &&
+    limits.maxStorageBufferBindingSize >= bytes && limits.maxBufferSize >= bytes
+}
+
 export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
@@ -88,8 +95,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
 
   // Bind the same layer graph to one row for decode or a reusable slab for
   // prefill. Tiled kernels round up to whole groups and mask trailing rows.
-  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment, kernel) {
+  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment, kernel, coefficients) {
     const batch = rows > 1
+    const rotation = coefficients ? wgsl.attentionKernels(config, true).rotate : rotate
     const { qkv, ffn, precision } = experiment ?? {}
     const activation = (name, n, half) => allocate(name, n * rows * (half ? 2 : 4))
     const x = allocate('residual', width * rows * 4, null,
@@ -148,7 +156,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
         project(body, prefix + 'attn_k', norm, k, 'bias')
         project(body, prefix + 'attn_v', norm, v, 'bias')
       }
-      body.push(gpu.kernel('rope', rotate, [step, q, k, v, keys, values], heads))
+      const bindings = [step, q, k, v, keys, values]
+      if (coefficients) bindings.push(coefficients)
+      body.push(gpu.kernel(coefficients ? 'rope.lookup' : 'rope', rotation, bindings, heads))
       const attend = gpu.kernel('attention', kernel?.code ?? attention, [step, q, keys, values, attn], heads)
       body.push(kernel?.rows > 1 ? (pass, length) => attend(pass, Math.ceil(length / kernel.rows)) : attend)
       project(body, prefix + 'attn_output', attn, x, 'add')
@@ -239,15 +249,18 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const experiment = combine ? request : separate
   const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
   let batch
-  async function setupBatch(choice, kernel) {
+  async function setupBatch(choice, kernel, lookup = false) {
     const { capacity, tile, shapes, half, reuse, qkv, ffn, precision } = choice
     const start = performance.now()
     const result = await gpu.setupBatch(allocate => {
-      const { x, body } = graph(capacity, allocate, tile, shapes && choice, kernel)
+      const coefficients = lookup && allocate('RoPE coefficients', context * headSize * 4)
+      const initialize = lookup && gpu.kernel('rope.init', wgsl.ropeTable(config), [coefficients], context)
+      const { x, body } = graph(capacity, allocate, tile, shapes && choice, kernel, coefficients)
       const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather, capacity, tile, details: {
+      return { x, body, ids, gather, capacity, tile, initialize, details: {
+        ...(lookup && { ropeTable: true }),
         ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
         ...(precision && { precision }),
         ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes }),
@@ -270,6 +283,20 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const name = request?.shapes && !combine ? undefined : request?.attention
       const kernel = name && attentionPlan(name, config, device.limits)
       if (name && !kernel) gpu.batchFallback = 'Unsupported attention plan'
+      // Opt-in experiment. Retry the identical projection plan with trig
+      // before considering any of the existing projection fallbacks.
+      if (request?.ropeTable) {
+        if (!supportsRopeTable(device.limits, config)) gpu.ropeFallback = 'Unsupported RoPE table'
+        else {
+          try {
+            batch = await setupBatch(plan, kernel, true)
+          } catch (error) {
+            if (!(error instanceof SetupError)) throw error
+            gpu.check()
+            gpu.ropeFallback = error.message
+          }
+        }
+      }
       const control = plan.precision ? original : plan
       async function optional(choice) {
         try {
@@ -280,7 +307,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
           gpu.batchFallback = error.message
         }
       }
-      if (plan.precision) batch = await optional(plan)
+      if (!batch && plan.precision) batch = await optional(plan)
       if (!batch && kernel) batch = await optional(control)
       try {
         batch ??= await setupBatch(control)
@@ -308,6 +335,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       device.queue.writeBuffer(step, 0, new Uint32Array([length, start]))
       const encoder = device.createCommandEncoder()
       const pass = encoder.beginComputePass()
+      if (batch.initialize) batch.initialize(pass)
       for (const run of batch.gather) run(pass, length)
       for (const run of batch.body) run(pass, length)
       pass.end()
@@ -320,6 +348,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
         output.copy(encoder)
       }
       gpu.submit(encoder)
+      batch.initialize = undefined
       if (final) return output.read()
       await device.queue.onSubmittedWorkDone()
       gpu.check()

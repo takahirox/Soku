@@ -34,6 +34,11 @@ All GGUFs store separate embedding and output tensors. The two larger
 files have 197 and 253 Q4_0 matrices respectively, one Q6_K output and
 141 and 181 F32 vectors. The [model configuration](../src/gguf.js)
 sets every shape in the shared graph. RoPE rotates half a head per group.
+Each lane pairs two channels separated by half the head width. The
+absolute position is the chunk start plus its row. Only KV heads write
+rotated keys and unchanged values at that position. The [RoPE table
+experiment](rope.md) changes coefficient retrieval for batch prefill only.
+The serial graph always computes FP32 sine and cosine directly.
 Attention scales by the inverse square root of the channel count, maps
 7, 6 or 8 query heads to each KV head and requires 64 or 128 lanes.
 

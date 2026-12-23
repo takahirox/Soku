@@ -15,3 +15,9 @@ export function precisionArms(size, mode = 'final') {
   }
   return { A, B: arm(direct), C: arm({ products: 'all' }), D: arm({ ...direct, products: 'all' }) }
 }
+
+// Match the production graph selected by #40, #41 and #44.
+export function selectedPlan(size) {
+  const { A, B } = precisionArms(size)
+  return size === '3' ? B : A
+}
