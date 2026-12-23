@@ -17,14 +17,17 @@ export function splitQ4(bytes, destination = new Uint8Array(bytes.length)) {
 export const tileRows = 4
 
 export function wordLayout(read, pack) {
-  const weights = (name, binding, fn) => `
+  const weights = (name, binding, fn, half = false) => `
 @group(0) @binding(${binding}) var<storage, read> ${name}: array<u32>;
 fn ${fn}(b: u32, word: u32) -> Terms {
   ${read(name)}
   let scale = unpack2x16float(scales)[b % 2u];
   let bytes = vec4u(codes) >> vec4u(0, 8, 16, 24);
-  return Terms((vec4f(bytes & vec4u(15)) - 8.0) * scale,
-               (vec4f((bytes >> vec4u(4)) & vec4u(15)) - 8.0) * scale);
+  ${half ? `let s = f16(scale);
+  return Terms(vec4h(vec4i(bytes & vec4u(15)) - 8) * s,
+               vec4h(vec4i((bytes >> vec4u(4)) & vec4u(15)) - 8) * s);` :
+  `return Terms((vec4f(bytes & vec4u(15)) - 8.0) * scale,
+               (vec4f((bytes >> vec4u(4)) & vec4u(15)) - 8.0) * scale);`}
 }`
   const unpack = `struct Terms { lo: vec4f, hi: vec4f }${weights('w', 1, 'terms')}`
   return {
@@ -34,6 +37,9 @@ fn ${fn}(b: u32, word: u32) -> Terms {
     matvec: (n, mode) => projection(n, mode, unpack, 1),
     matmul: (n, mode, rows = tileRows) => rows === tileRows ?
       projection(n, mode, unpack, rows) : blocked(n, mode, unpack, rows),
+    panel: (n, mode, shape, half, packedInput) => blocked(n, mode, half ?
+      `enable f16;\nstruct Terms { lo: vec4h, hi: vec4h }${weights('w', 1, 'terms', true)}` : unpack,
+      shape.rows, shape.channels, shape.depth, shape.interleave, half, packedInput),
     gather: (n, first, count) => gather(n, first, count, unpack),
   }
 }
@@ -156,51 +162,53 @@ var<workgroup> high: array<vec4f, ${64 * slots}>;
 }`
 }
 
-// One 8 x 8 grid of lanes. Each lane owns four adjacent channels and
-// 1, 2 or 4 tokens. Stage a complete Q4 block in K before advancing.
-// Consecutive lanes load consecutive words. The two barriers protect
-// consumers from both incomplete loads and the next block's stores.
-function blocked(n, mode, unpack, rows) {
-  const each = fn => Array.from({ length: rows / 8 }, (_, i) => fn(i)).join('\n')
+// Advance by complete Q4 blocks. Consecutive lanes either read consecutive
+// packed words across a panel or the same word from consecutive channels.
+// Preserve the K reduction order even when staging several blocks together.
+function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false) {
+  const cols = channels / 4, stride = 64 / cols, vectors = depth / 4, words = depth / 8
+  const each = fn => Array.from({ length: rows / stride }, (_, i) => fn(i)).join('\n')
+  const type = half ? 'vec4h' : 'vec4f'
+  const src = `x[(token + j / ${vectors}u) * ${n / 4}u + b * 8u + j % ${vectors}u]`
+  const widen = v => half ? `vec4f(${v})` : v
   return `
 ${unpack}
-@group(0) @binding(0) var<storage, read> x: array<vec4f>;
+@group(0) @binding(0) var<storage, read> x: array<${packed ? 'vec4h' : 'vec4f'}>;
 @group(0) @binding(2) var<storage, read_write> y: array<vec4f>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<vec4f>;' : ''}
-var<workgroup> inputs: array<vec4f, ${rows * 8}>;
-var<workgroup> weights: array<vec4f, 256>;
+var<workgroup> inputs: array<${type}, ${rows * vectors}>;
+var<workgroup> weights: array<${type}, ${channels * vectors}>;
 @compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,
                                       @builtin(workgroup_id) group: vec3u,
                                       @builtin(local_invocation_index) lane: u32) {
   let token = group.y * ${rows}u;
-  let channel = lane % 8u;
+  let channel = lane % ${cols}u;
   ${each(i => `var sum${i} = vec4f(0);`)}
-  for (var b = 0u; b < ${n / 32}u; b++) {
-    for (var j = lane; j < ${rows * 8}u; j += 64u) {
-      inputs[j] = x[(token + j / 8u) * ${n / 4}u + b * 8u + j % 8u];
+  for (var b = 0u; b < ${n / 32}u; b += ${depth / 32}u) {
+    for (var j = lane; j < ${rows * vectors}u; j += 64u) {
+      inputs[j] = ${half && !packed ? `vec4h(clamp(${src}, vec4f(-65504), vec4f(65504)))` : src};
     }
-    for (var j = lane; j < 128u; j += 64u) {
-      let t = terms((group.x * 32u + j / 4u) * ${n / 32}u + b, j % 4u);
-      let dst = (j / 4u) * 8u + j % 4u;
+    for (var j = lane; j < ${channels * words}u; j += 64u) {
+      let row = j ${interleave ? '%' : '/'} ${interleave ? channels : words}u;
+      let word = j ${interleave ? '/' : '%'} ${interleave ? channels : words}u;
+      let t = terms((group.x * ${channels}u + row) * ${n / 32}u + b + word / 4u, word % 4u);
+      let dst = row * ${vectors}u + word / 4u * 8u + word % 4u;
       weights[dst] = t.lo;
       weights[dst + 4u] = t.hi;
     }
     workgroupBarrier();
-    for (var k = 0u; k < 8u; k++) {
-      let base = channel * 32u + k;
-      let a = weights[base];
-      let c = weights[base + 8u];
-      let d = weights[base + 16u];
-      let e = weights[base + 24u];
+    for (var k = 0u; k < ${vectors}u; k++) {
+      let base = channel * ${4 * vectors}u + k;
+      ${['a', 'c', 'd', 'e'].map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
       ${each(i => `
-      let v${i} = inputs[(lane / 8u + ${i * 8}u) * 8u + k];
+      let v${i} = ${widen(`inputs[(lane / ${cols}u + ${i * stride}u) * ${vectors}u + k]`)};
       sum${i} += vec4f(dot(v${i}, a), dot(v${i}, c), dot(v${i}, d), dot(v${i}, e));`)}
     }
     workgroupBarrier();
   }
-  let col = group.x * 8u + channel;
+  let col = group.x * ${cols}u + channel;
   ${each(i => `
-  let dst${i} = (token + lane / 8u + ${i * 8}u) * (groups.x * 8u) + col;
+  let dst${i} = (token + lane / ${cols}u + ${i * stride}u) * (groups.x * ${cols}u) + col;
   y[dst${i}] ${mode === 'add' ? '+=' : '='} sum${i}${mode === 'bias' ? ' + bias[col]' : ''};`)}
 }`
 }

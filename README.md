@@ -133,6 +133,10 @@ and verify cached reuse and no requests during generation.
 - Run `npm run test:prefill` with Q4 to compare final logits and cached decode
   on Dawn and Chrome. Run `npm run bench:prefill` on hardware to repeat the
   [paired prefill measurements](docs/prefill.md).
+- Verify [mixed Q4 prefill](docs/mixed.md) with `npm run test:mixed` after
+  building the scaling oracle. Use `npm run bench:mixed` for projection
+  screening, then add `-- --mode final` or `-- --mode production` for
+  paired generation on Chrome and Dawn.
 - Screen Q4 tiles and chunks with `npm run bench:tiles`, compare finalists
   with `npm run bench:tiles -- --mode final --tile 16 --chunk 64` and
   check the default with `npm run bench:tiles -- --mode production`.

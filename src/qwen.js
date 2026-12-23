@@ -1,4 +1,5 @@
 import { models, vocab, context } from './gguf.js'
+import { convert, supported } from './panels.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
 import { outputKernels } from './q8.js'
 import { supportsCompute, SetupError } from './gpu.js'
@@ -79,12 +80,13 @@ export async function prepare(gpu, tensors, status, options = {}) {
 
   // Bind the same layer graph to one row for decode or a reusable slab for
   // prefill. Only the packed projections round up the dispatch to whole tiles.
-  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows) {
+  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment) {
     const batch = rows > 1
     const activation = (name, n) => allocate(name, n * rows * 4)
     const x = allocate('residual', width * rows * 4, null,
       GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
     const norm = batch ? activation('normalized', width) : normalized
+    const compact = experiment?.reuse && allocate('half norm', width * rows * 2)
     const q = activation('query', width), k = activation('key', kv), v = activation('value', kv)
     const attn = activation('attention', width)
     const gate = batch ? activation('gate', hidden) : activated
@@ -92,15 +94,20 @@ export async function prepare(gpu, tensors, status, options = {}) {
     const body = [], head = []
     function normalize(list, name) {
       list.push(gpu.kernel('rms', wgsl.rms, [x, single(name + '.weight'), norm], 1))
+      if (compact) list.push(gpu.kernel('convert', convert(width), [norm, compact], Math.ceil(width / 256)))
     }
     function project(list, name, input, output, mode = 'write', override) {
       const { n, format, parts, layout = override } = weights.get(name + '.weight')
       for (const { buffer, first, count } of parts) {
-        const bindings = [input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]
+        const packed = Boolean(compact && input === norm)
+        const bindings = [packed ? compact : input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]
         if (mode === 'bias') bindings.push(single(name + '.bias'))
         if (batch) {
-          const run = gpu.kernel('matmul.q4_0', (layout ?? gguf).matmul(n, mode, tile), bindings, count / (tile === tileRows ? 8 : 32))
-          list.push((pass, length) => run(pass, Math.ceil(length / tile)))
+          const shape = experiment?.shapes[name.split('.')[2]]
+          const source = layout ?? gguf
+          const code = shape ? source.panel(n, mode, shape, experiment.half, packed) : source.matmul(n, mode, tile)
+          const run = gpu.kernel('matmul.q4_0', code, bindings, count / (shape?.channels ?? (tile === tileRows ? 8 : 32)))
+          list.push((pass, length) => run(pass, Math.ceil(length / (shape?.rows ?? tile))))
         } else {
           const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
           const rowsPerGroup = layout ? (layout.rows ?? 8) : 1
@@ -191,16 +198,21 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
 
-  const plan = selectBatch(table.format, device.limits, config, options.prefillPlan)
+  const request = options.prefillPlan
+  const normal = selectBatch(table.format, device.limits, config)
+  const experiment = request?.shapes && normal && normal !== baseline &&
+    supported(request, config, device.limits, device.features) ? request : undefined
+  const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
   let batch
-  async function setupBatch({ capacity, tile }) {
+  async function setupBatch(choice) {
+    const { capacity, tile, shapes, half, reuse } = choice
     const start = performance.now()
     const result = await gpu.setupBatch(allocate => {
-      const { x, body } = graph(capacity, allocate, tile)
+      const { x, body } = graph(capacity, allocate, tile, shapes && choice)
       const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather, capacity, tile }
+      return { x, body, ids, gather, capacity, tile, details: shapes && { shapes, half, reuse } }
     })
     gpu.batchSetupMs = performance.now() - start
     return result
@@ -213,18 +225,19 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (signal?.aborted) return
     gpu.check()
     if (!batch) {
-      gpu.batchFallback = !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
+      gpu.batchFallback = request?.shapes && !experiment ? 'Unsupported projection plan' :
+        !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
       try {
         batch = await setupBatch(plan)
       } catch (error) {
         if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === baseline.capacity)) throw error
         gpu.check()
         gpu.batchFallback = error.message
-        batch = await setupBatch(baseline)
+        batch = await setupBatch(experiment ? normal : baseline)
       }
     }
     chunk = Math.min(batch.capacity, chunk)
-    gpu.batchPlan = { tile: batch.tile, capacity: batch.capacity, chunk }
+    gpu.batchPlan = { tile: batch.tile, capacity: batch.capacity, chunk, ...batch.details }
     const upload = new Uint32Array(batch.capacity)
     for (let start = 0; start < ids.length && !signal?.aborted; start += chunk) {
       const length = Math.min(chunk, ids.length - start)

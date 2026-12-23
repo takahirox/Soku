@@ -154,7 +154,7 @@ export async function run(api, read, verify, layout, profile) {
     let setup
     model = await load(api, read, message => {
       if (message === 'Compiling WebGPU kernels') setup = performance.now()
-    }, { expectedVariant: 'q4_0' })
+    }, { expectedVariant: 'q4_0', prefillPlan: { tile: 16, capacity: 64 } })
     await model.gpu.device.queue.onSubmittedWorkDone()
     const end = performance.now()
     const { adapter, sha256, weightBytes, weightLayout, context, gpuBufferBytes } = model.info

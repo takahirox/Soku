@@ -1,6 +1,7 @@
 import { hashes } from './artifacts.js'
 import { context, parseGGUF, validate } from './gguf.js'
 import { BatchSetupError, connect } from './gpu.js'
+import { tuned } from './panels.js'
 import { prepare } from './qwen.js'
 import { tokenizer } from './tokenizer.js'
 
@@ -117,7 +118,9 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   const config = validate(parsed, variant)
   const tokens = tokenizer(parsed.meta)
   status('Initializing WebGPU')
-  const gpu = await connect(api)
+  if (!prefillPlan && variant !== 'fp16') prefillPlan = tuned(config.width)
+  const half = variant !== 'fp16' && prefillPlan?.shapes && prefillPlan.half
+  const gpu = await connect(api, half)
   try {
     const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config, prefillPlan })
     const formats = {}

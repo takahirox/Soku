@@ -51,7 +51,7 @@ export async function bundle(arm, browser) {
                   return early(api, read, (take, input) => loadCore(take, input, ...args))
                 }
                 async function loadCore(take, read,`)
-              edit('await connect(api)', 'await take()')
+              edit('await connect(api, half)', 'await take()')
             }
             mark('const bytes = await read()', 'read')
             mark('const digest = await', 'hash')
@@ -66,7 +66,7 @@ export async function bundle(arm, browser) {
             break
           case 'gpu.js':
             mark('const adapter = await', 'adapter')
-            mark('const device = await', 'device')
+            mark('let device', 'device')
             mark('const limits = device.limits', 'connected')
         }
         return { contents }
