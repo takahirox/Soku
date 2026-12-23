@@ -9,14 +9,18 @@ import { A as production, finalists, plan } from '../mixed/plans.js'
 import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed } } = parseArgs({ options: {
-  mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
+const { values: { mode, model, tile, chunk, tag, mixed: projection, rope } } = parseArgs({ options: {
+  rope: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 assert.ok(['screen', 'final', 'production'].includes(mode) && /^[-a-z0-9]+$/.test(tag))
 const A = { tile: 4, capacity: 32 }
 const sets = {}
-if (mixed) {
+const mixed = projection || rope
+if (rope) {
+  assert.ok(!projection)
+  sets['rope-' + mode] = null
+} else if (mixed) {
   sets['mixed-' + mode] = mode === 'production' ? { A: production, P: null } :
     mode === 'screen' ? { B: plan(true) } : null
 } else if (mode === 'screen') {
@@ -46,7 +50,9 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
     promptIds: [...long.promptIds.slice(0, 28), ...Array(255).fill(23268), ...long.promptIds.slice(28)] }
   const fixtures = { long, near, short, extended }
   for (const [name, controls] of Object.entries(sets)) {
-    const arms = controls ?? finalists(size)
+    const baseline = finalists(size).D
+    const comparison = mode === 'production' ? { P: null } : { B: { ...baseline, ropeTable: true } }
+    const arms = rope ? { A: baseline, ...comparison } : controls ?? finalists(size)
     const names = Object.keys(arms)
     const rounds = mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
@@ -54,9 +60,9 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
       const order = [...names.slice(offset), ...names.slice(0, offset)]
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
-    const screen = mixed && mode === 'screen'
+    const screen = projection && mode === 'screen'
     const expected = mixed && mode === 'production' ? finalists(size).D : undefined
-    const options = { variant, fixtures, arms, schedule, mixed, screen, expected }
+    const options = { variant, fixtures, arms, schedule, mixed, screen, expected, rope }
     async function save(runtime, data) {
       const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')

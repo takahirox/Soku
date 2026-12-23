@@ -24,6 +24,13 @@ export async function setupFusion(gpu, format, build) {
   }
 }
 
+export function supportsRopeTable(limits, { headSize }) {
+  const bytes = context * headSize * 4
+  return [64, 128].includes(headSize) && supportsCompute(limits, headSize) &&
+    limits.maxStorageBuffersPerShaderStage >= 6 && limits.maxBindingsPerBindGroup >= 7 &&
+    limits.maxStorageBufferBindingSize >= bytes && limits.maxBufferSize >= bytes
+}
+
 export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
@@ -80,8 +87,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
 
   // Bind the same layer graph to one row for decode or a reusable slab for
   // prefill. Only the packed projections round up the dispatch to whole tiles.
-  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment) {
+  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment, coefficients) {
     const batch = rows > 1
+    const rotation = coefficients ? wgsl.attentionKernels(config, true).rotate : rotate
     const activation = (name, n) => allocate(name, n * rows * 4)
     const x = allocate('residual', width * rows * 4, null,
       GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
@@ -122,7 +130,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
       project(body, prefix + 'attn_q', norm, q, 'bias')
       project(body, prefix + 'attn_k', norm, k, 'bias')
       project(body, prefix + 'attn_v', norm, v, 'bias')
-      body.push(gpu.kernel('rope', rotate, [step, q, k, v, keys, values], heads))
+      const bindings = [step, q, k, v, keys, values]
+      if (coefficients) bindings.push(coefficients)
+      body.push(gpu.kernel(coefficients ? 'rope.lookup' : 'rope', rotation, bindings, heads))
       body.push(gpu.kernel('attention', attention, [step, q, keys, values, attn], heads))
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
@@ -204,15 +214,18 @@ export async function prepare(gpu, tensors, status, options = {}) {
     supported(request, config, device.limits, device.features) ? request : undefined
   const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
   let batch
-  async function setupBatch(choice) {
+  async function setupBatch(choice, lookup = false) {
     const { capacity, tile, shapes, half, reuse } = choice
     const start = performance.now()
     const result = await gpu.setupBatch(allocate => {
-      const { x, body } = graph(capacity, allocate, tile, shapes && choice)
+      const coefficients = lookup && allocate('RoPE coefficients', context * headSize * 4)
+      const initialize = lookup && gpu.kernel('rope.init', wgsl.ropeTable(config), [coefficients], context)
+      const { x, body } = graph(capacity, allocate, tile, shapes && choice, coefficients)
       const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather, capacity, tile, details: shapes && { shapes, half, reuse } }
+      return { x, body, ids, gather, capacity, tile, initialize,
+        details: { ...(shapes && { shapes, half, reuse }), ...(lookup && { ropeTable: true }) } }
     })
     gpu.batchSetupMs = performance.now() - start
     return result
@@ -227,8 +240,22 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (!batch) {
       gpu.batchFallback = request?.shapes && !experiment ? 'Unsupported projection plan' :
         !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
+      // Opt-in experiment. Retry the identical projection plan with trig
+      // before considering any of the existing projection fallbacks.
+      if (request?.ropeTable) {
+        if (!supportsRopeTable(device.limits, config)) gpu.ropeFallback = 'Unsupported RoPE table'
+        else {
+          try {
+            batch = await setupBatch(plan, true)
+          } catch (error) {
+            if (!(error instanceof SetupError)) throw error
+            gpu.check()
+            gpu.ropeFallback = error.message
+          }
+        }
+      }
       try {
-        batch = await setupBatch(plan)
+        batch ??= await setupBatch(plan)
       } catch (error) {
         if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === baseline.capacity)) throw error
         gpu.check()
@@ -246,6 +273,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       device.queue.writeBuffer(step, 0, new Uint32Array([0, start]))
       const encoder = device.createCommandEncoder()
       const pass = encoder.beginComputePass()
+      if (batch.initialize) batch.initialize(pass)
       for (const run of batch.gather) run(pass, length)
       for (const run of batch.body) run(pass, length)
       pass.end()
@@ -258,6 +286,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
         output.copy(encoder)
       }
       gpu.submit(encoder)
+      batch.initialize = undefined
       if (final) return output.read()
       await device.queue.onSubmittedWorkDone()
       gpu.check()

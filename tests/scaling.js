@@ -10,7 +10,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ variant, fixture, steps, plans, longIds, extras }, native) {
+async function exercise({ variant, fixture, steps, plans, longIds, extras, rope }, native) {
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
   const api = native?.api ?? navigator.gpu
@@ -93,7 +93,22 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
         (margin <= 1 || greedy === winner)
       return { max, rms, greedy, winner, margin, pass }
     }
-    async function quality(candidate, half) {
+    // Match complete vectors on identical prefixes, independently of
+    // the mixed-vs-oracle tolerance. D is the unforced production path.
+    const baseline = new Map()
+    function match(arm, key, vector) {
+      if (!rope || arm === 'F') return
+      if (arm === 'D') {
+        baseline.set(key, vector)
+        return
+      }
+      const control = baseline.get(key)
+      check(control?.length === 151936 && vector.length === control.length, 'Missing baseline ' + key)
+      for (let j = 0; j < vector.length; j++)
+        if (!Number.isFinite(vector[j]) || vector[j] !== control[j]) throw Error('RoPE changed ' + key + ' logit ' + j)
+      return 0
+    }
+    async function quality(candidate, half, arm) {
       const results = []
       for (const { prompt, ids, route, continuation } of extras) {
         check(String(candidate.tokens.encode(prompt)) === String(ids), 'Oracle prompt mismatch')
@@ -105,11 +120,16 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
         for (const [i, id] of continuation.entries()) {
           const comparison = measure(prediction, values.subarray(i * 151936, (i + 1) * 151936), half)
           check(id === comparison.winner, 'Oracle ID mismatch')
+          if (rope) comparison.productionDelta = match(arm, route + '/' + i, prediction)
           comparisons.push(comparison)
           if (i + 1 < continuation.length) prediction = await candidate.forward(id, ids.length + i, true)
         }
         let text = ''
         const result = await generate(candidate, { prompt, maxNewTokens: 24 }, piece => { text += piece })
+        if (arm === 'B' && rope) {
+          const prior = trials.find(t => t.arm === 'D').quality.find(q => q.route === route)
+          check(String(prior.ids) === String(result.ids) && prior.text === text, 'Changed generation')
+        }
         results.push({ route, comparisons, ids: result.ids, text })
       }
       return results
@@ -143,16 +163,21 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
           const effective = gpu.batchPlan
           check(effective.tile === prefillPlan.tile && effective.capacity === prefillPlan.capacity &&
             !gpu.batchFallback, 'Unexpected fallback')
+          const { arm, ropeTable } = prefillPlan
+          if (rope) check(Boolean(ropeTable) === Boolean(effective.ropeTable) && !gpu.ropeFallback &&
+            (gpu.dispatches['rope.init'] ?? 0) === Number(Boolean(ropeTable)), 'Wrong RoPE path')
           const half = Boolean(prefillPlan.half)
           if (extras) check(JSON.stringify(effective.shapes) === JSON.stringify(prefillPlan.shapes) &&
             effective.half === prefillPlan.half && effective.reuse === prefillPlan.reuse, 'Wrong geometry')
           const errors = []
           for (const [i, [id]] of steps.entries()) {
+            const productionDelta = match(arm, 'count/' + i, prediction)
             if (half) errors.push(measure(prediction, fp32.subarray(i * 151936, (i + 1) * 151936), true))
             else {
               const baselineDelta = compare(prediction, batchLogits[i])
               errors.push({ ...verifyStep(prediction, i), baselineDelta })
             }
+            if (rope) errors.at(-1).productionDelta = productionDelta
             if (i + 1 < steps.length) prediction = await forward(id, promptIds.length + i, true)
           }
           const boundaries = []
@@ -160,8 +185,12 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
             const initial = await prefill(ids)
             const next = await forward(steps[0][0], ids.length, true)
             const ref = references[index]
+            const productionDelta = rope && {
+              prefill: match(arm, 'prefill/' + ids.length, initial),
+              decode: match(arm, 'decode/' + ids.length, next),
+            }
             const delta = half ? (a, b) => measure(a, b, true) : compare
-            boundaries.push({ length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
+            boundaries.push({ productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
           }
           // Re-evaluate row 32 after changing only later rows of a slab.
           const prefix = await forward(edge[32], 32, true)
@@ -175,7 +204,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
             gpu.submit = submit
             check(compare(await prefill(promptIds), fresh) === 0, 'Reset mismatch')
           }
-          trials.push({ arm: prefillPlan.arm, effective, production, errors, boundaries, quality: extras && await quality(candidate, half) })
+          if (rope) check((gpu.dispatches['rope.init'] ?? 0) === Number(Boolean(ropeTable)), 'Rebuilt table')
+          trials.push({ arm, effective, production, errors, boundaries, quality: extras && await quality(candidate, half, arm) })
         } finally { candidate.gpu.close() }
       }
       async function verifyRecovery(candidate, reason) {
@@ -202,6 +232,22 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
         })
         try { await verifyRecovery(masked, 'Unsupported') }
         finally { masked.gpu.close() }
+      }
+      if (rope) {
+        const retry = await open(plans.at(-1))
+        try {
+          const { gpu } = retry
+          const original = gpu.kernel.bind(gpu)
+          gpu.kernel = (...args) => {
+            if (args[0] === 'rope.lookup') throw Error('Injected lookup failure')
+            return original(...args)
+          }
+          const fresh = await retry.prefill(promptIds)
+          check(gpu.ropeFallback?.includes('Injected') && !gpu.batchFallback && !gpu.batchPlan.ropeTable &&
+            gpu.batchPlan.half && !gpu.dispatches['rope.init'], 'Failed to recover trig graph')
+          const productionDelta = match('B', 'count/0', fresh)
+          recoveries.push({ productionDelta, batchPlan: gpu.batchPlan, ropeFallback: gpu.ropeFallback })
+        } finally { retry.gpu.close() }
       }
       const retry = await open(extras ? undefined : plans.at(-1))
       try {
@@ -245,7 +291,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras }, nat
 
 const args = process.argv.slice(2)
 let plans
-const mixed = args[0] === '--mixed'
+const rope = args[0] === '--rope'
+const mixed = rope || args[0] === '--mixed'
 if (mixed) {
   args.shift()
 }
@@ -257,7 +304,10 @@ if (args[0] === '--tiles') {
 }
 const selected = args.length ? args : sizes
 for (const size of selected) {
-  if (mixed) plans = Object.entries(finalists(size)).map(([arm, plan]) => ({ arm, ...plan }))
+  if (rope) {
+    const { A, D } = finalists(size)
+    plans = [{ arm: 'F', ...A, ropeTable: true }, { arm: 'D', ...D }, { arm: 'B', ...D, ropeTable: true }]
+  } else if (mixed) plans = Object.entries(finalists(size)).map(([arm, plan]) => ({ arm, ...plan }))
   const variant = variantFor(size)
   const fixture = scalingProtocol(size).fixtures.short
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])
@@ -304,7 +354,7 @@ for (const size of selected) {
   }
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
-  const input = { variant, fixture, steps, plans, extras, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  const input = { variant, fixture, steps, plans, extras, rope, longIds: scalingProtocol(size).fixtures.long.promptIds }
   const dawn = await exercise(input, { api, runtime, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -313,7 +363,7 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((rope ? 'artifacts/rope-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
       const results = [...trial.errors, ...trial.quality.flatMap(q => q.comparisons),
         ...trial.boundaries.flatMap(b => [b.prefill, b.decode])]

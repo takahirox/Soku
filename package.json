@@ -31,6 +31,8 @@
     "bench:report": "node bench/compare/report.js",
     "test:scaling": "node tests/scaling.js",
     "bench:mixed": "node bench/tiles/run.js --mixed",
+    "bench:rope": "node bench/tiles/run.js --rope",
+    "test:rope": "node tests/rope.js && node tests/scaling.js --rope",
     "test:mixed": "node tests/scaling.js --mixed"
   },
   "dependencies": {

@@ -101,7 +101,25 @@ export const swiglu = `
   gate[i] = g / (1.0 + exp(-g)) * up[i];
 }`
 
-export function attentionKernels({ heads, kvHeads, headSize, kv }) {
+// Use the same f32 operations for the original shader and the optional
+// prefill table. One workgroup fills a position in NeoX pair order.
+const coefficients = half => `  let theta = f32(position) * pow(1000000.0, -f32(lane) / ${half}.0);
+  let c = cos(theta);
+  let s = sin(theta);`
+
+export function ropeTable({ headSize }) {
+  const half = headSize / 2
+  return `
+@group(0) @binding(0) var<storage, read_write> table: array<vec2f>;
+@compute @workgroup_size(${half}) fn main(@builtin(workgroup_id) group: vec3u,
+                                     @builtin(local_invocation_index) lane: u32) {
+  let position = group.x;
+${coefficients(half)}
+  table[position * ${half}u + lane] = vec2f(c, s);
+}`
+}
+
+export function attentionKernels({ heads, kvHeads, headSize, kv }, lookup = false) {
   const half = headSize / 2
   // Rotate split halves (NeoX layout). Only the two KV heads write to cache.
   const rotate = `
@@ -110,13 +128,13 @@ ${step}
 @group(0) @binding(2) var<storage, read> k: array<f32>;
 @group(0) @binding(3) var<storage, read> v: array<f32>;
 @group(0) @binding(4) var<storage, read_write> keys: array<f32>;
-@group(0) @binding(5) var<storage, read_write> values: array<f32>;
+@group(0) @binding(5) var<storage, read_write> values: array<f32>;${lookup ? '\n@group(0) @binding(6) var<storage, read> coefficients: array<vec2f>;' : ''}
 @compute @workgroup_size(${half}) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
   let position = step.y + group.y;
-  let theta = f32(position) * pow(1000000.0, -f32(lane) / ${half}.0);
-  let c = cos(theta);
-  let s = sin(theta);
+${lookup ? `  let pair = coefficients[position * ${half}u + lane];
+  let c = pair.x;
+  let s = pair.y;` : coefficients(half)}
   let i = (group.y * ${heads}u + group.x) * ${headSize}u + lane;
   let a = q[i];
   let b = q[i+${half}u];
