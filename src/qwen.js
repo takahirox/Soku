@@ -1,3 +1,4 @@
+import { attentionPlan } from './attention.js'
 import { models, vocab, context } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tileRows } from './q4.js'
@@ -86,8 +87,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
   })
 
   // Bind the same layer graph to one row for decode or a reusable slab for
-  // prefill. Only the packed projections round up the dispatch to whole tiles.
-  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment) {
+  // prefill. Tiled kernels round up to whole groups and mask trailing rows.
+  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment, kernel) {
     const batch = rows > 1
     const activation = (name, n) => allocate(name, n * rows * 4)
     const x = allocate('residual', width * rows * 4, null,
@@ -144,7 +145,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
         project(body, prefix + 'attn_v', norm, v, 'bias')
       }
       body.push(gpu.kernel('rope', rotate, [step, q, k, v, keys, values], heads))
-      body.push(gpu.kernel('attention', attention, [step, q, keys, values, attn], heads))
+      const attend = gpu.kernel('attention', kernel?.code ?? attention, [step, q, keys, values, attn], heads)
+      body.push(kernel?.rows > 1 ? (pass, length) => attend(pass, Math.ceil(length / kernel.rows)) : attend)
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
       if (!batch && fused) body.push(fused[i])
@@ -230,15 +232,18 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const experiment = combine ? request : separate
   const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
   let batch
-  async function setupBatch(choice) {
+  async function setupBatch(choice, kernel) {
     const { capacity, tile, shapes, half, reuse, qkv, ffn } = choice
     const start = performance.now()
     const result = await gpu.setupBatch(allocate => {
-      const { x, body } = graph(capacity, allocate, tile, shapes && choice)
+      const { x, body } = graph(capacity, allocate, tile, shapes && choice, kernel)
       const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather, capacity, tile, details: shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) } }
+      return { x, body, ids, gather, capacity, tile, details: {
+        ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
+        ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes }),
+      } }
     })
     gpu.batchSetupMs = performance.now() - start
     return result
@@ -253,8 +258,20 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (!batch) {
       gpu.batchFallback = request?.shapes && !combine ? 'Unsupported projection plan' :
         !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
+      const name = request?.attention
+      const kernel = name && attentionPlan(name, config, device.limits)
+      if (name && !kernel) gpu.batchFallback = 'Unsupported attention plan'
+      if (kernel) {
+        try {
+          batch = await setupBatch(plan, kernel)
+        } catch (error) {
+          if (!(error instanceof SetupError)) throw error
+          gpu.check()
+          gpu.batchFallback = error.message
+        }
+      }
       try {
-        batch = await setupBatch(plan)
+        batch ??= await setupBatch(plan)
       } catch (error) {
         if (!(error instanceof SetupError) || (plan.tile === tileRows && plan.capacity === baseline.capacity)) throw error
         gpu.check()
@@ -276,7 +293,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const length = Math.min(chunk, ids.length - start)
       for (let i = 0; i < length; i++) upload[i] = ids[start + i]
       device.queue.writeBuffer(batch.ids, 0, upload, 0, length)
-      device.queue.writeBuffer(step, 0, new Uint32Array([0, start]))
+      device.queue.writeBuffer(step, 0, new Uint32Array([length, start]))
       const encoder = device.createCommandEncoder()
       const pass = encoder.beginComputePass()
       for (const run of batch.gather) run(pass, length)
