@@ -1,10 +1,9 @@
-import { models } from '../../src/gguf.js'
 import { variantFor } from '../../src/artifacts.js'
-import { tuned } from '../../src/panels.js'
+import { combinations } from '../tiles/combined.js'
 
-// Freeze #35's production projections, varying only attention.
+// Hold #40's fused projection plan fixed while varying attention.
 export function attentionArms(size, production = false) {
-  const A = tuned(models[variantFor(size)].width)
+  const { D: A } = combinations(variantFor(size))
   return production ? { A, P: null } : {
     A, S: { ...A, attention: 'shared' }, B: { ...A, attention: 'blocked' },
     C: { ...A, attention: 'combined' },

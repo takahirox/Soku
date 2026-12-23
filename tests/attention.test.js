@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { attentionArms } from '../bench/attention/plans.js'
 import { reference } from '../bench/attention/operators.js'
 import { attentionPlan } from '../src/attention.js'
 import { models } from '../src/gguf.js'
@@ -23,6 +24,21 @@ test('attention plans respect exact storage and lane limits for every Q4 model',
       assert.equal(attentionPlan(name, config, limits).bytes, bytes)
       for (const [limit, value] of Object.entries(limits))
         assert.equal(attentionPlan(name, config, { ...limits, [limit]: value - 1 }), undefined)
+    }
+  }
+})
+
+test('attention trials vary only attention on the fused production projections', () => {
+  for (const size of ['0.5', '1.5', '3']) {
+    const { A, ...candidates } = attentionArms(size)
+    assert.equal(A.qkv, true)
+    assert.equal(A.ffn, 'swiglu')
+    assert.equal(A.half, true)
+    assert.equal(A.capacity, 64)
+    assert.deepEqual(attentionArms(size, true), { A, P: null })
+    for (const [arm, { attention, ...projections }] of Object.entries(candidates)) {
+      assert.equal(attention, { S: 'shared', B: 'blocked', C: 'combined' }[arm])
+      assert.deepEqual(projections, A)
     }
   }
 })
