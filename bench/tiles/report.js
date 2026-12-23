@@ -9,8 +9,13 @@ const fixed = n => n.toFixed(1)
 const range = ({ median, min, max }) => fixed(median) + ' [' + fixed(min) + '–' + fixed(max) + ']'
 const cases = { long: '225 → 17', near: '480 → 17', short: '42 → 17', extended: '42 → 49' }
 const combined = process.argv[2] === '--combined'
-const mixed = combined || process.argv[2] === '--mixed'
-if (mixed) {
+const attention = process.argv[2] === '--attention'
+const mixed = combined || attention || process.argv[2] === '--mixed'
+if (attention) {
+  process.argv.splice(2, 1)
+  console.log('# Prefill attention measurements for #37\n')
+  console.log('See the [protocol and decision](attention.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes cover attention.\n')
+} else if (mixed) {
   process.argv.splice(2, 1)
   if (combined) console.log('# Batched projection fusion measurements for #38\n\nSee the [protocol and decision](combined.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Dashes indicate absent operators.\n')
   else {
@@ -53,8 +58,15 @@ for (const file of process.argv.slice(2)) {
     assert.equal(record.batchPlan.chunk, 64)
     assert.equal(Boolean(record.batchPlan.half), configs[record.arm].shaderF16)
     const plan = arms[record.arm] ?? options.expected
+    if (attention) {
+      const layers = configs[record.arm].config.layers
+      const decode = fixtures[record.workload].budget - 1
+      assert.equal(record.batchPlan.attention, plan.attention)
+      assert.equal(record.dispatches.attention, layers * (record.prefillSubmissions + decode))
+      assert.equal(record.dispatches['ffn.swiglu'], layers * decode)
+    }
     if (plan) assert.deepEqual(record.batchPlan.shapes, plan.shapes)
-    if (combined) {
+    if (combined || attention) {
       assert.equal(record.batchPlan.qkv, plan.qkv)
       assert.equal(record.batchPlan.ffn, plan.ffn)
       const blocks = configs[record.arm].config.layers * record.prefillSubmissions
@@ -64,7 +76,7 @@ for (const file of process.argv.slice(2)) {
     }
   }
   const id = basename(file)
-  console.log('## [' + id.slice(0, -5) + '](evidence/' + (combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
+  console.log('## [' + id.slice(0, -5) + '](evidence/' + (attention ? 'attention/' : combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
   console.log('Revision `' + system.revision + '` · ' + n + ' rounds · ' + runtime + '\n')
   row('IDs', 'Arm', 'Prefill', 'First ID', 'Wins', 'Decode', 'Total', 'Submissions / dispatches to first ID')
   row('---', '---', '---:', '---:', '---:', '---:', '---:', '---:')
@@ -88,13 +100,33 @@ for (const file of process.argv.slice(2)) {
   for (const arm of names) {
     const first = records.find(r => r.round === 'first' && r.arm === arm)
     const c = configs[arm]
-    const shared = first.workgroupBytes
+    const shared = attention ? first.batchPlan.attentionBytes ?? 2048 : first.workgroupBytes
     const tile = first.batchPlan.shapes ? (first.batchPlan.half ? 'FP16' : 'FP32') : first.batchPlan.tile
     row(arm, tile + ' / ' + first.batchPlan.capacity, first.gpuBufferBytes,
       typeof shared === 'number' ? shared : Math.max(...Object.values(shared)),
       fixed(c.readyMs), fixed(c.setupMs), fixed(first.batchSetupMs), fixed(first.ttftMs), range(c.stop))
   }
-  console.log()
+  if (options.stopSchedule) {
+    const { stopSchedule } = options
+    const { A, P } = configs
+    assert.equal(stopSchedule.length, 24)
+    const mid = stopSchedule.length / 2
+    const median = sorted => (sorted[mid - 1] + sorted[mid]) / 2
+    for (const [i, order] of stopSchedule.entries()) assert.deepEqual(order, i % 2 ? ['P', 'A'] : ['A', 'P'])
+    for (const { stop } of [A, P]) {
+      const sorted = stop.stopMs.toSorted((a, b) => a - b)
+      assert.equal(sorted.length, stopSchedule.length)
+      assert.ok(sorted.every(ms => Number.isFinite(ms) && ms > 0))
+      assert.equal(stop.min, sorted[0])
+      assert.equal(stop.median, median(sorted))
+      assert.equal(stop.max, sorted.at(-1))
+    }
+    const deltas = P.stop.stopMs.map((ms, i) => ms - A.stop.stopMs[i]).sort((a, b) => a - b)
+    console.log('\nP stopped faster in ' + deltas.filter(ms => ms < 0).length +
+      ' of 24 alternating pairs. Median P − A was ' + fixed(median(deltas)) + ' ms.')
+  }
+  if (!attention || file !== process.argv.at(-1)) console.log()
+  if (attention) continue
   const labels = { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
     attn_output: 'Attention output', ffn_gate: 'FFN gate', ...(mixed && { ffn_up: 'FFN up' }), ffn_down: 'FFN down' }
   if (combined) Object.assign(labels, { swiglu: 'SwiGLU', 'batch.qkv': 'QKV', 'batch.joint': 'Gate/up', 'batch.swiglu': 'Gate/up/SwiGLU' })

@@ -11,7 +11,7 @@
     "test:smoke": "node tests/smoke.js",
     "test:browser": "node tests/integration.js --browser",
     "test:download": "node tests/integration.js --browser --download",
-    "test:gpu": "node tests/operators.js && node tests/panels.js && node tests/combined-gpu.js",
+    "test:gpu": "node tests/operators.js && node tests/panels.js && node tests/combined-gpu.js && node bench/attention/run.js --native",
     "test:real": "node tests/integration.js",
     "test:layout": "node bench/verify.js",
     "bench:layout": "node bench/run.js",
@@ -33,7 +33,9 @@
     "bench:mixed": "node bench/tiles/run.js --mixed",
     "test:mixed": "node tests/scaling.js --mixed",
     "test:combined": "node tests/combined-gpu.js --browser && node tests/scaling.js --combined",
-    "bench:combined": "node bench/tiles/run.js --combined"
+    "bench:combined": "node bench/tiles/run.js --combined",
+    "bench:attention": "node bench/tiles/run.js --attention",
+    "test:attention": "node bench/attention/run.js && node tests/scaling.js --attention"
   },
   "dependencies": {
     "webgpu": "0.6.2"
