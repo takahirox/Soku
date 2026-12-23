@@ -7,8 +7,10 @@ export function precisionArms(size, mode = 'final') {
   const arm = precision => ({ ...A, precision })
   const direct = { norm: true, gate: true }
   if (mode === 'production') return { A, P: null }
+  const stores = { A, N: arm({ norm: true }), G: arm({ gate: true }) }
+  if (mode === 'stores') return { ...stores, B: arm(direct) }
   if (mode === 'screen') return {
-    A, N: arm({ norm: true }), G: arm({ gate: true }),
+    ...stores,
     Q: arm({ products: 'qkv' }), F: arm({ products: 'ffn' }), L: arm({ products: 'down' }),
   }
   return { A, B: arm(direct), C: arm({ products: 'all' }), D: arm({ ...direct, products: 'all' }) }

@@ -16,7 +16,7 @@ const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, p
   precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
-assert.ok(['screen', 'final', 'production'].includes(mode) && /^[-a-z0-9]+$/.test(tag))
+assert.ok((['screen', 'final', 'production'].includes(mode) || (precision && mode === 'stores')) && /^[-a-z0-9]+$/.test(tag))
 assert.ok([projections, combined, precision, attention].filter(Boolean).length <= 1)
 const mixed = precision || projections || combined || attention
 const A = { tile: 4, capacity: 32 }
@@ -59,7 +59,7 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
     const arms = precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     const names = Object.keys(arms)
-    const rounds = mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
+    const rounds = mode === 'stores' ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
       const order = [...names.slice(offset), ...names.slice(0, offset)]
