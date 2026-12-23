@@ -7,16 +7,19 @@ import { api } from '../../src/native.js'
 import { withChrome } from '../compare/session.js'
 import { A as production, finalists, plan } from '../mixed/plans.js'
 import { scalingProtocol, metrics } from '../compare/protocol.js'
+import { combinations } from './combined.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed } } = parseArgs({ options: {
-  mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
+const { values: { mode, model, tile, chunk, tag, combined, mixed = combined } } = parseArgs({ options: {
+  combined: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 assert.ok(['screen', 'final', 'production'].includes(mode) && /^[-a-z0-9]+$/.test(tag))
 const A = { tile: 4, capacity: 32 }
 const sets = {}
-if (mixed) {
+if (combined) {
+  sets['combined-' + mode] = null
+} else if (mixed) {
   sets['mixed-' + mode] = mode === 'production' ? { A: production, P: null } :
     mode === 'screen' ? { B: plan(true) } : null
 } else if (mode === 'screen') {
@@ -46,7 +49,9 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
     promptIds: [...long.promptIds.slice(0, 28), ...Array(255).fill(23268), ...long.promptIds.slice(28)] }
   const fixtures = { long, near, short, extended }
   for (const [name, controls] of Object.entries(sets)) {
-    const arms = controls ?? finalists(size)
+    const { A, B, C, D, J } = combinations(variant)
+    const arms = combined ? (mode === 'production' ? { A, P: null } :
+      mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     const names = Object.keys(arms)
     const rounds = mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
@@ -54,9 +59,9 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
       const order = [...names.slice(offset), ...names.slice(0, offset)]
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
-    const screen = mixed && mode === 'screen'
-    const expected = mixed && mode === 'production' ? finalists(size).D : undefined
-    const options = { variant, fixtures, arms, schedule, mixed, screen, expected }
+    const screen = !combined && mixed && mode === 'screen'
+    const expected = mode === 'production' ? D : undefined
+    const options = { variant, fixtures, arms, schedule, mixed, combined, screen, expected }
     async function save(runtime, data) {
       const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')

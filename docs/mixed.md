@@ -1,5 +1,7 @@
 # Q4 projection experiments for #35
 
+See [batched QKV and FFN fusion](combined.md) for the subsequent prefill changes.
+
 ## Acceptance fixed before screening
 
 Use the [scaling reference](scaling.md#correctness-criteria) with unchanged

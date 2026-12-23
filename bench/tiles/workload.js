@@ -1,5 +1,5 @@
 import { load, generate } from '../../src/model.js'
-import { projections as names, storage } from '../../src/panels.js'
+import { projections as names, pairStorage, storage } from '../../src/panels.js'
 import { gguf, split } from '../../src/q4.js'
 import { candidates } from '../mixed/plans.js'
 import { tileStorage } from '../../src/qwen.js'
@@ -32,12 +32,14 @@ async function open(api, read, variant, plan) {
     const run = kernel(label, code, bindings, groups)
     if (label === 'matmul.q4_0' && bindings[1].label.startsWith('blk.0.'))
       projections[bindings[1].label.split('.')[2]] = { run, bindings }
+    if (label.startsWith('batch.') || label === 'swiglu')
+      projections[label] ??= { run, bindings }
     return run
   }
   return { model, projections, info: { ...info, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
 }
 
-async function isolate({ model: { gpu, info }, projections }, screen = false) {
+async function isolate({ model: { gpu, info }, projections }, screen = false, combined = false) {
   const { device, batchPlan: { tile } } = gpu
   const timestamps = device.features.has('timestamp-query')
   const querySet = timestamps && device.createQuerySet({ type: 'timestamp', count: 2 })
@@ -76,6 +78,7 @@ async function isolate({ model: { gpu, info }, projections }, screen = false) {
     samples[label] = { warmup: times.shift(), times, ...stats(times) }
   }
   for (const name of names) {
+    if (!projections[name] && (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn)) continue
     const { run, bindings } = projections[name]
     if (!screen) {
       await measure(name, run, gpu.batchPlan.shapes?.[name].rows ?? tile)
@@ -92,6 +95,14 @@ async function isolate({ model: { gpu, info }, projections }, screen = false) {
       const code = layout.panel(n, mode, shape, half)
       const kernel = gpu.kernel('screen', code, bindings, m / shape.channels)
       await measure([name, key, half ? 'half' : 'full'].join('/'), kernel, shape.rows)
+    }
+  }
+  if (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn) {
+    for (const label of ['batch.qkv', 'batch.joint', 'batch.swiglu', 'swiglu']) {
+      if (!projections[label]) continue
+      const { shapes } = gpu.batchPlan
+      const rows = label === 'swiglu' ? 1 : label === 'batch.qkv' ? shapes.attn_q.rows : shapes.ffn_gate.rows
+      await measure(label, projections[label].run, rows)
     }
   }
   return { timer: timestamps ? 'timestamp-query' : 'host', repeats, rows: 32, samples }
@@ -122,7 +133,7 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed, expected }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed, combined, expected }) {
   if (screen) {
     const current = await open(api, read, variant, arms.B)
     try {
@@ -163,10 +174,18 @@ export async function run(api, read, { variant, fixtures, arms, schedule, screen
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
     }
+    const blocks = prefillSubmissions * model.info.config.layers
+    if (combined) {
+      check(batchPlan.qkv === plan.qkv && batchPlan.ffn === plan.ffn &&
+        (dispatches['batch.qkv'] ?? 0) === (plan.qkv ? blocks : 0) &&
+        (dispatches['batch.' + plan.ffn] ?? 0) === (plan.ffn ? blocks : 0) &&
+        (dispatches.swiglu ?? 0) === (plan.ffn === 'swiglu' ? 0 : blocks) &&
+        dispatches['ffn.swiglu'] === (budget - 1) * model.info.config.layers, 'Unexpected fusion path')
+    }
     check(!batchFallback && !prefillFallback && batchPlan &&
       (!plan || (batchPlan.tile === plan.tile && batchPlan.chunk === plan.capacity)) &&
       prefillSubmissions === Math.ceil(promptIds.length / batchPlan.chunk) &&
-      dispatches['matmul.q4_0'] === prefillSubmissions * model.info.config.layers * 7 &&
+      dispatches['matmul.q4_0'] === blocks * (7 - (plan?.qkv ? 3 : 0) - (plan?.ffn ? 2 : 0)) &&
       dispatches['greedy.final'] === budget, 'Unexpected path ' + JSON.stringify(result.batchPlan))
     const events = mixed && { text, streamed, idMs, textMs, throughFirstId, readsThroughFirstId,
       promptIds: result.promptIds, reads: model.gpu.trace.maps.length, reason: result.reason,
@@ -174,7 +193,8 @@ export async function run(api, read, { variant, fixtures, arms, schedule, screen
     records.push({ arm, workload, round, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
       decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches: { ...dispatches }, gpuBufferBytes,
       workgroupBytes: batchPlan.shapes ? Object.fromEntries(Object.entries(batchPlan.shapes)
-        .map(([key, shape]) => [key, storage(shape, batchPlan.half)])) : tileStorage(batchPlan.tile), batchSetupMs: round === 'first' ? model.gpu.batchSetupMs : 0 })
+        .map(([key, shape]) => [key, key === 'ffn_gate' && batchPlan.ffn ?
+          pairStorage(shape, batchPlan.half) : storage(shape, batchPlan.half)])) : tileStorage(batchPlan.tile), batchSetupMs: round === 'first' ? model.gpu.batchSetupMs : 0 })
   }
   try {
     for (const arm of names) {
@@ -192,7 +212,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, screen
       for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
       await trial(arm, 'short', 'reset')
       configs[arm].stop = { stopMs, ...stats(stopMs) }
-      configs[arm].operators = await isolate(current)
+      configs[arm].operators = await isolate(current, false, combined)
       summary[arm] = {}
       for (const workload in fixtures) {
         const rows = name => records.filter(r => r.arm === name && r.workload === workload && Number.isInteger(r.round))

@@ -71,7 +71,7 @@ function native(variant, prompt, ...options) {
 const tagCases = ['toolCall', 'repeatedTags']
 function checkBatch(metrics) {
   if (metrics.adapter.shaderF16) {
-    assert.deepEqual(metrics.batchPlan, { ...tuned(896), chunk: 64 })
+    assert.deepEqual(metrics.batchPlan, { ...tuned(896), chunk: 64, qkv: true, ffn: 'swiglu' })
     assert.equal(metrics.batchFallback, undefined)
   } else {
     assert.deepEqual(metrics.batchPlan, { tile: 16, capacity: 64, chunk: 64 })
@@ -80,9 +80,12 @@ function checkBatch(metrics) {
   const chunks = Math.ceil(metrics.promptTokens / 64)
   assert.equal(metrics.prefill, 'batch')
   assert.equal(metrics.prefillSubmissions, chunks)
-  assert.equal(metrics.prefillDispatches, chunks * (5 + 24 * 12) + 8)
+  const combined = metrics.adapter.shaderF16
+  assert.equal(metrics.prefillDispatches, chunks * (5 + 24 * (combined ? 8 : 12)) + 8)
+  for (const label of ['batch.qkv', 'batch.swiglu'])
+    assert.equal(metrics.dispatches[label], combined ? chunks * 24 : undefined)
   assert.equal(metrics.dispatches['gather.q4_0'], chunks * 5)
-  assert.equal(metrics.dispatches['matmul.q4_0'], chunks * 24 * 7)
+  assert.equal(metrics.dispatches['matmul.q4_0'], chunks * 24 * (combined ? 2 : 7))
   assert.equal(metrics.submissions, chunks + metrics.generated + Number(metrics.reason === 'eos') - 1)
 }
 
@@ -311,7 +314,7 @@ async function e2e(browser, url) {
   assert.equal(interrupted.reason, 'stopped')
   assert.equal(interrupted.prefill, 'batch')
   assert.equal(interrupted.submissions, 1)
-  assert.equal(interrupted.dispatches['matmul.q4_0'], 24 * 7)
+  assert.equal(interrupted.dispatches['matmul.q4_0'], 24 * (interrupted.adapter.shaderF16 ? 2 : 7))
   assert.equal(interrupted.generated, 0)
   assert.equal(await page.textContent('#output'), '')
   report.browser.interrupted = interrupted

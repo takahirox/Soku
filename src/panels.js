@@ -51,3 +51,20 @@ export function tuned(width, half = true) {
     },
   }
 }
+
+// The two FFN matrices share a single staged input panel.
+export function pairStorage({ rows, channels, depth }, half) {
+  return (rows + 2 * channels) * depth * (half ? 2 : 4)
+}
+
+export function canCombine({ qkv, ffn, reuse, shapes, half }, { width, kv }, limits) {
+  if (!qkv && !ffn) return true
+  if (reuse) return false
+  // QKV uses separate outputs, three weights, input and three uniform biases.
+  if (qkv && !(kv % shapes.attn_q.channels === 0 && limits.maxStorageBuffersPerShaderStage >= 7 &&
+      limits.maxUniformBuffersPerShaderStage >= 3 && limits.maxUniformBufferBindingSize >= width * 4 &&
+      limits.maxBindingsPerBindGroup >= 10)) return false
+  return !ffn || (['joint', 'swiglu'].includes(ffn) &&
+    limits.maxStorageBuffersPerShaderStage >= (ffn === 'joint' ? 5 : 4) &&
+    pairStorage(shapes.ffn_gate, half) <= limits.maxComputeWorkgroupStorageSize)
+}

@@ -36,3 +36,18 @@ test('request shader-f16 only on demand and retry an optional device failure wit
   await connect(api, true)
   assert.deepEqual(calls, [undefined, undefined, ['shader-f16'], undefined])
 })
+
+test('combined plans bound storage, bias uniforms and the second FFN panel', async () => {
+  const { canCombine, tuned, pairStorage } = await import('../src/panels.js')
+  const config = models['3b']
+  const plan = { ...tuned(config.width), ffn: 'swiglu', qkv: true }
+  const limits = { maxStorageBuffersPerShaderStage: 7, maxUniformBuffersPerShaderStage: 3,
+    maxBindingsPerBindGroup: 10, maxUniformBufferBindingSize: 8192, maxComputeWorkgroupStorageSize: 6144 }
+  assert.equal(pairStorage(plan.shapes.ffn_gate, true), 6144)
+  assert.ok(canCombine(plan, config, limits))
+  for (const key in limits) assert.ok(!canCombine(plan, config, { ...limits, [key]: limits[key] - 1 }))
+  assert.ok(!canCombine({ ...plan, reuse: true }, config, limits))
+  assert.ok(!canCombine({ ...plan, half: false }, config, limits))
+  assert.ok(canCombine({ ...plan, qkv: false, ffn: 'joint' }, config,
+    { ...limits, maxStorageBuffersPerShaderStage: 5, maxUniformBuffersPerShaderStage: 1 }))
+})

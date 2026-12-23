@@ -40,6 +40,20 @@ fn ${fn}(b: u32, word: u32) -> Terms {
     panel: (n, mode, shape, half, packedInput) => blocked(n, mode, half ?
       `enable f16;\nstruct Terms { lo: vec4h, hi: vec4h }${weights('w', 1, 'terms', true)}` : unpack,
       shape.rows, shape.channels, shape.depth, shape.interleave, half, packedInput),
+    // Keep each original shard bound so decode and prefill use the same bytes.
+    combined(n, mode, shape, half, kv) {
+      const type = half ? 'vec4h' : 'vec4f'
+      const header = (half ? 'enable f16;\n' : '') + `struct Terms { lo: ${type}, hi: ${type} }`
+      const read = mode === 'qkv' ?
+        weights('qw', 1, 'query', half) + weights('kw', 3, 'key', half) + weights('vw', 4, 'value', half) + `
+fn terms(b: u32, word: u32) -> Terms {
+  if (b < ${n * n / 32}u) { return query(b, word); }
+  if (b < ${(n + kv) * n / 32}u) { return key(b - ${n * n / 32}u, word); }
+  return value(b - ${(n + kv) * n / 32}u, word);
+}` : weights('w', 1, 'terms', half) + weights('up', 3, 'upTerms', half)
+      return blocked(n, mode, header + read, shape.rows, shape.channels, shape.depth,
+        shape.interleave, half, false, kv)
+    },
     gather: (n, first, count) => gather(n, first, count, unpack),
   }
 }
@@ -165,7 +179,29 @@ var<workgroup> high: array<vec4f, ${64 * slots}>;
 // Advance by complete Q4 blocks. Consecutive lanes either read consecutive
 // packed words across a panel or the same word from consecutive channels.
 // Preserve the K reduction order even when staging several blocks together.
-function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false) {
+function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false, kv) {
+  const pair = mode === 'joint' || mode === 'swiglu'
+  const grouped = mode === 'qkv'
+  const inputs = ['a', 'c', 'd', 'e']
+  const dot = (i, prefix) => `vec4f(${inputs.map(v => `dot(v${i}, ${prefix}${v})`).join(', ')})`
+  function store(i) {
+    if (grouped) return `
+    if (col < ${n / 4}u) {
+      y[row${i} * ${n / 4}u + col] = sum${i} + qb[col];
+    } else if (col < ${(n + kv) / 4}u) {
+      let c = col - ${n / 4}u;
+      keys[row${i} * ${kv / 4}u + c] = sum${i} + kb[c];
+    } else {
+      let c = col - ${(n + kv) / 4}u;
+      values[row${i} * ${kv / 4}u + c] = sum${i} + vb[c];
+    }`
+    const dst = `let dst${i} = row${i} * (groups.x * ${cols}u) + col;`
+    if (mode === 'swiglu') return `${dst}
+    y[dst${i}] = sum${i} / (1.0 + exp(-sum${i})) * other${i};`
+    return `${dst}
+    y[dst${i}] ${mode === 'add' ? '+=' : '='} sum${i}${mode === 'bias' ? ' + bias[col]' : ''};
+    ${pair ? `second[dst${i}] = other${i};` : ''}`
+  }
   const cols = channels / 4, stride = 64 / cols, vectors = depth / 4, words = depth / 8
   const each = fn => Array.from({ length: rows / stride }, (_, i) => fn(i)).join('\n')
   const type = half ? 'vec4h' : 'vec4f'
@@ -176,6 +212,14 @@ ${unpack}
 @group(0) @binding(0) var<storage, read> x: array<${packed ? 'vec4h' : 'vec4f'}>;
 @group(0) @binding(2) var<storage, read_write> y: array<vec4f>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<vec4f>;' : ''}
+${grouped ? `
+@group(0) @binding(5) var<storage, read_write> keys: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> values: array<vec4f>;
+@group(0) @binding(7) var<uniform> qb: array<vec4f, ${n / 4}>;
+@group(0) @binding(8) var<uniform> kb: array<vec4f, ${kv / 4}>;
+@group(0) @binding(9) var<uniform> vb: array<vec4f, ${kv / 4}>;` : ''}
+${mode === 'joint' ? '@group(0) @binding(4) var<storage, read_write> second: array<vec4f>;' : ''}
+${pair ? `var<workgroup> upWeights: array<${type}, ${channels * vectors}>;` : ''}
 var<workgroup> inputs: array<${type}, ${rows * vectors}>;
 var<workgroup> weights: array<${type}, ${channels * vectors}>;
 @compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,
@@ -184,6 +228,7 @@ var<workgroup> weights: array<${type}, ${channels * vectors}>;
   let token = group.y * ${rows}u;
   let channel = lane % ${cols}u;
   ${each(i => `var sum${i} = vec4f(0);`)}
+  ${pair ? each(i => `var other${i} = vec4f(0);`) : ''}
   for (var b = 0u; b < ${n / 32}u; b += ${depth / 32}u) {
     for (var j = lane; j < ${rows * vectors}u; j += 64u) {
       inputs[j] = ${half && !packed ? `vec4h(clamp(${src}, vec4f(-65504), vec4f(65504)))` : src};
@@ -191,24 +236,30 @@ var<workgroup> weights: array<${type}, ${channels * vectors}>;
     for (var j = lane; j < ${channels * words}u; j += 64u) {
       let row = j ${interleave ? '%' : '/'} ${interleave ? channels : words}u;
       let word = j ${interleave ? '/' : '%'} ${interleave ? channels : words}u;
-      let t = terms((group.x * ${channels}u + row) * ${n / 32}u + b + word / 4u, word % 4u);
+      let index = (group.x * ${channels}u + row) * ${n / 32}u + b + word / 4u;
+      let t = terms(index, word % 4u);
       let dst = row * ${vectors}u + word / 4u * 8u + word % 4u;
       weights[dst] = t.lo;
       weights[dst + 4u] = t.hi;
+      ${pair ? `let u = upTerms(index, word % 4u);
+      upWeights[dst] = u.lo;
+      upWeights[dst + 4u] = u.hi;` : ''}
     }
     workgroupBarrier();
     for (var k = 0u; k < ${vectors}u; k++) {
       let base = channel * ${4 * vectors}u + k;
-      ${['a', 'c', 'd', 'e'].map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
+      ${inputs.map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
+      ${pair ? inputs.map((v, i) => `let u${v} = ${widen(`upWeights[base + ${i * vectors}u]`)};`).join('\n      ') : ''}
       ${each(i => `
       let v${i} = ${widen(`inputs[(lane / ${cols}u + ${i * stride}u) * ${vectors}u + k]`)};
-      sum${i} += vec4f(dot(v${i}, a), dot(v${i}, c), dot(v${i}, d), dot(v${i}, e));`)}
+      sum${i} += ${dot(i, '')};
+      ${pair ? `other${i} += ${dot(i, 'u')};` : ''}`)}
     }
     workgroupBarrier();
   }
   let col = group.x * ${cols}u + channel;
   ${each(i => `
-  let dst${i} = (token + lane / ${cols}u + ${i * stride}u) * (groups.x * ${cols}u) + col;
-  y[dst${i}] ${mode === 'add' ? '+=' : '='} sum${i}${mode === 'bias' ? ' + bias[col]' : ''};`)}
+  let row${i} = token + lane / ${cols}u + ${i * stride}u;
+  ${store(i)}`)}
 }`
 }
