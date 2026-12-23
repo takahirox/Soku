@@ -10,6 +10,10 @@ panels across four query rows and shares softmax weights within each row.
 The 480-ID trials motivated this choice. The 0.5B and 1.5B paths keep
 the original attention shader, as do FP32 fallback and serial decode.
 
+The [RoPE experiment](rope.md) holds those projection, attention and chunk choices
+fixed and compares the original trigonometry with a shared FP32 table.
+The first batched request includes any table setup and construction.
+
 ## Reproduce
 
 Use the [quickstart prerequisites](../README.md#quickstart), Chrome and a

@@ -1,0 +1,234 @@
+{
+  "revision": "5b958c851f0c2a2abcba3b6d5a2126c70c56cc6f",
+  "browser": "159.0.8154.113",
+  "dawn": {
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "apple-m4-max",
+      "description": "Metal driver on macOS Version 27.2.1 (Build 26B131)",
+      "fallback": false,
+      "maxBindingBytes": 134217728,
+      "shaderF16": false
+    },
+    "cases": [
+      {
+        "config": {
+          "layers": 24,
+          "width": 896,
+          "hidden": 4864,
+          "heads": 14,
+          "headSize": 64,
+          "kvHeads": 2,
+          "kv": 128,
+          "output": "q8_0"
+        },
+        "chunks": [
+          33,
+          30,
+          1,
+          1,
+          64,
+          64,
+          32,
+          64,
+          64,
+          64,
+          63,
+          31,
+          1
+        ],
+        "errors": {
+          "coefficients": 0.00001671910285949707,
+          "q": 0.00001728534698486328,
+          "k": 0.000023234635591506958,
+          "v": 0,
+          "trig": 0
+        }
+      },
+      {
+        "config": {
+          "layers": 28,
+          "width": 1536,
+          "hidden": 8960,
+          "heads": 12,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "chunks": [
+          33,
+          30,
+          1,
+          1,
+          64,
+          64,
+          32,
+          64,
+          64,
+          64,
+          63,
+          31,
+          1
+        ],
+        "errors": {
+          "coefficients": 0.000027999281883239746,
+          "q": 0.00002995133399963379,
+          "k": 0.000030517578125,
+          "v": 0,
+          "trig": 0
+        }
+      },
+      {
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "chunks": [
+          33,
+          30,
+          1,
+          1,
+          64,
+          64,
+          32,
+          64,
+          64,
+          64,
+          63,
+          31,
+          1
+        ],
+        "errors": {
+          "coefficients": 0.000027999281883239746,
+          "q": 0.0000311434268951416,
+          "k": 0.000030517578125,
+          "v": 0,
+          "trig": 0
+        }
+      }
+    ]
+  },
+  "chrome": {
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "fallback": false,
+      "maxBindingBytes": 134217728,
+      "shaderF16": false
+    },
+    "cases": [
+      {
+        "config": {
+          "layers": 24,
+          "width": 896,
+          "hidden": 4864,
+          "heads": 14,
+          "headSize": 64,
+          "kvHeads": 2,
+          "kv": 128,
+          "output": "q8_0"
+        },
+        "chunks": [
+          33,
+          30,
+          1,
+          1,
+          64,
+          64,
+          32,
+          64,
+          64,
+          64,
+          63,
+          31,
+          1
+        ],
+        "errors": {
+          "coefficients": 0.00001671910285949707,
+          "q": 0.00001728534698486328,
+          "k": 0.000023234635591506958,
+          "v": 0,
+          "trig": 0
+        }
+      },
+      {
+        "config": {
+          "layers": 28,
+          "width": 1536,
+          "hidden": 8960,
+          "heads": 12,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "chunks": [
+          33,
+          30,
+          1,
+          1,
+          64,
+          64,
+          32,
+          64,
+          64,
+          64,
+          63,
+          31,
+          1
+        ],
+        "errors": {
+          "coefficients": 0.000027999281883239746,
+          "q": 0.00002995133399963379,
+          "k": 0.000030517578125,
+          "v": 0,
+          "trig": 0
+        }
+      },
+      {
+        "config": {
+          "layers": 36,
+          "width": 2048,
+          "hidden": 11008,
+          "heads": 16,
+          "headSize": 128,
+          "kvHeads": 2,
+          "kv": 256,
+          "output": "q6_k"
+        },
+        "chunks": [
+          33,
+          30,
+          1,
+          1,
+          64,
+          64,
+          32,
+          64,
+          64,
+          64,
+          63,
+          31,
+          1
+        ],
+        "errors": {
+          "coefficients": 0.000027999281883239746,
+          "q": 0.0000311434268951416,
+          "k": 0.000030517578125,
+          "v": 0,
+          "trig": 0
+        }
+      }
+    ]
+  }
+}
