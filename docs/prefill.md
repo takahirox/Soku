@@ -5,6 +5,10 @@ for current projection geometry. The [FP32 experiments](#large-model-experiment-
 established the 64-ID chunk and fallback schedule. The original serial
 versus batch experiment below remains an FP32 control.
 
+The [RoPE experiment](rope.md) holds those projection and chunk choices
+fixed and compares the original trigonometry with a shared FP32 table.
+The first batched request includes any table setup and construction.
+
 ## Reproduce
 
 Use the [quickstart prerequisites](../README.md#quickstart), Chrome and a
