@@ -65,7 +65,11 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
     })
     const screen = projections && mode === 'screen'
     const expected = mode === 'production' ? (size === '3' ? attentionArms(size).C : D) : undefined
-    const options = { variant, fixtures, arms, schedule, mixed, combined, attention, screen, expected }
+    // Balance the first-slab aborts too. Consecutive samples on one arm
+    // can otherwise confound device drift with a change in stop latency.
+    const stopSchedule = attention && mode === 'production' ?
+      Array.from({ length: 24 }, (_, i) => i % 2 ? ['P', 'A'] : ['A', 'P']) : undefined
+    const options = { variant, fixtures, arms, schedule, stopSchedule, mixed, combined, attention, screen, expected }
     async function save(runtime, data) {
       const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')

@@ -133,7 +133,7 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, screen, mixed, combined, attention, expected }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, attention, expected }) {
   if (screen) {
     const current = await open(api, read, variant, arms.B)
     try {
@@ -208,10 +208,13 @@ export async function run(api, read, { variant, fixtures, arms, schedule, screen
     for (const [round, order] of schedule.entries())
       for (const workload in fixtures)
         for (const arm of order) await trial(arm, workload, round)
+    const stops = Object.fromEntries(names.map(arm => [arm, []]))
+    if (stopSchedule) for (const order of stopSchedule)
+      for (const arm of order) stops[arm].push(await stop(models[arm].model, fixtures.near.prompt))
     for (const arm of names) {
       const current = models[arm]
-      const stopMs = []
-      for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
+      const stopMs = stops[arm]
+      if (!stopSchedule) for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
       await trial(arm, 'short', 'reset')
       configs[arm].stop = { stopMs, ...stats(stopMs) }
       if (!attention) configs[arm].operators = await isolate(current, false, combined)

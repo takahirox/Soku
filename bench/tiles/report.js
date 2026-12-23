@@ -106,6 +106,25 @@ for (const file of process.argv.slice(2)) {
       typeof shared === 'number' ? shared : Math.max(...Object.values(shared)),
       fixed(c.readyMs), fixed(c.setupMs), fixed(first.batchSetupMs), fixed(first.ttftMs), range(c.stop))
   }
+  if (options.stopSchedule) {
+    const { stopSchedule } = options
+    const { A, P } = configs
+    assert.equal(stopSchedule.length, 24)
+    const mid = stopSchedule.length / 2
+    const median = sorted => (sorted[mid - 1] + sorted[mid]) / 2
+    for (const [i, order] of stopSchedule.entries()) assert.deepEqual(order, i % 2 ? ['P', 'A'] : ['A', 'P'])
+    for (const { stop } of [A, P]) {
+      const sorted = stop.stopMs.toSorted((a, b) => a - b)
+      assert.equal(sorted.length, stopSchedule.length)
+      assert.ok(sorted.every(ms => Number.isFinite(ms) && ms > 0))
+      assert.equal(stop.min, sorted[0])
+      assert.equal(stop.median, median(sorted))
+      assert.equal(stop.max, sorted.at(-1))
+    }
+    const deltas = P.stop.stopMs.map((ms, i) => ms - A.stop.stopMs[i]).sort((a, b) => a - b)
+    console.log('\nP stopped faster in ' + deltas.filter(ms => ms < 0).length +
+      ' of 24 alternating pairs. Median P − A was ' + fixed(median(deltas)) + ' ms.')
+  }
   if (!attention || file !== process.argv.at(-1)) console.log()
   if (attention) continue
   const labels = { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
