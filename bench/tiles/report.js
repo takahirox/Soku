@@ -88,7 +88,7 @@ for (const file of process.argv.slice(2)) {
       typeof shared === 'number' ? shared : Math.max(...Object.values(shared)),
       fixed(c.readyMs), fixed(c.setupMs), fixed(first.batchSetupMs), fixed(first.ttftMs), range(c.stop))
   }
-  console.log()
+  if (!attention || file !== process.argv.at(-1)) console.log()
   if (attention) continue
   const labels = { attn_q: 'Q', attn_k: 'K', ...(mixed && { attn_v: 'V' }),
     attn_output: 'Attention output', ffn_gate: 'FFN gate', ...(mixed && { ffn_up: 'FFN up' }), ffn_down: 'FFN down' }

@@ -37,6 +37,11 @@ sets every shape in the shared graph. RoPE rotates half a head per group.
 Attention scales by the inverse square root of the channel count, maps
 7, 6 or 8 query heads to each KV head and requires 64 or 128 lanes.
 
+The [prefill attention experiments](attention.md) reuse the same FP32
+cache and uniform buffer. In a batch, the first uniform word supplies
+the live row count and the second supplies the absolute chunk start.
+Single-token embedding still uses the first word for its local row.
+
 ### Default 0.5B checkpoints
 
 Matrix dimensions below are GGUF order, with contiguous input channels
