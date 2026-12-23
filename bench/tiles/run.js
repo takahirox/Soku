@@ -1,4 +1,4 @@
-import { precisionArms } from './precision.js'
+import { precisionArms, selectedPlan } from './precision.js'
 import { attentionArms } from '../attention/plans.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -57,7 +57,7 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
   const fixtures = { long, near, short, extended }
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
-    const baseline = size === '3' ? attentionArms(size).C : D
+    const baseline = selectedPlan(size)
     const arms = rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)

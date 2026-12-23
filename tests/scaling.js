@@ -1,5 +1,5 @@
 import { capture, weights } from './range.js'
-import { precisionArms } from '../bench/tiles/precision.js'
+import { precisionArms, selectedPlan } from '../bench/tiles/precision.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile, writeFile, mkdtemp, unlink, rmdir } from 'node:fs/promises'
@@ -224,17 +224,17 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
             matched('prefill/' + index, initial, half, effective.attention)
             matched('decode/' + index, next, half, effective.attention)
             const ref = references[index]
-            const productionDelta = rope && {
+            const productionDelta = rope ? {
               prefill: match(arm, 'prefill/' + ids.length, initial),
               decode: match(arm, 'decode/' + ids.length, next),
-            }
+            } : undefined
             const delta = half ? (a, b) => measure(a, b, true) : compare
             let versusA
             if (attention && half) {
               if (prefillPlan.arm === 'A') prior.push({ initial, next })
               versusA = { prefill: measure(initial, prior[index].initial, true), decode: measure(next, prior[index].next, true) }
             }
-            boundaries.push({ versusA, productionDelta: productionDelta || undefined, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
+            boundaries.push({ versusA, productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
           }
           // Re-evaluate row 32 after changing only later rows of a slab.
           const prefix = await forward(edge[32], 32, true)
@@ -311,6 +311,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           recoveries.push({ productionDelta, batchPlan: gpu.batchPlan, ropeFallback: gpu.ropeFallback })
         } finally { retry.gpu.close() }
       }
+      // Exercise separate-projection failure independently of lookup recovery.
       const retry = await open(rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
         precision && variant === '3b' ? undefined :
         attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
@@ -391,7 +392,7 @@ const selected = args.length ? args : sizes
 for (const size of selected) {
   if (rope) {
     const { A } = finalists(size)
-    const D = size === '3' ? attentionArms(size).C : attentionArms(size).A
+    const D = selectedPlan(size)
     plans = [{ arm: 'F', ...A, ropeTable: true }, { arm: 'D', ...D }, { arm: 'B', ...D, ropeTable: true }]
   } else if (attention) {
     plans = Object.entries(attentionArms(size)).map(([arm, plan]) => ({ arm, ...plan }))
@@ -484,8 +485,19 @@ for (const size of selected) {
         process.exitCode = 1
       }
     }
-    for (const [name, result] of Object.entries({ chrome, dawn }))
+    for (const [name, result] of Object.entries({ chrome, dawn })) {
+      if (rope) {
+        const trial = result.trials.find(t => t.arm === 'B')
+        const extra = trial.quality.flatMap(q => q.comparisons)
+        const edges = trial.boundaries.flatMap(b => [b.prefill, b.decode])
+        const checks = [...trial.errors, ...extra, ...edges]
+        assert.equal(extra.length, extras.reduce((sum, x) => sum + x.continuation.length, 0))
+        console.log(size, name, 'B counting, extra, boundary, greedy matches, total, high-margin',
+          trial.errors.length, extra.length, edges.length, checks.filter(c => c.greedy === c.winner).length,
+          checks.length, checks.filter(c => c.margin > 1).length)
+      }
       console.log(size, name, result.first.text, 'maximum direct and FP32 errors',
         ...['max', 'fp32Max'].map(key => Math.max(...result.decisions.map(s => s[key]))))
+    }
   }, precision ? 'tests/range.js' : undefined)
 }
