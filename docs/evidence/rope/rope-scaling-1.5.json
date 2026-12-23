@@ -1,5 +1,5 @@
 {
-  "revision": "5b958c851f0c2a2abcba3b6d5a2126c70c56cc6f",
+  "revision": "fb24b186ec25c587b2eec0c205a776ad0152b896",
   "browser": "159.0.8154.113",
   "oracle": "llama.cpp bb4caa754",
   "fixture": {
@@ -764,7 +764,7 @@
       "weightBytes": 1060276736,
       "weightLayout": "split",
       "gpuBufferBytes": 1090914824,
-      "loadMs": 1127.5838750000003
+      "loadMs": 1069.8423750000002
     },
     "decisions": [
       {
@@ -1565,7 +1565,9 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "production": true,
         "errors": [
@@ -2104,6 +2106,7 @@
           "tile": 16,
           "capacity": 64,
           "chunk": 64,
+          "ropeTable": true,
           "shapes": {
             "attn_q": {
               "rows": 16,
@@ -2150,7 +2153,8 @@
           },
           "half": true,
           "reuse": false,
-          "ropeTable": true
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "production": false,
         "errors": [
@@ -3026,7 +3030,9 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "ropeFallback": "WebGPU batch setup failed: Injected lookup failure"
       },
@@ -3356,7 +3362,7 @@
       "weightBytes": 1060276736,
       "weightLayout": "split",
       "gpuBufferBytes": 1090914824,
-      "loadMs": 2808.6050000190735
+      "loadMs": 2032.4049997329712
     },
     "decisions": [
       {
@@ -4157,7 +4163,9 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "production": true,
         "errors": [
@@ -4696,6 +4704,7 @@
           "tile": 16,
           "capacity": 64,
           "chunk": 64,
+          "ropeTable": true,
           "shapes": {
             "attn_q": {
               "rows": 16,
@@ -4742,7 +4751,8 @@
           },
           "half": true,
           "reuse": false,
-          "ropeTable": true
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "production": false,
         "errors": [
@@ -5618,7 +5628,9 @@
             }
           },
           "half": true,
-          "reuse": false
+          "reuse": false,
+          "qkv": true,
+          "ffn": "swiglu"
         },
         "ropeFallback": "WebGPU batch setup failed: Injected lookup failure"
       },
