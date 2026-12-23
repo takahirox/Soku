@@ -40,8 +40,8 @@ async function open(api, read, variant, plan) {
   return { model, projections, rotations, info: { ...info, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
 }
 
-async function isolate({ model: { gpu, info }, projections, rotations }, screen = false, combined = false, rope = false) {
-  const { device, batchPlan: { tile } } = gpu
+export async function isolate({ model: { gpu, info }, projections, rotations }, screen = false, combined = false, rope = false) {
+  const { device, batchPlan: { tile, shapes } } = gpu
   const timestamps = device.features.has('timestamp-query')
   const querySet = timestamps && device.createQuerySet({ type: 'timestamp', count: 2 })
   const resolve = timestamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
@@ -87,11 +87,15 @@ async function isolate({ model: { gpu, info }, projections, rotations }, screen 
     if (rotations['rope.init']) await measure('init', rotations['rope.init'].run, 1)
     return { timer: timestamps ? 'timestamp-query' : 'host', repeats, samples, workgroupBytes: 0 }
   }
+  const rows = 32
+  function measureProjection(label, run, rowsPerGroup) {
+    return measure(label, run, rows / rowsPerGroup)
+  }
   for (const name of names) {
     if (!projections[name] && (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn)) continue
     const { run, bindings } = projections[name]
     if (!screen) {
-      await measure(name, run, 32 / (gpu.batchPlan.shapes?.[name].rows ?? tile))
+      await measureProjection(name, run, shapes?.[name].rows ?? tile)
       continue
     }
     const { width, hidden } = info.config
@@ -104,19 +108,18 @@ async function isolate({ model: { gpu, info }, projections, rotations }, screen 
           (half && !device.features.has('shader-f16'))) continue
       const code = layout.panel(n, mode, shape, half)
       const kernel = gpu.kernel('screen', code, bindings, m / shape.channels)
-      await measure([name, key, half ? 'half' : 'full'].join('/'), kernel, 32 / shape.rows)
+      await measureProjection([name, key, half ? 'half' : 'full'].join('/'), kernel, shape.rows)
     }
   }
   if (combined || gpu.batchPlan.qkv || gpu.batchPlan.ffn) {
-    if (projections.rms) await measure('rms', projections.rms.run, 1)
-    for (const label of ['batch.qkv', 'batch.joint', 'batch.swiglu', 'swiglu']) {
+    for (const label of ['rms', 'batch.qkv', 'batch.joint', 'batch.swiglu', 'swiglu']) {
       if (!projections[label]) continue
-      const { shapes } = gpu.batchPlan
-      const rows = label === 'swiglu' ? 1 : label === 'batch.qkv' ? shapes.attn_q.rows : shapes.ffn_gate.rows
-      await measure(label, projections[label].run, rows)
+      const rowsPerGroup = label === 'rms' || label === 'swiglu' ? 1 :
+        label === 'batch.qkv' ? shapes.attn_q.rows : shapes.ffn_gate.rows
+      await measureProjection(label, projections[label].run, rowsPerGroup)
     }
   }
-  return { timer: timestamps ? 'timestamp-query' : 'host', repeats, rows: 32, samples }
+  return { timer: timestamps ? 'timestamp-query' : 'host', repeats, rows, samples }
 }
 
 async function stop(model, prompt) {
