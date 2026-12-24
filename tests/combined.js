@@ -2,7 +2,7 @@ import { probe } from './dot-probe.js'
 import { policies } from '../src/products.js'
 import { connect } from '../src/gpu.js'
 import { models } from '../src/gguf.js'
-import { gguf, split } from '../src/q4.js'
+import { gguf, split, tiledQ4 } from '../src/q4.js'
 import { tuned } from '../src/panels.js'
 import { narrow, dot4, normalized } from './products.js'
 import { rms, rmsHalf, swiglu } from '../src/kernels.js'
@@ -29,7 +29,7 @@ function dot(data, x, n, row, col, half, products, error) {
   return sum
 }
 
-async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = false) {
+async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = false, depth) {
   const { device } = gpu
   const rows = 35
   const { shapes } = tuned(n, half)
@@ -179,14 +179,15 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
       for (let i = 0; i < 16; i++) data.setUint8(18 * b + 2 + i, 0x99)
     }
     const bytes = new Uint8Array(data.buffer)
-    const weights = upload(layout.pack ? layout.pack(bytes) : bytes)
+    const downLayout = depth ? tiledQ4(hidden, depth) : layout
+    const weights = upload(downLayout.pack ? downLayout.pack(bytes) : bytes)
     const values = new Float16Array(64 * hidden)
     values.fill(1, 0, hidden)
     values[0] = 65504
     values[hidden] = 1 + 2 ** -10
     values[2 * hidden] = 2 ** -14
     values[34 * hidden] = -65504
-    const output = await evaluate(layout.panel(hidden, 'add', down, true, true, products),
+    const output = await evaluate(downLayout.panel(hidden, 'add', down, true, true, products),
       [upload(values), weights, upload(new Float32Array(64 * n).fill(2 ** -24))],
       n / down.channels, Math.ceil(rows / down.rows), Float32Array)
     extremes = []
@@ -205,7 +206,7 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
     }
   }
   for (const b of buffers) b.destroy()
-  return { n, kv, hidden, rows, half, products, extremes, maxCpuDelta, layout: layout.pack ? 'split' : 'gguf', maxDelta }
+  return { n, kv, hidden, rows, half, products, extremes, maxCpuDelta, layout: depth ? 'tile16x' + depth * 32 : layout.pack ? 'split' : 'gguf', maxDelta }
 }
 
 export async function verify(api, arithmetic = false) {
@@ -213,6 +214,12 @@ export async function verify(api, arithmetic = false) {
   try {
     const records = []
     if (gpu.info.fallback !== false) throw Error('Hardware GPU required')
+    if (arithmetic === 'reuse') {
+      const config = models['3b']
+      for (const depth of [1, 2]) for (const half of [false, true])
+        records.push(await exercise(gpu, config, tiledQ4(config.width, depth), half, false, depth))
+      return { adapter: gpu.info, records }
+    }
     for (const variant of ['q4_0', '1.5b', '3b'])
       for (const layout of [gguf, split]) {
         if (arithmetic) {

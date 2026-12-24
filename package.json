@@ -40,6 +40,8 @@
     "bench:products": "node bench/tiles/run.js --products",
     "bench:precision": "node bench/tiles/run.js --precision",
     "bench:combined": "node bench/tiles/run.js --combined",
+    "bench:reuse": "node bench/tiles/run.js --reuse",
+    "test:reuse": "node tests/combined-gpu.js --browser --reuse && node bench/attention/run.js && node tests/scaling.js --reuse 3",
     "bench:attention": "node bench/tiles/run.js --attention",
     "test:attention": "node bench/attention/run.js && node tests/scaling.js --attention"
   },

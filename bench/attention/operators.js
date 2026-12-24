@@ -1,5 +1,5 @@
 import { attentionKernels } from '../../src/kernels.js'
-import { attentionPlan } from '../../src/attention.js'
+import { attentionPlan, headTiles } from '../../src/attention.js'
 import { context, models } from '../../src/gguf.js'
 import { connect } from '../../src/gpu.js'
 
@@ -36,10 +36,10 @@ async function exercise(gpu, config) {
   const out = gpu.buffer('output', q.size, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
   const result = gpu.staging(q.size)
   const plans = [{ name: 'reference', code: attentionKernels(config).attention, rows: 1, bytes: context * 4 },
-    ...['shared', 'blocked', 'combined'].map(name => attentionPlan(name, config, device.limits))]
-  const kernels = plans.map(({ name, code, rows, bytes }) => {
-    const run = gpu.kernel(name, code, [step, q, k, v, out], heads)
-    return { name, bytes, encode: (pass, n) => run(pass, Math.ceil(n / rows)) }
+    ...['shared', 'blocked', 'combined', ...Object.keys(headTiles)].map(name => attentionPlan(name, config, device.limits)).filter(Boolean)]
+  const kernels = plans.map(({ name, code, rows, bytes, span = 1, lanes, stage }) => {
+    const run = gpu.kernel(name, code, [step, q, k, v, out], heads / span)
+    return { name, bytes, tile: { rows, span, lanes, stage, groupsX: heads / span }, encode: (pass, n) => run(pass, Math.ceil(n / rows)) }
   })
   const timestamps = device.features.has('timestamp-query')
   const querySet = timestamps && device.createQuerySet({ type: 'timestamp', count: 2 })
@@ -84,7 +84,7 @@ async function exercise(gpu, config) {
     for (const [buffer, data] of [[step, new Uint32Array([rows, start])], [q, query], [k, keys], [v, values]])
       device.queue.writeBuffer(buffer, 0, data)
     const samples = {}
-    for (const { name, bytes, encode } of kernels) {
+    for (const { name, bytes, tile, encode } of kernels) {
       const encoder = device.createCommandEncoder()
       encoder.clearBuffer(out)
       const pass = encoder.beginComputePass()
@@ -101,7 +101,7 @@ async function exercise(gpu, config) {
           throw Error(JSON.stringify({ name, start, rows, headSize, i, target, value: actual[i] }))
         max = Math.max(error, max)
       }
-      samples[name] = { bytes, max }
+      samples[name] = { bytes, max, tile, groupsY: Math.ceil(rows / tile.rows) }
       if (timed) Object.assign(samples[name], { warmup: await time(encode, rows), ms: [] })
     }
     if (timed) {
@@ -114,7 +114,7 @@ async function exercise(gpu, config) {
       for (const sample of Object.values(samples)) {
         const sorted = [...sample.ms].sort((a, b) => a - b)
         Object.assign(sample, { min: sorted[0], median: (sorted[3] + sorted[4]) / 2, maxMs: sorted.at(-1),
-          wins: sample.ms.filter((v, i) => v < samples.reference.ms[i]).length })
+          wins: sample.ms.filter((v, i) => v < samples[config === models['3b'] ? 'combined' : 'reference'].ms[i]).length })
       }
     }
     cases.push({ start, rows, extreme, samples })
@@ -122,7 +122,7 @@ async function exercise(gpu, config) {
   await test(0, 1)
   await test(0, 19, false, true)
   for (let start = 0; start < context; start += 32) await test(start, 5)
-  for (const [start, rows] of [[0, 42], [0, 64], [192, 33], [416, 64], [448, 32], [511, 1]])
+  for (const [start, rows] of [[0, 42], [0, 63], [0, 64], [64, 1], [448, 63], [192, 33], [416, 64], [448, 32], [511, 1]])
     await test(start, rows, true)
   return { heads, headSize, timer: timestamps ? 'timestamp-query' : 'host', repeats, cases }
 }

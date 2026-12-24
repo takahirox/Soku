@@ -1,3 +1,4 @@
+import { reuseArms } from '../bench/tiles/reuse.js'
 import { capture, weights } from './range.js'
 import { productArms, precisionArms, selectedPlan } from '../bench/tiles/precision.js'
 import assert from 'node:assert/strict'
@@ -14,7 +15,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ variant, fixture, steps, plans, longIds, extras, combined, attention, rope, products, precision, sampleWeights }, native) {
+async function exercise({ variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, rope, products, precision, sampleWeights }, native) {
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
   const api = native?.api ?? navigator.gpu
@@ -100,8 +101,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
     const controls = new Map()
     let arithmetic
     function matched(key, prediction, half, kernel) {
-      if (!combined && !precision) return
-      const name = [half, kernel, arithmetic, key].join('/')
+      if (!combined && !precision && !reuse) return
+      const name = [half, reuse ? 'reuse' : kernel, arithmetic, key].join('/')
       if (!controls.has(name)) controls.set(name, prediction)
       const control = controls.get(name)
       let max = 0
@@ -172,8 +173,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
       const prior = [], priorLogits = []
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
-        const production = (products && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
-          (attention && prefillPlan.arm === (variant === '3b' ? 'C' : 'A'))
+        const production = ((reuse || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
+          (!reuse && attention && prefillPlan.arm === (variant === '3b' ? 'C' : 'A'))
         const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
@@ -188,8 +189,13 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           const { arm, ropeTable } = prefillPlan
           if (rope) check(Boolean(ropeTable) === Boolean(effective.ropeTable) && !gpu.ropeFallback &&
             (gpu.dispatches['rope.init'] ?? 0) === Number(Boolean(ropeTable)), 'Wrong RoPE path')
+          if (reuse) {
+            const layout = prefillPlan.packing ? 'tile16x' + prefillPlan.packing * 32 : 'split'
+            check(candidate.info.weightLayout === layout && effective.headTile === (prefillPlan.attention === 'h4' ? 4 : 1),
+              'Unexpected reuse variant')
+          }
           const half = Boolean(prefillPlan.half)
-          if (precision || rope) check(JSON.stringify(effective.precision) === JSON.stringify(prefillPlan.precision) &&
+          if (precision || rope || reuse) check(JSON.stringify(effective.precision) === JSON.stringify(prefillPlan.precision) &&
             !gpu.dispatches.convert, 'Wrong precision')
           if (attention || combined || precision || rope) check(effective.attention === prefillPlan.attention, 'Wrong attention')
           if (extras) check(JSON.stringify(effective.shapes) === JSON.stringify(prefillPlan.shapes) &&
@@ -268,7 +274,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         recoveries.push({ batchPlan, batchFallback, errors })
       }
       if (extras) {
-        const masked = await open(precision ? plans.find(p => p.arm === 'D') : undefined, {
+        const masked = await open(precision || reuse ? plans.find(p => p.arm === 'D') : undefined, {
           async requestAdapter(options) {
             const adapter = await api.requestAdapter(options)
             return { info: adapter.info, features: new Set(), requestDevice(descriptor) {
@@ -314,7 +320,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         } finally { retry.gpu.close() }
       }
       // Exercise separate-projection failure independently of lookup recovery.
-      const retry = await open(rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
+      const retry = await open(reuse ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
         precision && !products && variant === '3b' ? undefined :
         attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
         extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
@@ -328,7 +334,15 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           }
           return original(...args)
         }
-        if (precision) {
+        if (reuse) {
+          const prediction = await retry.prefill(promptIds)
+          const { batchPlan, batchFallback } = retry.gpu
+          check(batchFallback?.includes('Injected') && batchPlan.half && batchPlan.qkv && batchPlan.ffn === 'swiglu' &&
+            batchPlan.attention === plans.at(-1).attention && !batchPlan.precision, 'Reuse setup recovery failed')
+          const delta = measure(prediction, fp32.subarray(0, 151936), true)
+          check(delta.pass, 'Recovery logits')
+          recoveries.push({ batchPlan, batchFallback, delta })
+        } else if (precision) {
           const prediction = await retry.prefill(promptIds)
           const { batchPlan, batchFallback } = retry.gpu
           check(batchFallback?.includes('Injected') && !batchPlan.precision && batchPlan.half &&
@@ -371,13 +385,14 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
     const reset = await stream(false)
     check(first.text === '1, 2, 3, 4, 5, 6' && stopped.text === '1, ' &&
       JSON.stringify(first) === JSON.stringify(reset), 'Stream or reset mismatch')
-    return { info, decisions, trials, recoveries, ...((combined || precision) && { exactControlVectors: controls.size }), first, stopped, reset: true }
+    return { info, decisions, trials, recoveries, ...((combined || precision || reuse) && { exactControlVectors: controls.size }), first, stopped, reset: true }
   } finally { model.gpu.close() }
 }
 
 const args = process.argv.slice(2)
 let plans
-const attention = args[0] === '--attention'
+const reuse = args[0] === '--reuse'
+const attention = reuse || args[0] === '--attention'
 const combined = args[0] === '--combined'
 const products = args[0] === '--products'
 const precision = products || args[0] === '--precision'
@@ -394,7 +409,10 @@ if (args[0] === '--tiles') {
 }
 const selected = args.length ? args : sizes
 for (const size of selected) {
-  if (rope) {
+  if (reuse) {
+    assert.equal(size, '3')
+    plans = Object.entries(reuseArms(size, 'final')).map(([arm, plan]) => ({ arm, ...(plan ?? selectedPlan(size)) }))
+  } else if (rope) {
     const { A } = finalists(size)
     const D = selectedPlan(size)
     plans = [{ arm: 'F', ...A, ropeTable: true }, { arm: 'D', ...D }, { arm: 'B', ...D, ropeTable: true }]
@@ -464,7 +482,7 @@ for (const size of selected) {
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
   const sampleWeights = precision && !products && weights(await readFile(path), variant)
-  const input = { rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  const input = { reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -473,7 +491,7 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
       if (combined || attention || precision) {
         const control = backend.trials.find(t => t.arm === (attention || trial.effective.half ? 'A' : 'A32'))

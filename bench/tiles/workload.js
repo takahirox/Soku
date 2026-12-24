@@ -1,3 +1,4 @@
+import { gpuPrefill, screenPacking } from './reuse.js'
 import { screenArithmetic } from './arithmetic.js'
 import { load, generate } from '../../src/model.js'
 import { projections as names, pairStorage, storage } from '../../src/panels.js'
@@ -31,6 +32,7 @@ async function open(api, read, variant, plan) {
   const kernel = gpu.kernel.bind(gpu)
   gpu.kernel = (label, code, bindings, groups) => {
     const run = kernel(label, code, bindings, groups)
+    if (label === 'attention') projections.attention = { run, bindings, groups }
     if (label.startsWith('rope')) rotations[label] ??= { run, bindings }
     if (label === 'matmul.q4_0' && bindings[1].label.startsWith('blk.0.'))
       projections[bindings[1].label.split('.')[2]] = { run, bindings }
@@ -38,7 +40,7 @@ async function open(api, read, variant, plan) {
       projections[label] ??= { run, bindings }
     return run
   }
-  return { model, projections, rotations, info: { ...info, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
+  return { model, projections, rotations, info: { ...info, upload: gpu.upload, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
 }
 
 export async function isolate({ model: { gpu, info }, projections, rotations }, screen = false, combined = false, rope = false) {
@@ -148,12 +150,13 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products }) {
-  if (screen && products) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse }) {
+  if (screen && (products || reuse)) {
     const bytes = await read()
     const current = await open(api, () => bytes, variant)
     try {
       await current.model.prefill(fixtures.long.promptIds)
+      if (reuse) return await screenPacking(current, bytes)
       return await screenArithmetic(current, bytes, expected)
     } finally { current.model.gpu.close() }
   }
@@ -193,6 +196,15 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
     const plan = arms[arm] ?? expected
+    if (reuse) {
+      const layout = plan.packing ? 'tile16x' + plan.packing * 32 : 'split'
+      check(model.info.weightLayout === layout && model.gpu.upload.packing === plan.packing, 'Packing mismatch')
+      if (variant === '3b') {
+        const cross = plan.attention === 'h4'
+        check(models[arm].projections.attention.groups === (cross ? 4 : 16) && batchPlan.headTile === (cross ? 4 : 1) && batchPlan.attentionRows === (cross ? 2 : 4),
+          'Wrong attention tile')
+      }
+    }
     if (rope) {
       const lookup = Boolean(plan.ropeTable)
       const layers = model.info.config.layers
@@ -249,13 +261,18 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     const stops = Object.fromEntries(names.map(arm => [arm, []]))
     if (stopSchedule) for (const order of stopSchedule)
       for (const arm of order) stops[arm].push(await stop(models[arm].model, fixtures.near.prompt))
+    if (reuse) {
+      for (const arm of names) configs[arm].gpuPrefill = { long: [], near: [] }
+      for (const order of schedule) for (const key of ['long', 'near']) for (const arm of order)
+        configs[arm].gpuPrefill[key].push(await gpuPrefill(models[arm].model, fixtures[key].promptIds))
+    }
     for (const arm of names) {
       const current = models[arm]
       const stopMs = stops[arm]
       if (!stopSchedule) for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
       await trial(arm, 'short', 'reset')
       configs[arm].stop = { stopMs, ...stats(stopMs) }
-      if (!attention) configs[arm].operators = await isolate(current, false, combined, rope)
+      if (!attention && !reuse) configs[arm].operators = await isolate(current, false, combined, rope)
       summary[arm] = {}
       for (const workload in fixtures) {
         const rows = name => records.filter(r => r.arm === name && r.workload === workload && Number.isInteger(r.round))
