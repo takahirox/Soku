@@ -87,6 +87,7 @@ npm run test:precision
 npm run test:products
 npm run bench:products -- --mode screen
 npm run bench:products -- --mode final
+npm run bench:products -- --mode production
 npm ci --ignore-scripts --prefix bench/compare
 npm run bench:compare -- --model all
 npm run bench:report -- artifacts/comparison-*.json
@@ -174,53 +175,98 @@ fixed safe input took 340 µs but checking the input increased it to
 553 µs. Most real groups require this check. Advance D, S and R for
 end-to-end testing. G, B and H did not improve the primary projections.
 
-## Decision and remaining measurements
+## Paired measurements
 
-**Refs #45. Hold merge and retain FP32 products.** The screen explains
-the high cost of the old guarded expression, but it cannot establish
-a winner for whole requests. The reference Mac was available. A first
-eight-round pass completed for A/D/S/R, but macOS mediaanalysisd used
-the GPU during the run. Discard that pass for performance. The
-[non-timing checks](evidence/products/continuations.json) retain the
-common continuations, actual plans and counters only. For each size
-every trial matched its prompt IDs and budget and all four arms agreed
-across Chrome and Dawn. On 3B the 225-ID prompt used four prefill
-submissions, 1180 dispatches, a maximum 6144-byte projection panel
-and 2,034,343,360 requested GPU bytes on all arms.
+**Refs #45. Retain the FP32 default and hold merge.** Direct
+conversion and explicit FP32 reduction improved first-token latency
+on Chrome 3B in both production passes. The Dawn finalist results
+and variability in total request time warrant a repeat before
+selecting either path. The short dot was consistently slower.
 
-The competing process remained active through 15:54 JST on December
-24, 2026. During a ten-minute wait starting at 15:44 the largest
-non-window-server Metal client still consumed roughly 8–10% of the GPU
-in minute samples of accumulated GPU time. No new comparison was
-started. The [previous Series 3 report](benchmarks.md) and archives
-remain unchanged. Do not stop another workload to obtain timings.
+The [paired report](product-trials.md) links every retained request,
+including first use, warmups, eight measured rounds, cancellation
+samples and the fresh request after cancellation. Each round ran all
+arms on the same four workloads. Order rotated for four rounds and
+reversed in the second cycle. Compare arms within one file. The
+following 3B results show warm median time to first ID at 225 → 17
+in ms. Parentheses count wins over A. The last two columns give
+median **paired differences** in total request time, in ms. Negative
+values favor the candidate.
 
-Retry AC3–AC5 on current main when the competing work finishes and
-the GPU stays idle before measurement. Inspect AGXDeviceUserClient
+| Backend and pass | A | D | S | R | D − A total | R − A total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chrome retry | 310.8 | 304.6 (6) | 414.2 (0) | 297.4 (6) | −14.4 | −12.7 |
+| Chrome confirm | 279.5 | 269.8 (4) | 384.1 (0) | 269.9 (6) | 0.0 | −14.5 |
+| Dawn confirm | 319.1 | 311.2 (4) | 443.4 (0) | 328.3 (3) | +6.0 | +24.7 |
+| Chrome production | 303.9 | 289.4 (6) | — | 297.8 (6) | −11.3 | −6.5 |
+| Chrome production confirm | 250.8 | 241.0 (6) | — | 240.7 (8) | −7.5 | −10.8 |
+
+S lost every 225- and 480-ID first-token pair at all three sizes on
+both backends. Its checked path covers 103 of 108 groups on 3B.
+In the Chrome confirmation, the 480-ID median rose from 545.3 to
+754.3 ms and median cancellation from 71.0 to 96.5 ms. Drop S.
+
+D beat A on some Chrome runs. The 480-ID paired total difference
+went from +0.8 ms to −15.7 ms between finalist runs. On 3B Dawn it
+was +9.4 ms and the extended decode case was +42.0 ms. On 1.5B
+Chrome D won only three of eight 225-ID first-token pairs. The 0.5B
+Chrome gain of 0.7 ms in paired first-token latency came with a
+0.4 ms increase in paired total time. R, the FP32 reduction control,
+also improved Chrome prefill. The 3B Dawn confirmation showed
+18.6 ms slower paired decode and only two total-time wins at 225 IDs.
+These results give no clear reason to attribute Chrome gains to
+half multiplication.
+
+### Production and fallback
+
+Production mode compares A (unforced) to P (the frozen pre-experiment
+plan) and repeats D and R. On the first Chrome 3B production pass,
+P took 301.6 ms to first ID at 225, winning four pairs. On repeat
+A and P both took 250.8 ms, again splitting the wins evenly.
+P and A used identical plans, counters
+and continuations. Cancellation after the first slab at 480 IDs
+took 70.0 / 70.4 / 68.4 / 66.3 ms for A / P / D / R on the first pass
+and 59.7 / 59.7 / 57.9 / 56.3 ms on repeat (24 alternating rounds).
+All arms used four prefill
+submissions and 1180 dispatches at 225, a 6144-byte maximum projection
+panel and 2,034,343,360 requested GPU bytes. The corresponding
+allocations were 438,845,376 and 1,094,913,984 bytes on 0.5B and 1.5B.
+
+On the first Chrome 3B production pass, load through queue drain took
+2549 / 3088 / 3379 / 3689 ms, including a 58.1 ms scan for D and
+62.8 ms for R. On repeat it took 2485 / 2224 / 2224 / 2211 ms.
+First-use TTFT was 254.7 / 261.0 / 246.5 / 240.2 ms on the first pass
+and 251.7 / 245.9 / 239.1 / 235.5 ms on repeat. Each arm loads once
+in fixed order, so cache state confounds differences in startup.
+The report separates setup, lazy batch setup and first-use TTFT.
+The JSON includes per-layer paths and scan cost in `configs[arm].range`.
+A and P skip this scan. D used FP32 in 49 of 108 groups on 3B.
+
+Verified actual plans and counters against the
+[continuation checks](evidence/products/continuations.json). The
+earlier pass overlapping mediaanalysisd contributes no timing data.
+All retained runs used hardware Metal, shader-f16, split weights,
+the selected fusion and attention paths and 64-ID slabs. There were
+no unexpected fallbacks. Rechecked the archived missing-feature and
+injected-failure tests for all sizes on both backends. They selected
+FP32 panels and rolled back experimental products respectively.
+
+### Regenerate the paired report
+
+Use a clean tree and a fresh artifacts directory. Monitor Metal
 AppUsage deltas with `ioreg -r -c AGXDeviceUserClient -d 1` before
-and during the run. Exclude overlapping trials. Use a clean committed
-tree, verified models and a fresh results directory. Repeat the screen
-if the source or hardware changed. Run the final mode above, then the
-production mode below before the comparison. Both use eight paired
-rounds per model, workload and backend, rotating the order and reversing
-the second cycle. Production repeats D and R with A unforced and P the
-explicit frozen copy of A. It adds 24 alternating cancellation rounds.
-Use `--model 3 --tag repeat` for further noisy trials. If a candidate
-merits adoption, rerun unforced defaults against the frozen plan after
-selection and repeat all affected correctness and performance checks.
+and during each command. Wait for other workloads to finish. We
+sampled every ten seconds and excluded whole backend runs when
+another GPU job overlapped, retaining normal desktop activity.
+The tags run, retry, repeat and confirm distinguish independent
+invocations. To repeat 3B append `--model 3 --tag confirm`.
+Keep all rounds in each accepted file. Run production after final
+and before the Series 3 comparison. Regenerate the tables with
 
 ```sh
-npm run bench:products -- --mode production
 node bench/tiles/product-report.js docs/evidence/products/*-screen-*.json > docs/product-costs.md
-node bench/tiles/report.js --products artifacts/*-products-final-*.json artifacts/*-products-production-*.json
+node bench/tiles/report.js --products docs/evidence/products/*-products-final-*.json docs/evidence/products/*-products-production-*.json > docs/product-trials.md
 ```
-
-Archive the uncontended JSON under `docs/evidence/products/` and
-generate the paired report from those files. Review first use, loading
-(including the scan in `configs[arm].range.ms`), lazy setup, warm
-prefill, TTFT, total, decode, memory and cancellation distributions.
-The workload harness also records first-layer timings on each actual
-plan. Use the separate fixed-data screen for factorial contrasts.
 
 ## Validation record
 
@@ -238,9 +284,24 @@ rounding probe. The Mac used Chrome 159.0.8154.113, Dawn via webgpu
   Real generation, prefill, scaling, mixed, combined, attention,
   precision and products passed. The additional probe failure and
   correction are described above. Correctness tests supply no timings.
-* AC3 has the screen only. AC4 awaits uncontended paired confirmation.
-  AC5 has the correctness and screen archives. The screen, prior
-  precision report and prior Series 3 report regenerated byte-for-byte.
-  The comparison dependencies and pinned assets were verified. Fresh
-  comparison, final reports and hosted CI on the eventual PR head
-  remain outstanding. Publication checks follow merge and closure.
+* AC3 now includes the screen and eight balanced rounds of A/D/S/R
+  for all four workloads on Chrome and Dawn at each size, with an
+  additional 3B Chrome pass. The paired measurements used GitWeave
+  checkpoint `92bb4a66380488be72883a3c277e00446945dd82`, identical
+  in file content to PR head `85cd601718f56b12e873214176603f8cd5f7999e`.
+  The source tree matches the earlier correctness suite.
+* AC4 has two A/P/D/R passes for Chrome 3B. On December 24 the
+  original mediaanalysisd workload subsided. Separate Chrome and
+  WebKit clients subsequently used the GPU during production runs.
+  For example, during the 17:15–17:17 JST Dawn repeat, a WebKit
+  client consumed 569 ms of GPU time in one ten-second sample.
+  Competition continued through the 17:20 smaller-model trials.
+  Excluded affected runs. When the reference GPU stays idle, repeat
+  production mode for 3B Dawn and both backends on 0.5B and 1.5B,
+  check the monitor again, then reassess the decision.
+* AC5 remains open. All 136 comparison assets verified against their
+  pins. The screen, paired report and [last Series 3 report](benchmarks.md)
+  regenerate from the archives. After uncontended production testing,
+  run the all-model comparison and report commands above. Preserve
+  earlier archives and verify CI on the published head. Publication
+  checks follow merge and closure.
