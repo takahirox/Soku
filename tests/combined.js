@@ -1,3 +1,4 @@
+import { probe } from './dot-probe.js'
 import { policies } from '../src/products.js'
 import { connect } from '../src/gpu.js'
 import { models } from '../src/gguf.js'
@@ -224,6 +225,6 @@ export async function verify(api, arithmetic = false) {
           records.push(await exercise(gpu, models[variant], layout, half))
         if (gpu.info.shaderF16) records.push(await exercise(gpu, models[variant], layout, true, true))
       }
-    return { adapter: gpu.info, records }
+    return { adapter: gpu.info, records, probe: arithmetic ? await probe(gpu) : undefined }
   } finally { gpu.close() }
 }
