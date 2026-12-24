@@ -1,5 +1,8 @@
 # Prefill activation storage and product precision for #42
 
+The [#45 follow-up](products.md) isolates guard, conversion and
+reduction costs against the production plan selected here.
+
 ## Experiment
 
 The [plans](../bench/tiles/precision.js) start with #40's fused mixed

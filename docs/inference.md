@@ -82,6 +82,9 @@ to the finite half range and round directly into reusable FP16 slabs.
 The grouped QKV, gate/up and down kernels load these operands directly.
 All production panel products and sums use FP32.
 
+The [arithmetic study](products.md) documents per-layer range checks
+and the experimental short-dot and direct-conversion paths.
+
 For verified Q4 checkpoints, [the split layout](layout.md) is selected on
 non-fallback WebGPU adapters reporting vendor `apple`, architecture
 `metal-3` and device `apple-m4-max` or an empty device string (as observed

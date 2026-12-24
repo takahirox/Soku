@@ -15,6 +15,9 @@ The [RoPE experiment](rope.md) keeps the selected projections, attention,
 the original trigonometry with a shared FP32 table.
 The first batched request includes any table setup and construction.
 
+The [product study](products.md) holds these production kernels fixed
+while varying arithmetic inside the three fused or down projections.
+
 ## Reproduce
 
 Use the [quickstart prerequisites](../README.md#quickstart), Chrome and a
