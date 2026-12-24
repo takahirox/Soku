@@ -14,7 +14,14 @@ export async function probe(gpu) {
     const h = Math.f16round
     const p = a.map((x, i) => h(x * w[i]))
     if (a.reduce((sum, x, i) => sum + Math.abs(x * w[i]), 0) > 61440) throw Error('Unsafe short probe')
-    return { a, w, full: dot4(a, w, false), packed: dot4(a, w, true),
+    // A fused multiply-add can bypass product rounding on individual
+    // lanes. Enumerate those outcomes without assuming a compiler strategy.
+    const mixed = new Set()
+    for (let mask = 0; mask < 16; mask++) {
+      const terms = p.map((v, i) => mask & (1 << i) ? v : a[i] * w[i])
+      mixed.add(dot4(terms, [1, 1, 1, 1], false))
+    }
+    return { a, w, possibleDirect: [...mixed], full: dot4(a, w, false), packed: dot4(a, w, true),
       halfTree: h(h(p[0] + p[1]) + h(p[2] + p[3])), observed: {} }
   })
   const data = new Float16Array(cases.flat(2))
@@ -41,7 +48,7 @@ ${halfDot(policy)}
       const { full, packed, observed } = results[i]
       observed[policy] = value
       const ok = policy.endsWith('short') ? Math.abs(value - full) <= 0.004 * Math.abs(full) + 2 ** -23 :
-        policy.endsWith('direct') ? value === full || value === packed : value === (policy === 'reduce' ? full : packed)
+        policy.endsWith('direct') ? results[i].possibleDirect.includes(value) : value === (policy === 'reduce' ? full : packed)
       if (!ok) throw Error([policy, i, value, full, packed].join(' '))
     }
   }
