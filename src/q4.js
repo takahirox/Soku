@@ -1,3 +1,5 @@
+import { halfDot } from './products.js'
+
 // A shard contains whole pairs of 32-weight blocks. Keep the codes first
 // and copy the scale bits verbatim, including signed zero and NaN payloads.
 export function splitQ4(bytes, destination = new Uint8Array(bytes.length)) {
@@ -54,7 +56,8 @@ fn terms(b: u32, word: u32) -> Terms {
       return blocked(n, mode, header + read, shape.rows, shape.channels, shape.depth,
         shape.interleave, half, precision.norm, {
           kv, narrow: mode === 'swiglu' && precision.gate,
-          products: precision.products === 'all' || precision.products === (mode === 'qkv' ? 'qkv' : 'ffn'),
+          products: precision.products === 'all' || precision.products === (mode === 'qkv' ? 'qkv' : 'ffn') ?
+            precision.policy ?? true : false,
         })
     },
     gather: (n, first, count) => gather(n, first, count, unpack),
@@ -229,17 +232,7 @@ ${grouped ? `
 @group(0) @binding(9) var<uniform> vb: array<vec4f, ${kv / 4}>;` : ''}
 ${mode === 'joint' ? '@group(0) @binding(4) var<storage, read_write> second: array<vec4f>;' : ''}
 ${pair ? `var<workgroup> upWeights: array<${type}, ${channels * vectors}>;` : ''}
-${products ? `
-fn halfDot(a: vec4h, w: vec4h) -> f32 {
-  // A finite half times a magnitude <= 1 cannot overflow. Recover
-  // the entire vector in FP32 before an unsafe multiply can execute.
-  if (any((abs(a) > vec4h(1)) & (abs(w) > vec4h(1)))) {
-    return dot(vec4f(a), vec4f(w));
-  }
-  let bits = bitcast<vec2u>(a * w);
-  let p = vec4f(unpack2x16float(bits.x), unpack2x16float(bits.y));
-  return (p.x + p.y) + (p.z + p.w);
-}` : ''}
+${products ? halfDot(products) : ''}
 var<workgroup> inputs: array<${type}, ${rows * vectors}>;
 var<workgroup> weights: array<${type}, ${channels * vectors}>;
 @compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,

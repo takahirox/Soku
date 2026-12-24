@@ -1,4 +1,4 @@
-import { precisionArms, selectedPlan } from './precision.js'
+import { productArms, precisionArms, selectedPlan } from './precision.js'
 import { attentionArms } from '../attention/plans.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -12,16 +12,18 @@ import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { combinations } from './combined.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, precision, attention } } = parseArgs({ options: {
-  rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
+const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention } } = parseArgs({ options: {
+  products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
-assert.ok((['screen', 'final', 'production'].includes(mode) || (precision && mode === 'stores')) && /^[-a-z0-9]+$/.test(tag))
-assert.ok([projections, combined, rope, precision, attention].filter(Boolean).length <= 1)
+const precision = stores || products
+assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores')) && /^[-a-z0-9]+$/.test(tag))
+assert.ok([projections, combined, rope, stores, products, attention].filter(Boolean).length <= 1)
 const mixed = rope || precision || projections || combined || attention
 const A = { tile: 4, capacity: 32 }
 const sets = {}
 if (rope) sets['rope-' + mode] = null
+else if (products) sets['products-' + mode] = null
 else if (precision) sets['precision-' + mode] = null
 else if (attention) sets['attention-' + mode] = null
 else if (combined) {
@@ -58,23 +60,23 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
     const baseline = selectedPlan(size)
-    const arms = rope ? (mode === 'production' ? { A: baseline, P: null } :
+    const arms = products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     const names = Object.keys(arms)
-    const rounds = mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
+    const rounds = products ? (mode === 'screen' ? names.length : 2 * names.length * Math.ceil(4 / names.length)) : mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
       const order = [...names.slice(offset), ...names.slice(0, offset)]
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
-    const screen = projections && mode === 'screen'
-    const expected = mode === 'production' ? baseline : undefined
+    const screen = (projections || products) && mode === 'screen'
+    const expected = products || mode === 'production' ? baseline : undefined
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.
     const stopSchedule = precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
       Array.from({ length: 24 }, (_, i) => i % 2 ? names.toReversed() : names) : undefined
-    const options = { variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision, precision, attention, screen, expected }
+    const options = { products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision, precision, attention, screen, expected }
     async function save(runtime, data) {
       const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')

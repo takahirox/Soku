@@ -1,3 +1,4 @@
+import { policies } from '../src/products.js'
 import { connect } from '../src/gpu.js'
 import { models } from '../src/gguf.js'
 import { gguf, split } from '../src/q4.js'
@@ -11,7 +12,7 @@ function check(actual, expected, label) {
 }
 
 // Read nibbles and binary16 scales directly from the original GGUF bytes.
-function dot(data, x, n, row, col, half, products) {
+function dot(data, x, n, row, col, half, products, error) {
   const inputs = [], weights = []
   let sum = 0
   for (let i = 0; i < n; i++) {
@@ -21,6 +22,7 @@ function dot(data, x, n, row, col, half, products) {
     const a = x[row * n + i]
     inputs[i % 4] = half ? narrow(a) : a
     weights[i % 4] = half ? Math.f16round(weight) : weight
+    if (error) error.mass += Math.abs(inputs[i % 4] * weights[i % 4])
     if (i % 4 === 3) sum = Math.fround(sum + dot4(inputs, weights, products))
   }
   return sum
@@ -39,7 +41,14 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
   const x = Float32Array.from({ length: 64 * n }, (_, i) => Math.cos(i / 13) * 0.17)
   x.fill(0, 0, 4 * n)
   for (const [i, v] of [0, 1024, -1024, 0.001].entries()) x[i * n] = v
-  const precision = { norm: true, gate: true, products: products ? 'all' : undefined }
+  const policy = typeof products === 'string' ? products : undefined
+  const short = policy?.endsWith('short')
+  const flexible = short || policy?.endsWith('direct')
+  // Compare with widened products and an absolute forward error bound
+  // for one multiply and (for short dot) up to three half additions.
+  const exact = products && !flexible && policy !== 'reduce'
+  let maxCpuDelta = 0
+  const precision = { policy, norm: true, gate: true, products: products ? 'all' : undefined }
   const input = buffer(x.byteLength, new Uint8Array(x.buffer))
   async function evaluate(code, bindings, groups, count, type) {
     const out = bindings[2], stage = gpu.staging(out.size)
@@ -85,7 +94,7 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
     const args = [input, w, out]
     if (biased) args.push(b)
     const run = gpu.kernel(name, layout.panel(n, biased ? 'bias' : 'write', shape, half, false, products), args, m / shape.channels)
-    const cpu = (r, c) => dot(data, x, n, r, c, half, products) + (biased ? bias[c] : 0)
+    const cpu = (r, c, error) => dot(data, x, n, r, c, half, exact, error) + (biased ? bias[c] : 0)
     return { name, w, out, b, cpu, m, separate: pass => run(pass, Math.ceil(rows / shape.rows)) }
   }
   const q = matrix('attn_q', n, 1, true), k = matrix('attn_k', kv, 2, true)
@@ -116,8 +125,20 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
       }
       for (const r of [0, 1, 2, 3, 15, 16, 31, 32, 34]) {
         for (const c of [0, 1, 15, 16, 63, 64, m / 2 - 1, m / 2, m - 1]) {
-          const a = cpu(r, c)
-          check(values[r * m + c], key === 'swiglu' ? a / (1 + Math.exp(-a)) * u.cpu(r, c) : a, key)
+          const error = { mass: 0 }
+          const a = cpu(r, c, error)
+          const fused = key === 'swiglu'
+          const b = fused ? u.cpu(r, c, error) : 1
+          const expected = fused ? a / (1 + Math.exp(-a)) * b : a
+          const actual = values[r * m + c]
+          maxCpuDelta = Math.max(maxCpuDelta, Math.abs(actual - expected))
+          if (!flexible) check(actual, expected, key)
+          else {
+            const delta = (short ? 0.004 : 0.001) * error.mass + n * 2 ** -23
+            const bound = fused ? delta * (Math.abs(a) + 1.1 * (Math.abs(b) + delta)) : delta
+            if (!(Math.abs(actual - expected) <= bound + 2e-4 * (1 + Math.abs(expected))))
+              throw Error([policy, key, actual, expected, bound].join(' '))
+          }
         }
       }
     }
@@ -151,7 +172,9 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
     const data = new DataView(new ArrayBuffer(n * hidden / 32 * 18))
     for (let b = 0; b < n * hidden / 32; b++) {
       const col = Math.floor(b * 32 / hidden) % 4
-      data.setFloat16(18 * b, [1, 0.75, 2, 2 ** -11][col], true)
+      const scales = policy === 'short' ? [0.125, 0.1875, 0.21875, 2 ** -11] :
+        ['packed', 'direct'].includes(policy) ? [1, 0.75, -1, 2 ** -11] : [1, 0.75, 2, 2 ** -11]
+      data.setFloat16(18 * b, scales[col], true)
       for (let i = 0; i < 16; i++) data.setUint8(18 * b + 2 + i, 0x99)
     }
     const bytes = new Uint8Array(data.buffer)
@@ -167,22 +190,36 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
       n / down.channels, Math.ceil(rows / down.rows), Float32Array)
     extremes = []
     for (const r of [0, 1, 2, 34]) for (let c = 0; c < 4; c++) {
-      const ref = Math.fround(dot(data, values, hidden, r, c, true, products) + 2 ** -24)
+      const ref = Math.fround(dot(data, values, hidden, r, c, true, exact) + 2 ** -24)
+      if (flexible) {
+        const actual = output[r * n + c]
+        const rounded = Math.fround(dot(data, values, hidden, r, c, true, true) + 2 ** -24)
+        if (short ? !(Math.abs(actual - ref) <= 0.004 * Math.abs(ref) + 2 ** -22) :
+            actual !== ref && actual !== rounded) throw Error([policy, r, c, ref, actual].join(' '))
+        extremes.push({ ref, rounded, actual })
+        continue
+      }
       if (output[r * n + c] !== ref) throw Error(['down', r, c, ref, output[r * n + c]].join(' '))
       extremes.push(ref)
     }
   }
   for (const b of buffers) b.destroy()
-  return { n, kv, hidden, rows, half, products, extremes, layout: layout.pack ? 'split' : 'gguf', maxDelta }
+  return { n, kv, hidden, rows, half, products, extremes, maxCpuDelta, layout: layout.pack ? 'split' : 'gguf', maxDelta }
 }
 
-export async function verify(api) {
+export async function verify(api, arithmetic = false) {
   const gpu = await connect(api, true)
   try {
     const records = []
     if (gpu.info.fallback !== false) throw Error('Hardware GPU required')
     for (const variant of ['q4_0', '1.5b', '3b'])
       for (const layout of [gguf, split]) {
+        if (arithmetic) {
+          if (!gpu.info.shaderF16) throw Error('Half support required')
+          for (const policy of [false, ...policies, 'checked-short'])
+            records.push(await exercise(gpu, models[variant], layout, true, policy))
+          continue
+        }
         for (const half of gpu.info.shaderF16 ? [false, true] : [false])
           records.push(await exercise(gpu, models[variant], layout, half))
         if (gpu.info.shaderF16) records.push(await exercise(gpu, models[variant], layout, true, true))

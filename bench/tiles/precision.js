@@ -21,3 +21,12 @@ export function selectedPlan(size) {
   const { A, B } = precisionArms(size)
   return size === '3' ? B : A
 }
+
+// A is loaded without an override. The frozen plan is used for assertions.
+export function productArms(size, mode = 'final') {
+  const base = selectedPlan(size)
+  if (mode === 'production') return { A: null, P: base }
+  const arm = policy => ({ ...base, precision: { ...base.precision, products: 'all', policy } })
+  return { A: null, G: arm('guarded'), B: arm('packed'), H: arm('guarded-direct'),
+    D: arm('direct'), S: arm('short'), R: arm('reduce') }
+}

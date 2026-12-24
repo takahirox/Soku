@@ -1,3 +1,4 @@
+import { analyzeProducts } from './products.js'
 import { attentionPlan } from './attention.js'
 import { models, vocab, context } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
@@ -41,6 +42,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const eligible = request?.shapes && normal && normal !== baseline &&
     supported(request, config, gpu.device.limits, gpu.device.features)
   const combine = eligible && canCombine(request, config, gpu.device.limits)
+  if (combine && request.precision?.policy)
+    gpu.productRange = analyzeProducts(tensors, layers, request.precision.policy)
   const { rotate, attention } = wgsl.attentionKernels(config)
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
@@ -113,6 +116,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       list.push(gpu.kernel('rms', precision?.norm ? wgsl.rmsHalf : wgsl.rms, [x, single(name + '.weight'), norm], 1))
       if (compact) list.push(gpu.kernel('convert', convert(width), [norm, compact], Math.ceil(width / 256)))
     }
+    let paths
     function project(list, name, input, output, mode = 'write', override) {
       const { n, format, parts, layout = override } = weights.get(name + '.weight')
       for (const { buffer, first, count } of parts) {
@@ -124,7 +128,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
           const source = layout ?? gguf
           const down = input === gate
           const direct = down && precision?.gate
-          const products = down && ['down', 'all'].includes(precision?.products)
+          const products = down && ['down', 'all'].includes(precision?.products) && (paths?.down ?? true)
           const code = shape ? source.panel(n, mode, shape, experiment.half, packed || direct, products) :
             source.matmul(n, mode, tile)
           const run = gpu.kernel('matmul.q4_0', code, bindings, count / (shape?.channels ?? (tile === tileRows ? 8 : 32)))
@@ -137,11 +141,14 @@ export async function prepare(gpu, tensors, status, options = {}) {
       }
     }
     function combined(mode, shape, buffers, channels) {
-      const code = (table.layout ?? gguf).combined(width, mode, shape, experiment.half, kv, precision)
+      const policy = paths?.[mode === 'qkv' ? 'qkv' : 'ffn']
+      const code = (table.layout ?? gguf).combined(width, mode, shape, experiment.half, kv,
+        paths ? { ...precision, policy, products: policy ? 'all' : undefined } : precision)
       const run = gpu.kernel('batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
       body.push((pass, length) => run(pass, Math.ceil(length / shape.rows)))
     }
     for (let i = 0; i < layers; i++) {
+      if (precision?.policy) paths = gpu.productRange.paths[i]
       const prefix = 'blk.' + i + '.'
       const [keys, values] = cache[i]
       normalize(body, prefix + 'attn_norm')

@@ -1,3 +1,4 @@
+import { screenArithmetic } from './arithmetic.js'
 import { load, generate } from '../../src/model.js'
 import { projections as names, pairStorage, storage } from '../../src/panels.js'
 import { gguf, split } from '../../src/q4.js'
@@ -147,7 +148,15 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products }) {
+  if (screen && products) {
+    const bytes = await read()
+    const current = await open(api, () => bytes, variant)
+    try {
+      await current.model.prefill(fixtures.long.promptIds)
+      return await screenArithmetic(current, bytes, expected)
+    } finally { current.model.gpu.close() }
+  }
   if (screen) {
     const current = await open(api, read, variant, arms.B)
     try {
@@ -227,6 +236,11 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       const current = models[arm] = await open(api, read, variant, arms[arm])
       configs[arm] = current.info
       await trial(arm, 'long', 'first')
+      if (products) {
+        const range = current.model.gpu.productRange
+        check(range?.policy === arms[arm]?.precision?.policy, 'Missing product proof')
+        configs[arm].range = range
+      }
       for (const workload in fixtures) await trial(arm, workload, 'warmup')
     }
     for (const [round, order] of schedule.entries())
