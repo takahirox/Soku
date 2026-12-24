@@ -200,8 +200,9 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       const layout = plan.packing ? 'tile16x' + plan.packing * 32 : 'split'
       check(model.info.weightLayout === layout && model.gpu.upload.packing === plan.packing, 'Packing mismatch')
       if (variant === '3b') {
-        const cross = plan.attention === 'h4'
-        check(models[arm].projections.attention.groups === (cross ? 4 : 16) && batchPlan.headTile === (cross ? 4 : 1) && batchPlan.attentionRows === (cross ? 2 : 4),
+        const span = { combined: 1, h4: 4, h8: 8 }[plan.attention]
+        check(models[arm].projections.attention.groups === 16 / span && batchPlan.headTile === span &&
+          batchPlan.attentionRows === (span === 1 ? 4 : 2),
           'Wrong attention tile')
       }
     }

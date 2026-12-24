@@ -18,7 +18,7 @@ const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, r
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 const precision = stores || products
-assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores')) && /^[-a-z0-9]+$/.test(tag))
+assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores') || (reuse && mode === 'alternate')) && /^[-a-z0-9]+$/.test(tag))
 assert.ok([projections, combined, rope, stores, products, attention, reuse].filter(Boolean).length <= 1)
 const mixed = rope || precision || projections || combined || attention || reuse
 const A = { tile: 4, capacity: 32 }
