@@ -13,11 +13,13 @@ import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { combinations } from './combined.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse } } = parseArgs({ options: {
+const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, 'restart-only': restartOnly } } = parseArgs({ options: {
+  'restart-only': { type: 'boolean' },
   reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 const precision = stores || products
+if (restartOnly) assert.ok(reuse && mode !== 'screen', 'Restart trials require a reuse generation mode')
 assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores') || (reuse && ['alternate', 'heads'].includes(mode))) && /^[-a-z0-9]+$/.test(tag))
 assert.ok([projections, combined, rope, stores, products, attention, reuse].filter(Boolean).length <= 1)
 const mixed = rope || precision || projections || combined || attention || reuse
@@ -82,11 +84,14 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
     const stopSchedule = reuse || precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
       Array.from({ length: 24 }, (_, i) => i % 2 ? names.toReversed() : names) : undefined
     const options = { reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse, precision: precision || reuse, attention, screen, expected }
+    // Keep first use, warmups and the balanced stop schedule. Skip ordinary trials and timestamp replays.
+    if (restartOnly) options.schedule = []
     async function save(runtime, data) {
-      const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
+      const path = 'artifacts/' + [restartOnly ? 'restart-' + tag : tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')
       if (screen) return console.log(path)
       if (mixed) for (const record of data.records) metrics('soku', record, { series: 3, fixtures })
+      if (restartOnly) return console.log(path, stopSchedule.length, 'restart rounds')
       console.log(path, 'median TTFT (225,480,42,42 extended)')
       for (const arm of names)
         console.log(arm, ...Object.values(data.summary[arm]).map(s => s.ttftMs.median.toFixed(2)))

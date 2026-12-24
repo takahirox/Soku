@@ -139,7 +139,7 @@ async function stop(model, prompt) {
     const result = await generate(model, { prompt, maxNewTokens: 17 },
       () => { throw Error('Output after stop') }, controller.signal)
     await gpu.device.queue.onSubmittedWorkDone()
-    check(result.reason === 'stopped' && result.submissions === 1, 'Stop failed')
+    check(result.reason === 'stopped' && result.submissions === 1 && !result.ids.length, 'Stop failed')
     return performance.now() - start
   } finally { gpu.submit = submit }
 }
@@ -170,12 +170,17 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
   }
   const records = [], models = {}, configs = {}, answers = {}, summary = {}
   const names = Object.keys(arms)
-  async function trial(arm, workload, round) {
+  async function trial(arm, workload, round, restart) {
     const { model } = models[arm]
     const { prompt, promptIds, budget } = fixtures[workload]
     if (mixed) model.gpu.trace = { copies: [], maps: [] }
     const streamed = [], idMs = [], textMs = []
     let text = '', throughFirstId, readsThroughFirstId
+    if (restart) {
+      // generate resets the counter. Until then only the cancelled slab should have run.
+      restart.submissionsBeforeReset = model.gpu.submissions
+      check(restart.submissionsBeforeReset === 1, 'Intervening GPU work before restart')
+    }
     const start = performance.now()
     const result = await generate(model, { prompt, maxNewTokens: budget }, mixed ? (piece, id) => {
       if (id != null) {
@@ -238,7 +243,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     const events = mixed && { text, streamed, idMs, textMs, throughFirstId, readsThroughFirstId,
       promptIds: result.promptIds, reads: model.gpu.trace.maps.length, reason: result.reason,
       nativeDecode: result.decodeTokensPerSecond, greedyDispatches: dispatches['greedy.final'], prefill: result.prefill }
-    records.push({ arm, workload, round, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
+    records.push({ arm, workload, round, restart, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
       decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches: { ...dispatches }, gpuBufferBytes,
       workgroupBytes: batchPlan.shapes ? Object.fromEntries(Object.entries(batchPlan.shapes)
         .map(([key, shape]) => [key, key === 'ffn_gate' && batchPlan.ffn ?
@@ -260,8 +265,13 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       for (const workload in fixtures)
         for (const arm of order) await trial(arm, workload, round)
     const stops = Object.fromEntries(names.map(arm => [arm, []]))
-    if (stopSchedule) for (const order of stopSchedule)
-      for (const arm of order) stops[arm].push(await stop(models[arm].model, fixtures.near.prompt))
+    if (stopSchedule) for (const [round, order] of stopSchedule.entries())
+      for (const arm of order) {
+        const stopMs = await stop(models[arm].model, fixtures.near.prompt)
+        // The first request after drain must precede even the timestamp replays.
+        if (reuse) await trial(arm, 'short', 'reset', { round, stopMs })
+        stops[arm].push(stopMs)
+      }
     if (reuse) {
       for (const arm of names) configs[arm].gpuPrefill = { long: [], near: [] }
       for (const order of schedule) for (const key of ['long', 'near']) for (const arm of order)
@@ -271,9 +281,10 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       const current = models[arm]
       const stopMs = stops[arm]
       if (!stopSchedule) for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
-      await trial(arm, 'short', 'reset')
+      if (!reuse) await trial(arm, 'short', 'reset')
       configs[arm].stop = { stopMs, ...stats(stopMs) }
       if (!attention && !reuse) configs[arm].operators = await isolate(current, false, combined, rope)
+      if (!schedule.length) continue
       summary[arm] = {}
       for (const workload in fixtures) {
         const rows = name => records.filter(r => r.arm === name && r.workload === workload && Number.isInteger(r.round))
