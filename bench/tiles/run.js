@@ -18,7 +18,7 @@ const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, r
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 const precision = stores || products
-assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores') || (reuse && mode === 'alternate')) && /^[-a-z0-9]+$/.test(tag))
+assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores') || (reuse && ['alternate', 'heads'].includes(mode))) && /^[-a-z0-9]+$/.test(tag))
 assert.ok([projections, combined, rope, stores, products, attention, reuse].filter(Boolean).length <= 1)
 const mixed = rope || precision || projections || combined || attention || reuse
 const A = { tile: 4, capacity: 32 }
@@ -52,7 +52,7 @@ const system = {
   node: process.version, webgpu: JSON.parse(await readFile('node_modules/webgpu/package.json')).version,
 }
 await mkdir('artifacts', { recursive: true })
-const selection = model ?? (reuse && mode === 'screen' ? '3' : 'all')
+const selection = model ?? (reuse && ['screen', 'heads', 'alternate'].includes(mode) ? '3' : 'all')
 if (reuse && mode === 'screen') assert.equal(selection, '3')
 for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   const variant = variantFor(size)
@@ -68,7 +68,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     const names = Object.keys(arms)
-    const rounds = products ? (mode === 'screen' ? names.length : 8) :
+    const rounds = mode === 'heads' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
       mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length

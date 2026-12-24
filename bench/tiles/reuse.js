@@ -6,6 +6,9 @@ import { selectedPlan } from './precision.js'
 export function reuseArms(size, mode) {
   const base = selectedPlan(size)
   if (mode === 'production' || size !== '3') return { A: null, P: base }
+  if (mode === 'heads') return {
+    A: null, H4: { ...base, attention: 'h4' }, H8: { ...base, attention: 'h8' },
+  }
   const B = { ...base, packing: mode === 'alternate' ? 1 : 2 }
   const C = { ...base, attention: mode === 'alternate' ? 'h8' : 'h4' }
   return { A: null, B, C, D: { ...B, attention: C.attention } }
