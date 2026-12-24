@@ -1,5 +1,8 @@
 # FP32 prefill attention experiments for #37
 
+The [cross-head study](reuse.md) uses the selected 3B combined kernel
+as its control and preserves its FP32 softmax traversal.
+
 ## What changes
 
 The control A uses the [original attention shader](../src/kernels.js)
