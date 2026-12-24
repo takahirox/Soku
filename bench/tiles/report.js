@@ -8,7 +8,8 @@ const row = (...cells) => console.log('| ' + cells.join(' | ') + ' |')
 const fixed = n => n.toFixed(1)
 const range = ({ median, min, max }) => fixed(median) + ' [' + fixed(min) + '–' + fixed(max) + ']'
 const cases = { long: '225 → 17', near: '480 → 17', short: '42 → 17', extended: '42 → 49' }
-const precision = process.argv[2] === '--precision'
+const products = process.argv[2] === '--products'
+const precision = products || process.argv[2] === '--precision'
 const combined = precision || process.argv[2] === '--combined'
 const attention = process.argv[2] === '--attention'
 const rope = process.argv[2] === '--rope'
@@ -19,7 +20,8 @@ if (attention) {
   console.log('See the [protocol and decision](attention.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes cover attention.\n')
 } else if (mixed) {
   process.argv.splice(2, 1)
-  if (precision) console.log('# Prefill precision measurements for #42\n\nSee the [protocol and decision](precision.md). Warm medians [min–max] in ms. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile.\n')
+  if (products) console.log('# Prefill arithmetic measurements for #45\n\nSee the [protocol and decision](products.md). Warm medians [min–max] in ms. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile.\n')
+  else if (precision) console.log('# Prefill precision measurements for #42\n\nSee the [protocol and decision](precision.md). Warm medians [min–max] in ms. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile.\n')
   else if (combined) console.log('# Batched projection fusion measurements for #38\n\nSee the [protocol and decision](combined.md). Warm medians [min–max] in milliseconds. Wins count paired first-ID improvements over A. Shared bytes show the largest projection tile. Dashes indicate absent operators.\n')
   else {
     console.log(rope ? '# RoPE measurements for #39\n' : '# Q4 projection measurements for #35\n')
@@ -91,7 +93,7 @@ for (const file of process.argv.slice(2)) {
     }
   }
   const id = basename(file)
-  console.log('## [' + id.slice(0, -5) + '](evidence/' + (rope ? 'rope/' : precision ? 'precision/' : attention ? 'attention/' : combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
+  console.log('## [' + id.slice(0, -5) + '](evidence/' + (products ? 'products/' : rope ? 'rope/' : precision ? 'precision/' : attention ? 'attention/' : combined ? 'combined/' : mixed ? 'mixed/' : 'tiles/') + id + ')\n')
   console.log('Revision `' + system.revision + '` · ' + n + ' rounds · ' + runtime + '\n')
   row('IDs', 'Arm', 'Prefill', 'First ID', 'Wins', 'Decode', 'Total', 'Submissions / dispatches to first ID')
   row('---', '---', '---:', '---:', '---:', '---:', '---:', '---:')
@@ -103,7 +105,7 @@ for (const file of process.argv.slice(2)) {
       assert.equal(values.length, n)
       assert.ok(values.every(v => v > 0 && Number.isFinite(v)))
       assert.equal(m[metric].median, (values[Math.floor(n / 2)] + values[Math.floor((n - 1) / 2)]) / 2)
-      if (rope) {
+      if (rope || products) {
         const baseline = warm.filter(r => r.workload === key && r.arm === 'A')
         assert.equal(m[metric].wins, rows.filter((r, i) => r[metric] < baseline[i][metric]).length)
       }

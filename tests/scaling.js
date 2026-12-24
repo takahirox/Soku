@@ -1,5 +1,5 @@
 import { capture, weights } from './range.js'
-import { precisionArms, selectedPlan } from '../bench/tiles/precision.js'
+import { productArms, precisionArms, selectedPlan } from '../bench/tiles/precision.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile, writeFile, mkdtemp, unlink, rmdir } from 'node:fs/promises'
@@ -14,7 +14,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ variant, fixture, steps, plans, longIds, extras, combined, attention, rope, precision, sampleWeights }, native) {
+async function exercise({ variant, fixture, steps, plans, longIds, extras, combined, attention, rope, products, precision, sampleWeights }, native) {
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
   const api = native?.api ?? navigator.gpu
@@ -172,13 +172,13 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
       const prior = [], priorLogits = []
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
-        const production = prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
+        const production = (products && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (attention && prefillPlan.arm === (variant === '3b' ? 'C' : 'A'))
         const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
-          arithmetic = prefillPlan.precision?.products
-          const sampleRange = precision && prefillPlan.arm === 'A' &&
+          arithmetic = prefillPlan.precision?.policy ?? prefillPlan.precision?.products
+          const sampleRange = precision && !products && prefillPlan.arm === 'A' &&
             (native?.capture ?? (await import('/previous.js')).capture)(gpu, sampleWeights)
           let prediction = await prefill(promptIds)
           const fresh = prediction
@@ -249,7 +249,9 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
             check(compare(await prefill(promptIds), fresh) === 0, 'Reset mismatch')
           }
           if (rope) check((gpu.dispatches['rope.init'] ?? 0) === Number(Boolean(ropeTable)), 'Rebuilt table')
-          trials.push({ arm, effective, production, range, errors, boundaries, quality: extras && await quality(candidate, half, arm) })
+          if (products && arithmetic) check(gpu.productRange?.policy === arithmetic &&
+            gpu.productRange.paths.length === info.config.layers, 'Missing range proof')
+          trials.push({ arm, productRange: gpu.productRange, effective, production, range, errors, boundaries, quality: extras && await quality(candidate, half, arm) })
         } finally { candidate.gpu.close() }
       }
       async function verifyRecovery(candidate, reason) {
@@ -313,7 +315,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
       }
       // Exercise separate-projection failure independently of lookup recovery.
       const retry = await open(rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
-        precision && variant === '3b' ? undefined :
+        precision && !products && variant === '3b' ? undefined :
         attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
         extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
       try {
@@ -332,6 +334,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           check(batchFallback?.includes('Injected') && !batchPlan.precision && batchPlan.half &&
             batchPlan.qkv && batchPlan.ffn === 'swiglu' && batchPlan.attention === plans[0].attention,
             'Expected original mixed graph')
+          if (products) arithmetic = undefined
           matched('count/0', prediction, true, batchPlan.attention)
           recoveries.push({ batchPlan, batchFallback })
         } else if (attention) {
@@ -376,7 +379,8 @@ const args = process.argv.slice(2)
 let plans
 const attention = args[0] === '--attention'
 const combined = args[0] === '--combined'
-const precision = args[0] === '--precision'
+const products = args[0] === '--products'
+const precision = products || args[0] === '--precision'
 const rope = args[0] === '--rope'
 const mixed = rope || precision || attention || combined || args[0] === '--mixed'
 if (mixed) {
@@ -408,7 +412,9 @@ for (const size of selected) {
     if (size === '3') plans.push({ arm: 'A37', ...arms.A, attention: 'combined' })
     plans.push({ arm: 'P', ...arms.D, ...(size === '3' && { attention: 'combined' }) })
   }
-  if (precision) {
+  if (products) {
+    plans = Object.entries(productArms(size)).map(([arm, plan]) => ({ arm, ...(plan ?? selectedPlan(size)) }))
+  } else if (precision) {
     const arms = precisionArms(size)
     plans = Object.entries({ ...arms, P: size === '3' ? arms.B : arms.A }).map(([arm, plan]) => ({ arm, ...plan }))
   }
@@ -457,8 +463,8 @@ for (const size of selected) {
   }
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
-  const sampleWeights = precision && weights(await readFile(path), variant)
-  const input = { rope, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  const sampleWeights = precision && !products && weights(await readFile(path), variant)
+  const input = { rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -467,7 +473,7 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
       if (combined || attention || precision) {
         const control = backend.trials.find(t => t.arm === (attention || trial.effective.half ? 'A' : 'A32'))

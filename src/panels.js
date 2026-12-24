@@ -1,3 +1,5 @@
+import { policies } from './products.js'
+
 // Each lane owns four adjacent channels and one or more tokens. All panel
 // lengths divide the contracted dimension, so no lane skips either barrier.
 export const projections = ['attn_q', 'attn_k', 'attn_v', 'attn_output', 'ffn_gate', 'ffn_up', 'ffn_down']
@@ -15,6 +17,7 @@ export function supported(plan, { width, hidden, kv }, limits, features) {
       (plan.half && !features?.has('shader-f16'))) return false
   const precision = plan.precision
   if (precision && (!plan.half || plan.reuse || !plan.qkv || plan.ffn !== 'swiglu' ||
+      (precision.policy !== undefined && (!policies.includes(precision.policy) || precision.products !== 'all')) ||
       (precision.products && !['qkv', 'ffn', 'down', 'all'].includes(precision.products)))) return false
   return projections.every(name => {
     const shape = plan.shapes[name]
