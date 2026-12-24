@@ -18,12 +18,12 @@ export function splitQ4(bytes, destination = new Uint8Array(bytes.length)) {
 // Each lane expands one aligned word (four columns and their +16 partners).
 export const tileRows = 4
 
-export function wordLayout(read, pack) {
+export function wordLayout(read, pack, scaleIndex = 'b') {
   const weights = (name, binding, fn, half = false) => `
 @group(0) @binding(${binding}) var<storage, read> ${name}: array<u32>;
 fn ${fn}(b: u32, word: u32) -> Terms {
   ${read(name)}
-  let scale = unpack2x16float(scales)[b % 2u];
+  let scale = unpack2x16float(scales)[${scaleIndex} % 2u];
   let bytes = vec4u(codes) >> vec4u(0, 8, 16, 24);
   ${half ? `let s = f16(scale);
   return Terms(vec4h(vec4i(bytes & vec4u(15)) - 8) * s,
@@ -275,4 +275,42 @@ var<workgroup> weights: array<${type}, ${channels * vectors}>;
   let row${i} = token + lane / ${cols}u + ${i * stride}u;
   ${store(i)}`)}
 }`
+}
+
+// Experimental shard-local order: 16 channels, K panel, local channel,
+// block within panel. Each block begins with four aligned u32 code words
+// in the code plane. The scale plane follows in exactly the same order.
+export function tiledQ4(n, blocks) {
+  if (![1, 2].includes(blocks) || !Number.isSafeInteger(n) || n < 64 || n % 64)
+    throw Error('Invalid Q4 panel geometry')
+  const stride = n / 32
+  function pack(bytes, destination = new Uint8Array(bytes.length)) {
+    if (!bytes.length || bytes.length % (16 * stride * 18) || destination.length < bytes.length)
+      throw Error('Expected complete channel tiles and sufficient staging space')
+    const src = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2)
+    const dst = new Uint16Array(destination.buffer, destination.byteOffset, src.length)
+    const count = src.length / 9
+    let index = 0
+    for (let tile = 0; tile < count; tile += 16 * stride) {
+      for (let k = 0; k < stride; k += blocks) {
+        for (let row = 0; row < 16; row++) {
+          let base = (tile + row * stride + k) * 9
+          for (let i = 0; i < blocks; i++) {
+            dst[count * 8 + index] = src[base++]
+            for (let j = 0; j < 8; j++) dst[index * 8 + j] = src[base++]
+            index++
+          }
+        }
+      }
+    }
+    return destination.subarray(0, bytes.length)
+  }
+  // Each group of four adjacent lanes loads a full 16-byte block.
+  // With K=64 the two scales for a channel share a single u32.
+  return wordLayout(w => `
+  let k = b % ${stride}u;
+  let p = b / ${16 * stride}u * ${16 * stride}u +
+    k / ${blocks}u * ${16 * blocks}u + b / ${stride}u % 16u * ${blocks}u + k % ${blocks}u;
+  let codes = ${w}[p * 4u + word];
+  let scales = ${w}[arrayLength(&${w}) / 9u * 8u + p / 2u];`, pack, 'p')
 }

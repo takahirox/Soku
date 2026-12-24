@@ -2,7 +2,7 @@ import { analyzeProducts } from './products.js'
 import { attentionPlan } from './attention.js'
 import { models, vocab, context } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
-import { gguf, selectQ4, tileRows } from './q4.js'
+import { gguf, selectQ4, tiledQ4, tileRows } from './q4.js'
 import { outputKernels } from './q8.js'
 import { supportsCompute, SetupError } from './gpu.js'
 import { greedyOutput } from './greedy.js'
@@ -44,15 +44,22 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const combine = eligible && canCombine(request, config, gpu.device.limits)
   if (combine && request.precision?.policy)
     gpu.productRange = analyzeProducts(tensors, layers, request.precision.policy)
+  // Keep embedding and output untouched. Every transformer projection
+  // uses the same ordering in the serial, batch and recovery graphs.
+  const packing = combine && q4?.pack && [1, 2].includes(request.packing) &&
+    [width, hidden].every(n => n % 64 === 0) && kv % 16 === 0 ? request.packing : undefined
+  const projectionLayout = packing ? tiledQ4(width, packing) : q4
+  const downLayout = packing ? tiledQ4(hidden, packing) : q4
   const { rotate, attention } = wgsl.attentionKernels(config)
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
   const weights = new Map()
-  let uploaded = 0, scratch
+  let uploaded = 0, scratch, packMs = 0, uploadMs = 0
   for (const { name, shape, data, format } of tensors.values()) {
     const rows = shape[1] ?? 1, stride = data.length / rows
-    const layout = format === 'q4_0' ? q4 :
+    const layout = format === 'q4_0' ?
+      (name.startsWith('blk.') ? (name.endsWith('ffn_down.weight') ? downLayout : projectionLayout) : q4) :
       format === 'q8_0' && name === 'output.weight' ? q8 : null
     const parts = []
     for (let first = 0; first < rows; first += rowsPerShard) {
@@ -61,11 +68,15 @@ export async function prepare(gpu, tensors, status, options = {}) {
       if (layout?.pack) {
         // Reuse one shard across both formats. buffer() copies synchronously.
         scratch ??= new Uint8Array(rowsPerShard * width / 32 * (q8?.pack ? 34 : 18))
+        const start = performance.now()
         bytes = layout.pack(bytes, scratch)
+        packMs += performance.now() - start
       }
       const uniform = combine && request.qkv && name.endsWith('.bias')
+      const start = performance.now()
       const buffer = gpu.buffer(name, bytes.length, bytes,
         GPUBufferUsage.STORAGE | (uniform ? GPUBufferUsage.UNIFORM : 0))
+      uploadMs += performance.now() - start
       parts.push({ buffer, first, count })
     }
     weights.set(name, { parts, format, layout, n: shape[0] })
@@ -74,6 +85,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       await new Promise(resolve => setTimeout(resolve, 0))
     }
   }
+  gpu.upload = { packMs, uploadMs, scratchBytes: scratch?.length ?? 0, packing }
   scratch = null
   const weightBytes = gpu.bytes
   status('Compiling WebGPU kernels')
@@ -88,9 +100,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const normalized = vector('normalized', width)
   const activated = vector('gate', hidden)
   // Prepare all layers atomically. The verified FFN matrices are single
-  // shards in the same format and layout as the embedding table.
+  // shards with the same layout as the other layer projections.
   const fused = fusion && await setupFusion(gpu, table.format, () => {
-    const code = (q4 ?? gguf).fused(width)
+    const code = (projectionLayout ?? gguf).fused(width)
     return cache.map((_, i) => gpu.kernel('ffn.swiglu', code, [
       normalized, single(`blk.${i}.ffn_gate.weight`), activated, single(`blk.${i}.ffn_up.weight`),
     ], hidden / 8))
@@ -142,7 +154,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
     }
     function combined(mode, shape, buffers, channels) {
       const policy = paths?.[mode === 'qkv' ? 'qkv' : 'ffn']
-      const code = (table.layout ?? gguf).combined(width, mode, shape, experiment.half, kv,
+      const code = (projectionLayout ?? gguf).combined(width, mode, shape, experiment.half, kv,
         paths ? { ...precision, policy, products: policy ? 'all' : undefined } : precision)
       const run = gpu.kernel('batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
       body.push((pass, length) => run(pass, Math.ceil(length / shape.rows)))
@@ -166,7 +178,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const bindings = [step, q, k, v, keys, values]
       if (coefficients) bindings.push(coefficients)
       body.push(gpu.kernel(coefficients ? 'rope.lookup' : 'rope', rotation, bindings, heads))
-      const attend = gpu.kernel('attention', kernel?.code ?? attention, [step, q, keys, values, attn], heads)
+      const attend = gpu.kernel('attention', kernel?.code ?? attention, [step, q, keys, values, attn], heads / (kernel?.span ?? 1))
       body.push(kernel?.rows > 1 ? (pass, length) => attend(pass, Math.ceil(length / kernel.rows)) : attend)
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
@@ -270,7 +282,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
         ...(lookup && { ropeTable: true }),
         ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
         ...(precision && { precision }),
-        ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes }),
+        ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes, attentionRows: kernel.rows, headTile: kernel.span }),
       } }
     })
     gpu.batchSetupMs = performance.now() - start
@@ -341,7 +353,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       device.queue.writeBuffer(batch.ids, 0, upload, 0, length)
       device.queue.writeBuffer(step, 0, new Uint32Array([length, start]))
       const encoder = device.createCommandEncoder()
-      const pass = encoder.beginComputePass()
+      const pass = encoder.beginComputePass(gpu.prefillPass?.())
       if (batch.initialize) batch.initialize(pass)
       for (const run of batch.gather) run(pass, length)
       for (const run of batch.body) run(pass, length)
@@ -361,7 +373,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       gpu.check()
     }
   }
-  return { forward, greedy, weightBytes, weightLayout: table.layout?.pack ? 'split' : 'gguf',
+  return { forward, greedy, weightBytes, weightLayout: packing ? 'tile16x' + (32 * packing) : table.layout?.pack ? 'split' : 'gguf',
     prefill: plan ? prefill : undefined }
 }
 

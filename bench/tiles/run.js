@@ -1,3 +1,4 @@
+import { reuseArms } from './reuse.js'
 import { productArms, precisionArms, selectedPlan } from './precision.js'
 import { attentionArms } from '../attention/plans.js'
 import assert from 'node:assert/strict'
@@ -12,17 +13,20 @@ import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { combinations } from './combined.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention } } = parseArgs({ options: {
-  products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string', default: 'all' },
+const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, 'restart-only': restartOnly } } = parseArgs({ options: {
+  'restart-only': { type: 'boolean' },
+  reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 const precision = stores || products
-assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores')) && /^[-a-z0-9]+$/.test(tag))
-assert.ok([projections, combined, rope, stores, products, attention].filter(Boolean).length <= 1)
-const mixed = rope || precision || projections || combined || attention
+if (restartOnly) assert.ok(reuse && mode !== 'screen', 'Restart trials require a reuse generation mode')
+assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores') || (reuse && ['alternate', 'heads'].includes(mode))) && /^[-a-z0-9]+$/.test(tag))
+assert.ok([projections, combined, rope, stores, products, attention, reuse].filter(Boolean).length <= 1)
+const mixed = rope || precision || projections || combined || attention || reuse
 const A = { tile: 4, capacity: 32 }
 const sets = {}
-if (rope) sets['rope-' + mode] = null
+if (reuse) sets['reuse-' + mode] = null
+else if (rope) sets['rope-' + mode] = null
 else if (products) sets['products-' + mode] = null
 else if (precision) sets['precision-' + mode] = null
 else if (attention) sets['attention-' + mode] = null
@@ -50,7 +54,9 @@ const system = {
   node: process.version, webgpu: JSON.parse(await readFile('node_modules/webgpu/package.json')).version,
 }
 await mkdir('artifacts', { recursive: true })
-for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
+const selection = model ?? (reuse && ['screen', 'heads', 'alternate'].includes(mode) ? '3' : 'all')
+if (reuse && mode === 'screen') assert.equal(selection, '3')
+for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   const variant = variantFor(size)
   const file = 'models/' + filename(variant)
   const { short, long, extended } = scalingProtocol(size).fixtures
@@ -60,29 +66,32 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
     const baseline = selectedPlan(size)
-    const arms = products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
+    const arms = reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     const names = Object.keys(arms)
-    const rounds = products ? (mode === 'screen' ? names.length : 8) :
+    const rounds = mode === 'heads' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
       mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
       const order = [...names.slice(offset), ...names.slice(0, offset)]
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
-    const screen = (projections || products) && mode === 'screen'
-    const expected = products || mode === 'production' ? baseline : undefined
+    const screen = (projections || products || reuse) && mode === 'screen'
+    const expected = reuse || products || mode === 'production' ? baseline : undefined
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.
-    const stopSchedule = precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
+    const stopSchedule = reuse || precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
       Array.from({ length: 24 }, (_, i) => i % 2 ? names.toReversed() : names) : undefined
-    const options = { products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision, precision, attention, screen, expected }
+    const options = { reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse, precision: precision || reuse, attention, screen, expected }
+    // Keep first use, warmups and the balanced stop schedule. Skip ordinary trials and timestamp replays.
+    if (restartOnly) options.schedule = []
     async function save(runtime, data) {
-      const path = 'artifacts/' + [tag, name, size, runtime].join('-') + '.json'
+      const path = 'artifacts/' + [restartOnly ? 'restart-' + tag : tag, name, size, runtime].join('-') + '.json'
       await writeFile(path, JSON.stringify({ system, runtime, options, ...data }) + '\n')
       if (screen) return console.log(path)
       if (mixed) for (const record of data.records) metrics('soku', record, { series: 3, fixtures })
+      if (restartOnly) return console.log(path, stopSchedule.length, 'restart rounds')
       console.log(path, 'median TTFT (225,480,42,42 extended)')
       for (const arm of names)
         console.log(arm, ...Object.values(data.summary[arm]).map(s => s.ttftMs.median.toFixed(2)))

@@ -1,5 +1,8 @@
 # Inference design
 
+The [3B packing study](reuse.md) tests an alternative Q4 order shared
+by prefill and decode and measures its loading and buffer costs.
+
 The CLI runs JavaScript on Node with native Dawn bindings. The browser
 uses the same ECMAScript modules with its built-in WebGPU API. This keeps
 the model, WGSL and sampling code identical and avoids a second toolchain

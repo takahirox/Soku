@@ -63,30 +63,38 @@ var<workgroup> sums: array<f32, 16>;
 }`
 }
 
-// Four query rows share each 16-key panel. Recycle its storage for V.
+// Share each 16-key panel across queries. Recycle its storage for V.
 // Each lane computes one score, then owns 4 or 8 output channels.
 // In the combined arm each lane also publishes one exponential.
-function blocked({ heads, kvHeads, headSize, kv }, combine) {
+function blocked({ heads, kvHeads, headSize, kv }, combine, rows, span, stage) {
+  // One stripe of 16 lanes per (row, query head). All stripes in
+  // a workgroup share the same KV head and the same barrier sequence.
+  const lanes = 16 * rows * span
   const width = headSize / 4
   const vectors = Array.from({ length: width / 16 }, (_, i) => i)
   const each = fn => vectors.map(fn).join('\n')
   const load = source => `
-    for (var i = lane; i < live * ${width}u; i += 64u) {
+    for (var i = lane; i < live * ${width}u; i += ${lanes}u) {
       panel[i] = ${source}[(base + i / ${width}u) * ${kv / 4}u + kv + i % ${width}u];
     }
     workgroupBarrier();`
   return `${bindings('vec4f')}
 var<workgroup> panel: array<vec4f, ${16 * width}>;
-var<workgroup> scores: array<f32, 64>;
-${combine ? 'var<workgroup> weights: array<f32, 64>;' : ''}
-@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u,
+${stage ? `var<workgroup> queries: array<vec4f, ${rows * span * width}>;` : ''}
+var<workgroup> scores: array<f32, ${lanes}>;
+${combine ? `var<workgroup> weights: array<f32, ${lanes}>;` : ''}
+@compute @workgroup_size(${lanes}) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
-  let row = group.y * 4u + lane / 16u;
+  let row = group.y * ${rows}u + lane / ${16 * span}u;
   let col = lane % 16u;
   let offset = lane - col;
-  let head = (row * ${heads}u + group.x) * ${width}u;
-  let kv = (group.x / ${heads / kvHeads}u) * ${width}u;
-  let end = step.y + min(step.x, group.y * 4u + 4u);
+  let head = (row * ${heads}u + ${span === 1 ? 'group.x' : `group.x * ${span}u + lane / 16u % ${span}u`}) * ${width}u;
+  ${stage ? `let query = lane / 16u * ${width}u;
+  if (row < step.x) {
+    ${each(i => `queries[query + col + ${16 * i}u] = q[head + col + ${16 * i}u];`)}
+  }` : ''}
+  let kv = (group.x / ${heads / kvHeads / span}u) * ${width}u;
+  let end = step.y + min(step.x, (group.y + 1u) * ${rows}u);
   let limit = select(0u, step.y + row + 1u, row < step.x);
   var peak = -3.402823466e38f;
   var total = 0.0;
@@ -98,7 +106,7 @@ ${combine ? 'var<workgroup> weights: array<f32, 64>;' : ''}
     if (col < count) {
       var score = 0.0;
       for (var j = 0u; j < ${width}u; j++) {
-        score += dot(q[head+j], panel[col*${width}u+j]);
+        score += dot(${stage ? 'queries[query+j]' : 'q[head+j]'}, panel[col*${width}u+j]);
       }
       scores[lane] = score * ${1 / Math.sqrt(headSize)};
     }
@@ -125,14 +133,24 @@ ${combine ? 'var<workgroup> weights: array<f32, 64>;' : ''}
 }`
 }
 
+// Experimental alternatives keep the 16-key softmax traversal identical.
+export const headTiles = {
+  h2: [2, 2], h4: [4, 2], h8: [8, 2], h2r4: [2, 4], h4q: [4, 2, true],
+}
+
 export function attentionPlan(name, config, limits) {
-  if (!['shared', 'blocked', 'combined'].includes(name)) throw Error('Unknown attention plan')
-  const { headSize } = config
+  const cross = Object.hasOwn(headTiles, name)
+  if (!cross && !['shared', 'blocked', 'combined'].includes(name)) throw Error('Unknown attention plan')
+  const { headSize, heads, kvHeads } = config
   const simple = name === 'shared'
-  const lanes = simple ? headSize : 64
-  const bytes = simple ? (context + 32) * 4 : 16 * headSize * 4 + (name === 'combined' ? 512 : 256)
-  if (![64, 128].includes(headSize) || limits.maxComputeWorkgroupStorageSize < bytes ||
+  const [span, rows, stage = false] = cross ? headTiles[name] : [1, simple ? 1 : 4]
+  const combine = cross || name === 'combined'
+  const lanes = simple ? headSize : 16 * rows * span
+  const bytes = simple ? (context + 32) * 4 :
+    (16 + (stage ? rows * span : 0)) * headSize * 4 + lanes * (combine ? 8 : 4)
+  if (!Number.isInteger(heads / kvHeads / span) || ![64, 128].includes(headSize) ||
+      limits.maxComputeWorkgroupStorageSize < bytes ||
       limits.maxComputeInvocationsPerWorkgroup < lanes || limits.maxComputeWorkgroupSizeX < lanes) return
-  return { name, bytes, rows: simple ? 1 : 4,
-    code: simple ? shared(config) : blocked(config, name === 'combined') }
+  return { name, bytes, rows, span, lanes, stage,
+    code: simple ? shared(config) : blocked(config, combine, rows, span, stage) }
 }

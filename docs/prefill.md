@@ -1,5 +1,8 @@
 # Q4 prompt prefill on WebGPU
 
+The [3B reuse study](reuse.md) compares packed Q4 weights and cross-head
+KV reuse independently and together on the fused graph.
+
 See [batched QKV and FFN fusion](combined.md) for the current default
 and [mixed precision](mixed.md) for projection geometry. The [FP32 experiments](#large-model-experiment-for-33)
 established the 64-ID chunk and fallback schedule. The original serial
