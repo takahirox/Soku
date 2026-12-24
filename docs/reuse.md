@@ -87,6 +87,12 @@ npm run bench:reuse -- --mode alternate --tag repeat
 npm run bench:reuse -- --mode heads
 npm run bench:reuse -- --mode heads --tag quiet
 npm run bench:reuse -- --mode production --model 3
+npm run bench:reuse -- --mode final --restart-only
+npm run bench:reuse -- --mode alternate --restart-only
+npm run bench:reuse -- --mode heads --restart-only
+npm run bench:reuse -- --mode production --restart-only --model 3
+npm run bench:reuse -- --mode final --restart-only --model 3 --tag repeat
+npm run bench:reuse -- --mode heads --restart-only --tag repeat
 node bench/tiles/reuse-report.js artifacts/*-reuse-{final,alternate,heads,production}-*.json
 npm ci --ignore-scripts --prefix bench/compare
 npm run bench:compare -- --model all
@@ -119,8 +125,15 @@ per model, excluding driver internals. The separate timestamp replay
 sums the slab body passes, excluding the output head, copies and CPU
 waits. Host prefill includes those costs. TTFT ends at the first ID,
 decode rate excludes it and total includes stream completion. The stop
-probe aborts after the first submission, drains the queue and checks
-that no output escaped. A fresh short generation verifies restart.
+probe aborts the 480-token request after the first submission, drains
+the queue and checks that no output escaped. Immediately afterwards
+the same model generates 17 IDs from the 42-token prompt. The runner
+checks that the cancelled slab is still the only submission before
+generation resets the counter. It compares every ID with the short
+warmup and checks that Chrome and Dawn agree. Timestamp replays follow
+all stop/restart pairs. The `--restart-only` runs retain first use,
+warmups and the balanced stop schedule, skipping ordinary timed
+rounds and timestamp replays.
 
 ## Evidence and correctness
 
@@ -130,6 +143,7 @@ The [raw records](evidence/reuse/) include model hashes, device
 descriptions and exact source revisions. The initial operator screen
 and small controls used `fc2484f`, the two factorial trials and their
 repeats used `4125ba6`, and the heads-only comparison used `04f2d3b`.
+The corrected restart measurements used `75b2ac4`.
 All share source tree `efa1c8bb1f504c67b827c8d40b44be95f21d3fa3`.
 The intervening commits added benchmark schedules, reporting and
 correctness diagnostics.
@@ -284,31 +298,28 @@ combination gave no repeatable advantage in total latency.
 
 One load and one first 225-token request per arm in the monitored K=64
 run, in ms. Setup is the host interval from kernel compilation through
-queue drain. Batch setup is included in first use. Stop is the median
-of eight aborts. Restart is one fresh 42-token request's first ID.
+queue drain. Batch setup is included in first use.
 
-| Runtime | Arm | Ready | Pack | Upload | Setup | Batch setup | First ID | Stop | Restart |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Chrome | A | 2371 | 492 | 121 | 272 | 9.0 | 254.3 | 56.5 | 54.2 |
-| Chrome | B | 2392 | 632 | 142 | 139 | 7.1 | 255.0 | 57.5 | 70.4 |
-| Chrome | C | 2268 | 523 | 39 | 130 | 3.6 | 245.6 | 56.3 | 65.0 |
-| Chrome | D | 2259 | 606 | 35 | 129 | 3.0 | 247.9 | 57.2 | 53.1 |
-| Dawn | A | 1823 | 460 | 142 | 11 | 10.0 | 252.8 | 68.0 | 62.3 |
-| Dawn | B | 1958 | 619 | 133 | 9 | 9.6 | 257.8 | 69.3 | 78.2 |
-| Dawn | C | 1581 | 433 | 130 | 9 | 9.4 | 247.9 | 67.9 | 73.6 |
-| Dawn | D | 1738 | 602 | 133 | 9 | 9.7 | 256.6 | 69.1 | 56.3 |
+| Runtime | Arm | Ready | Pack | Upload | Setup | Batch setup | First ID |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chrome | A | 2371 | 492 | 121 | 272 | 9.0 | 254.3 |
+| Chrome | B | 2392 | 632 | 142 | 139 | 7.1 | 255.0 |
+| Chrome | C | 2268 | 523 | 39 | 130 | 3.6 | 245.6 |
+| Chrome | D | 2259 | 606 | 35 | 129 | 3.0 | 247.9 |
+| Dawn | A | 1823 | 460 | 142 | 11 | 10.0 | 252.8 |
+| Dawn | B | 1958 | 619 | 133 | 9 | 9.6 | 257.8 |
+| Dawn | C | 1581 | 433 | 130 | 9 | 9.4 | 247.9 |
+| Dawn | D | 1738 | 602 | 133 | 9 | 9.7 | 256.6 |
 
 A loads first, so setup and first-use comparisons include cache effects.
 K=32 also raised B packing time, from 486 to 617 ms on Chrome and
 460 to 667 ms on Dawn. The alternate Chrome C load took 4558 ms,
-including 640 ms packing despite the unchanged split layout. The
-heads-only Dawn H8 restart took 171 ms versus 59 for A. Neither single
-observation establishes a cause. Each 3B graph used 2,034,343,360
+including 640 ms packing despite the unchanged split layout. This single
+observation does not establish a cause. Each 3B graph used 2,034,343,360
 Soku GPU buffer bytes and one 37,748,736-byte peak packing scratch.
 At 42, 225 and 480 IDs the prefill dispatch/submission counts were
 301/1, 1180/4 and 2352/8. Each additional generated ID costs one
-submission. All arms stopped after one submitted slab and restarted
-with matching outputs.
+submission.
 
 With no change selected for smaller models, A and the frozen graph P
 ran eight pairs. At 225 tokens on [0.5B Chrome](evidence/reuse/run-reuse-final-0.5-chrome.json)
@@ -316,6 +327,72 @@ and [Dawn](evidence/reuse/run-reuse-final-0.5-dawn.json), A/P took
 47.83/47.44 and 46.93/46.89 ms. On [1.5B Chrome](evidence/reuse/run-reuse-final-1.5-chrome.json)
 and [Dawn](evidence/reuse/run-reuse-final-1.5-dawn.json) the corresponding
 medians were 123.72/123.68 and 127.14/126.75 ms.
+
+### First request after cancellation
+
+The earlier `reset` records followed GPU timestamp replays. In each
+eight-round series, 16 full prefills per arm intervened between
+cancellation and the short request. Those records remain in the archive
+but the report excludes their restart timings. The corrected runs pair
+each drained cancellation with its own short request. Each `reset`
+record includes the stop round, drain time and submission count before
+the restart. The report checks the pairings against `stopSchedule`.
+
+Stop is median time from abort initiation through drain. Restart is
+median time from the fresh request to its first ID, with minimum and
+maximum in parentheses. All times are in ms. Wins count faster
+restarts than A in the same round. Each series has its own A.
+
+| Series | Arm | Chrome stop | Chrome restart | Wins | Dawn stop | Dawn restart | Wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| K=64 + h4 | A | 70.58 | 52.19 (51.76–52.69) | — | 69.26 | 54.78 (52.48–55.04) | — |
+| K=64 + h4 | B | 64.52 | 53.01 (52.89–53.61) | 0/8 | 64.40 | 55.73 (53.83–56.14) | 0/8 |
+| K=64 + h4 | C | 63.69 | 51.99 (51.67–52.52) | 5/8 | 64.25 | 54.29 (52.90–70.75) | 5/8 |
+| K=64 + h4 | D | 58.50 | 52.94 (52.75–56.29) | 0/8 | 58.74 | 55.89 (54.66–250.75) | 0/8 |
+| K=64 repeat | A | 69.55 | 52.67 (51.68–53.80) | — | 71.14 | 54.24 (53.17–58.20) | — |
+| K=64 repeat | B | 65.60 | 54.16 (52.84–55.21) | 0/8 | 66.71 | 54.91 (53.45–60.20) | 2/8 |
+| K=64 repeat | C | 63.69 | 52.93 (51.36–53.58) | 7/8 | 67.11 | 55.34 (51.96–59.53) | 3/8 |
+| K=64 repeat | D | 58.00 | 53.62 (52.57–54.63) | 0/8 | 62.88 | 56.71 (54.09–58.62) | 0/8 |
+| K=32 + h8 | A | 69.85 | 51.80 (51.71–51.97) | — | 69.14 | 56.78 (52.63–64.06) | — |
+| K=32 + h8 | B | 63.45 | 52.97 (52.92–53.14) | 0/8 | 72.54 | 58.22 (54.00–69.18) | 1/8 |
+| K=32 + h8 | C | 62.83 | 51.70 (51.58–51.79) | 8/8 | 69.08 | 56.62 (51.96–67.78) | 2/8 |
+| K=32 + h8 | D | 58.39 | 52.94 (52.84–53.47) | 0/8 | 70.71 | 59.02 (53.21–67.84) | 1/8 |
+| Heads | A | 59.21 | 52.10 (51.63–57.38) | — | 92.13 | 65.67 (61.66–70.53) | — |
+| Heads | H4 | 57.82 | 52.32 (51.66–57.36) | 6/12 | 72.79 | 65.89 (63.19–128.72) | 6/12 |
+| Heads | H8 | 57.53 | 52.96 (51.68–57.41) | 6/12 | 73.51 | 65.95 (61.25–91.27) | 5/12 |
+| Heads repeat | A | 66.09 | 56.86 (52.27–60.74) | — | 56.93 | 52.06 (51.83–61.92) | — |
+| Heads repeat | H4 | 65.28 | 56.62 (51.81–60.77) | 6/12 | 55.79 | 52.00 (51.84–53.70) | 6/12 |
+| Heads repeat | H8 | 61.99 | 57.31 (51.78–60.32) | 9/12 | 55.63 | 51.98 (51.73–52.29) | 9/12 |
+| Default | A | 55.86 | 51.69 (51.36–52.92) | — | 57.87 | 53.62 (52.10–63.27) | — |
+| Default | P | 55.90 | 51.72 (51.46–53.15) | 4/8 | 57.22 | 53.67 (51.97–59.87) | 5/8 |
+| 0.5B | A | 10.89 | 10.29 (10.09–10.37) | — | 10.46 | 10.15 (10.05–10.51) | — |
+| 0.5B | P | 10.92 | 10.37 (10.18–10.44) | 2/8 | 10.47 | 10.13 (10.09–10.28) | 5/8 |
+| 1.5B | A | 29.65 | 30.24 (29.78–30.66) | — | 28.68 | 29.58 (29.41–30.01) | — |
+| 1.5B | P | 29.59 | 30.13 (29.71–30.62) | 7/8 | 28.46 | 29.57 (29.44–29.75) | 4/8 |
+
+| Raw samples | Chrome | Dawn | GPU activity |
+| --- | --- | --- | --- |
+| K=64 + h4 | [Chrome](evidence/reuse/restart-run-reuse-final-3-chrome.json) | [Dawn](evidence/reuse/restart-run-reuse-final-3-dawn.json) | [Log](evidence/reuse/restart-final-activity.json) |
+| K=64 repeat | [Chrome](evidence/reuse/restart-repeat-reuse-final-3-chrome.json) | [Dawn](evidence/reuse/restart-repeat-reuse-final-3-dawn.json) | [Log](evidence/reuse/restart-repeat-final-activity.json) |
+| K=32 + h8 | [Chrome](evidence/reuse/restart-run-reuse-alternate-3-chrome.json) | [Dawn](evidence/reuse/restart-run-reuse-alternate-3-dawn.json) | [Log](evidence/reuse/restart-alternate-activity.json) |
+| Heads | [Chrome](evidence/reuse/restart-run-reuse-heads-3-chrome.json) | [Dawn](evidence/reuse/restart-run-reuse-heads-3-dawn.json) | [Log](evidence/reuse/restart-heads-activity.json) |
+| Heads repeat | [Chrome](evidence/reuse/restart-repeat-reuse-heads-3-chrome.json) | [Dawn](evidence/reuse/restart-repeat-reuse-heads-3-dawn.json) | [Log](evidence/reuse/restart-repeat-heads-activity.json) |
+| Default | [Chrome](evidence/reuse/restart-run-reuse-production-3-chrome.json) | [Dawn](evidence/reuse/restart-run-reuse-production-3-dawn.json) | [Log](evidence/reuse/restart-production-activity.json) |
+| 0.5B | [Chrome](evidence/reuse/restart-run-reuse-final-0.5-chrome.json) | [Dawn](evidence/reuse/restart-run-reuse-final-0.5-dawn.json) | [Log](evidence/reuse/restart-final-activity.json) |
+| 1.5B | [Chrome](evidence/reuse/restart-run-reuse-final-1.5-chrome.json) | [Dawn](evidence/reuse/restart-run-reuse-final-1.5-dawn.json) | [Log](evidence/reuse/restart-final-activity.json) |
+
+All 432 restarts had one prior submission and matched all 17 IDs.
+Across the six monitored runs we sampled 222.81 seconds of runner
+GPU activity and 0.96 seconds of other activity. The first K=64 and
+heads-only runs had unusually long Dawn restarts for D (250.75 ms)
+and H4 (128.72 ms). We repeated both series. The corresponding maxima
+fell to 58.62 and 53.70 ms. These samples do not establish a cause.
+
+In the three factorial runs, B and D each lost all 24 Chrome restart
+pairs. On Dawn, B won three and D won one. The heads-only restart
+medians stayed within 1 ms of A on each backend in both runs. Stop
+times varied across runs, including for A. These results leave the
+decision to retain the current defaults unchanged.
 
 ### Unforced default confirmation
 
@@ -332,8 +409,9 @@ within-run control differences.
 
 The [regenerated comparison](benchmarks.md) and
 [three-size raw archive](evidence/compare/2026-12-24T15-18-32.829Z.json)
-measure `04f2d3b32294ad1a6089a06e96d9c3bd851e6ee1`. Only evidence and
-documentation follow that revision. The [previous archive](evidence/compare/2026-12-24T09-11-24.440Z.json)
+measure `04f2d3b32294ad1a6089a06e96d9c3bd851e6ee1`. Later changes
+cover the restart benchmark, evidence and documentation. The comparison
+and inference sources are unchanged. The [previous archive](evidence/compare/2026-12-24T09-11-24.440Z.json)
 is unchanged. On 3B at 225 → 17, Soku/WebLLM first-ID medians moved
 from 229.8/178.1 to 229.1/178.5 ms. At 42 → 17 Soku still returned
 the first ID earlier (52.4 versus 64.0 ms). This comparison cannot
