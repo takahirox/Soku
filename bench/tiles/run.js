@@ -64,7 +64,8 @@ for (const size of model === 'all' ? [...sizes].reverse() : [model]) {
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     const names = Object.keys(arms)
-    const rounds = products ? (mode === 'screen' ? names.length : 2 * names.length * Math.ceil(4 / names.length)) : mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
+    const rounds = products ? (mode === 'screen' ? names.length : 8) :
+      mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
       const order = [...names.slice(offset), ...names.slice(0, offset)]
