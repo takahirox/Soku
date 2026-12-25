@@ -38,6 +38,27 @@ function check(ok, message) {
   if (!ok) throw Error(message)
 }
 
+// Untimed companion pipelines count actual entries into the arithmetic
+// block at one representative channel vector. Index by row and K block,
+// so a missing panel cannot cancel a duplicate on a different partition.
+function counted(gpu, visits) {
+  return { kernel(label, code, bindings, groups) {
+    if (label === 'gate.reduce') return gpu.kernel(label, code, bindings, groups)
+    let matches = 0
+    const instrumented = code.replace(/let v(\d+) = vec4f\(inputs/g, (expression, i) => {
+      matches++
+      return `if (group.x == 0u && channel == 0u && k == 0u) {
+        atomicAdd(&visits[(token + lane / 8u + ${8 * i}u) * 64u + b], 1u);
+      }
+      ${expression}`
+    })
+    check([1, 2, 4].includes(matches), 'Unexpected gate arithmetic')
+    return gpu.kernel('coverage', instrumented + `
+@group(0) @binding(${bindings.length}) var<storage, read_write> visits: array<atomic<u32>>;`,
+      [...bindings, visits], groups)
+  } }
+}
+
 export async function screenGate({ model, projections, info }, ids) {
   const { gpu } = model
   const { device } = gpu
@@ -51,6 +72,10 @@ export async function screenGate({ model, projections, info }, ids) {
   const read = gpu.staging(output.size)
   const scratch = gpu.buffer('screen partials', 64 * 4 * m * 8)
   const step = gpu.buffer('rows', 8, null, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
+  const visits = gpu.buffer('coverage', 64 * 64 * 4, null,
+    GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
+  const counts = gpu.staging(visits.size)
+  const probe = counted(gpu, visits)
   const repeats = 16, samples = []
   const entries = [null, { fma: true }, ...[2, 4].flatMap(parts => [{ parts }, { parts, fma: true }]),
     ...['mask', 'prefix'].flatMap(tail => [{ tail }, { tail, fma: true }])]
@@ -67,14 +92,25 @@ export async function screenGate({ model, projections, info }, ids) {
     const schedule = [], results = [], runs = []
     for (const entry of entries) {
       const plan = entry && gateResources(entry, shape, n, m, 64, device.limits)
-      if (entry) {
-        check(plan, 'Unsupported gate plan')
-        runs.push(gateKernel(gpu, split, n, m, shape, plan, bindings, scratch, step))
-      } else {
-        const run = gpu.kernel('control', split.combined(n, 'swiglu', shape, true, 0, batchPlan.precision), bindings, m / 32)
-        runs.push(pass => run(pass, Math.ceil(rows / 32)))
+      check(!entry || plan, 'Unsupported gate plan')
+      function build(backend) {
+        if (plan) return gateKernel(backend, split, n, m, shape, plan, bindings, scratch, step)
+        const run = backend.kernel('control', split.combined(n, 'swiglu', shape, true, 0, batchPlan.precision), bindings, m / 32)
+        return pass => run(pass, Math.ceil(rows / 32))
       }
-      results.push({ plan, ...gateWork(rows, n, m, plan), times: [] })
+      const work = gateWork(rows, n, m, plan)
+      const verify = build(probe)
+      const encoder = device.createCommandEncoder()
+      encoder.clearBuffer(visits)
+      const pass = encoder.beginComputePass()
+      verify(pass, rows)
+      pass.end()
+      gpu.copyReadback(encoder, visits, counts)
+      gpu.submit(encoder)
+      const actual = await gpu.read(counts, Uint32Array)
+      check(actual.every((v, i) => v === Number(i < work.computed * 64)), 'Incorrect row or K coverage')
+      runs.push(build(gpu))
+      results.push({ plan, ...work, observedPanelVisits: actual.reduce((a, b) => a + b), times: [] })
     }
     let control
     for (let round = -1; round < entries.length; round++) {
