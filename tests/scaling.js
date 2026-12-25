@@ -183,7 +183,7 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = variant === '3b' ? (down && prefillPlan.arm === 'D' || gate && prefillPlan.arm === 'A') :
+        const production = variant === '3b' ? (gate && prefillPlan.arm === 'D') :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const candidate = await open(production ? undefined : prefillPlan)
@@ -355,6 +355,22 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           recoveries.push({ productionDelta, batchPlan: gpu.batchPlan, ropeFallback: gpu.ropeFallback })
         } finally { retry.gpu.close() }
       }
+      if (gate) {
+        const unforced = await open()
+        try {
+          const { gpu } = unforced
+          const kernel = gpu.kernel.bind(gpu)
+          gpu.kernel = (...args) => {
+            if (args[0] === 'gate.tail') throw Error('Injected tail failure')
+            return kernel(...args)
+          }
+          const prediction = await unforced.prefill(promptIds)
+          check(gpu.batchFallback?.includes('Injected tail') && gpu.bytes === baselineBytes &&
+            compare(prediction, priorLogits[0]) === 0 &&
+            JSON.stringify(gpu.batchPlan) === JSON.stringify(trials[0].effective), 'Unforced gate rollback')
+          recoveries.push({ batchPlan: gpu.batchPlan, batchFallback: gpu.batchFallback, recoveredBytes: gpu.bytes })
+        } finally { unforced.gpu.close() }
+      }
       // Exercise separate-projection failure independently of lookup recovery.
       const retry = await open(down && variant === '3b' ? undefined : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
         precision && !products && variant === '3b' ? plans.find(p => p.arm === 'B') :
@@ -364,7 +380,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         const original = retry.gpu.kernel.bind(retry.gpu)
         let inject = true
         retry.gpu.kernel = (...args) => {
-          if (inject && args[0] === (gate ? 'gate.reduce' : down ? 'down.reduce' : attention ? 'attention' : 'gather.q4_0')) {
+          // Both the selected gate and its rollback use split down.
+          if ((inject || down) && args[0] === (gate ? 'gate.reduce' : down ? 'down.reduce' : attention ? 'attention' : 'gather.q4_0')) {
             inject = false
             throw Error('Injected candidate failure')
           }

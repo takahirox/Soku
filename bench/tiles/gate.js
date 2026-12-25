@@ -12,10 +12,10 @@ export function gateArms(size, mode) {
   if (mode === 'production' || size !== '3') return { A: base, P: null }
   const arm = gate => ({ ...base, gate })
   const B = arm({ fma: true })
-  if (mode === 'split') return { A: null, B, S: arm({ parts: 2 }), F: arm({ parts: 2, fma: true }),
+  if (mode === 'split') return { A: base, B, S: arm({ parts: 2 }), F: arm({ parts: 2, fma: true }),
     Q: arm({ parts: 4 }), R: arm({ parts: 4, fma: true }) }
   const tail = 'adaptive'
-  return { A: null, B, C: arm({ tail }), D: arm({ tail, fma: true }) }
+  return { A: base, B, C: arm({ tail }), D: arm({ tail, fma: true }) }
 }
 
 export function gateWork(rows, n, m, plan) {

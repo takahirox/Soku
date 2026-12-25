@@ -84,10 +84,9 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
     const arms = gate ? gateArms(size, mode) : down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
-    // Keep prior studies on the pre-#49 graph. Only the production
-    // comparison in this study should use the new unforced 3B path.
-    if (size === '3' && !down && !gate)
-      for (const key in arms) arms[key] ??= baseline
+    // Freeze earlier studies on their respective 3B graphs.
+    if (size === '3' && !gate)
+      for (const key in arms) arms[key] ??= down ? gateBase(size) : baseline
     const names = Object.keys(arms)
     const rounds = mode === 'heads' || mode === 'split' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
       mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
@@ -97,7 +96,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
     const screen = (projections || products || reuse || down || gate) && mode === 'screen'
-    const expected = gate ? gateBase(size) : down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
+    const expected = gate ? (size === '3' ? gateArms(size, 'final').D : gateBase(size)) : down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
       down || reuse || products || mode === 'production' ? baseline : undefined
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.

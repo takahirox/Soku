@@ -157,7 +157,7 @@ function stats(values) {
 
 export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate }) {
   if (gate && screen) {
-    const current = await open(api, read, variant)
+    const current = await open(api, read, variant, arms.A)
     try { return await screenGate(current, fixtures.long.promptIds) }
     finally { current.model.gpu.close() }
   }
