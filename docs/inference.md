@@ -99,6 +99,16 @@ Eight lanes now read a 64-channel slice with one packed word per lane.
 The Q8 and Q6_K heads and F16/F32 tensors retain their GGUF bytes. Downloads,
 verification, manual inputs and browser cache entries still use GGUF.
 
+## Batched 3B gate and up
+
+The [gate study](gate.md) selected unsplit FP32 FMA with direct FP16
+SwiGLU storage. Complete tiles cover 32 rows. A remainder of 1–16
+uses a guarded 8 or 16 row shader, with a constant row offset of
+0 or 32. Larger remainders keep the full arithmetic tile and guard
+loads and stores. Guarded dispatches share the slab length uniform.
+Failed setup retries the original fused dot pair with the selected
+down kernel before considering further fallbacks.
+
 ## Batched 3B FFN down
 
 The [down study](down.md) selected eight independent groups along K

@@ -1,3 +1,4 @@
+import { gateWork, screenGate } from './gate.js'
 import { screenDown } from './down.js'
 import { gpuPrefill, screenPacking } from './reuse.js'
 import { screenArithmetic } from './arithmetic.js'
@@ -35,6 +36,7 @@ async function open(api, read, variant, plan) {
     const run = kernel(label, code, bindings, groups)
     if (label === 'matmul.q4_0' && bindings[1].label.endsWith('.ffn_down.weight'))
       projections.lastDown = { bindings }
+    if (label === 'batch.swiglu') projections.lastGate = { bindings }
     if (label === 'attention') projections.attention = { run, bindings, groups }
     if (label.startsWith('rope')) rotations[label] ??= { run, bindings }
     if (label === 'matmul.q4_0' && bindings[1].label.startsWith('blk.0.'))
@@ -153,7 +155,12 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate }) {
+  if (gate && screen) {
+    const current = await open(api, read, variant, arms.A)
+    try { return await screenGate(current, fixtures.long.promptIds) }
+    finally { current.model.gpu.close() }
+  }
   if (down && screen) {
     const current = await open(api, read, variant, expected)
     try {
@@ -163,7 +170,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     }
     finally { current.model.gpu.close() }
   }
-  const replay = reuse || down
+  const replay = reuse || down || gate
   if (screen && (products || reuse)) {
     const bytes = await read()
     const current = await open(api, () => bytes, variant, expected)
@@ -210,7 +217,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     const totalMs = performance.now() - start
     const { ids, dispatches, batchPlan, batchFallback, prefillFallback, prefillMs, ttftMs,
       prefillSubmissions, prefillDispatches, submissions, gpuBufferBytes } = result
-    const decodeMs = (budget - 1) * 1000 / result.decodeTokensPerSecond
+    const decodeMs = budget === 1 ? 0 : (budget - 1) * 1000 / result.decodeTokensPerSecond
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
     const plan = arms[arm] ?? expected
@@ -241,7 +248,20 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
     }
     const blocks = prefillSubmissions * model.info.config.layers
-    if (down) {
+    let gateSlabs, fullGates = blocks
+    if (gate && variant === '3b') {
+      const { layers, width, hidden } = model.info.config
+      gateSlabs = Array.from({ length: prefillSubmissions }, (_, i) =>
+        gateWork(Math.min(64, promptIds.length - i * 64), width, hidden, batchPlan.gate))
+      const tiles = gateSlabs.flatMap(s => s.tiles)
+      const guarded = plan.gate ? tiles.filter(t => t.guarded).length : 0
+      if (plan.gate) fullGates = (tiles.length - guarded) * layers
+      check(Boolean(plan.gate) === Boolean(batchPlan.gate) &&
+        Object.entries(plan.gate ?? {}).every(([k, v]) => batchPlan.gate[k] === v) &&
+        (dispatches['gate.tail'] ?? 0) === guarded * layers &&
+        (dispatches['gate.reduce'] ?? 0) === (plan.gate?.parts > 1 ? blocks : 0), 'Wrong gate path')
+    }
+    if (down || gate) {
       check(model.info.weightLayout === 'split' && !model.gpu.upload.packing &&
         Boolean(batchPlan.down) === Boolean(plan.down) &&
         Object.entries(plan.down ?? {}).every(([key, value]) => batchPlan.down[key] === value) &&
@@ -250,9 +270,9 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     if (combined || attention || rope) {
       check(batchPlan.qkv === plan.qkv && batchPlan.ffn === plan.ffn &&
         (dispatches['batch.qkv'] ?? 0) === (plan.qkv ? blocks : 0) &&
-        (dispatches['batch.' + plan.ffn] ?? 0) === (plan.ffn ? blocks : 0) &&
+        (dispatches['batch.' + plan.ffn] ?? 0) === (plan.ffn ? fullGates : 0) &&
         (dispatches.swiglu ?? 0) === (plan.ffn === 'swiglu' ? 0 : blocks) &&
-        dispatches['ffn.swiglu'] === (budget - 1) * model.info.config.layers, 'Unexpected fusion path')
+        (dispatches['ffn.swiglu'] ?? 0) === (budget - 1) * model.info.config.layers, 'Unexpected fusion path')
     }
     check(!batchFallback && !prefillFallback && batchPlan &&
       (!plan || (batchPlan.tile === plan.tile && batchPlan.chunk === plan.capacity)) &&
@@ -262,7 +282,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     const events = mixed && { text, streamed, idMs, textMs, throughFirstId, readsThroughFirstId,
       promptIds: result.promptIds, reads: model.gpu.trace.maps.length, reason: result.reason,
       nativeDecode: result.decodeTokensPerSecond, greedyDispatches: dispatches['greedy.final'], prefill: result.prefill }
-    records.push({ arm, workload, round, restart, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
+    records.push({ arm, gateSlabs, workload, round, restart, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
       decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches: { ...dispatches }, gpuBufferBytes,
       workgroupBytes: batchPlan.shapes ? Object.fromEntries(Object.entries(batchPlan.shapes)
         .map(([key, shape]) => [key, key === 'ffn_gate' && batchPlan.ffn ?

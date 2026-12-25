@@ -67,7 +67,7 @@ for (const path of process.argv.slice(2)) {
       const gpu = configs[name].gpuPrefill[key]
       console.log(key, name, 'TTFT min/median/max wins', ...[saved.min, saved.median, saved.max].map(v => v.toFixed(2)), wins,
         'GPU ms', gpu?.every(Boolean) ? median(gpu.map(r => r.ms)).toFixed(2) : 'n/a',
-        'decode ID/s', median(rows.map(r => r.nativeDecode)).toFixed(2),
+        'decode ID/s', fixture.budget > 1 ? median(rows.map(r => r.nativeDecode)).toFixed(2) : 'n/a',
         'total ms', median(rows.map(r => r.totalMs)).toFixed(2))
     }
     const { A, B, C, D } = series

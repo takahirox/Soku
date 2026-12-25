@@ -122,6 +122,7 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
     ...tuned(config.width), qkv: true, ffn: 'swiglu',
     ...(variant === '3b' && {
       attention: 'combined', precision: { norm: true, gate: true },
+      gate: { fma: true, tail: 'adaptive' },
       down: { shape: geometry(16, 32, 64), parts: 8, fma: true },
     }),
   }
