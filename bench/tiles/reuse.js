@@ -54,14 +54,14 @@ export async function gpuPrefill(model, ids) {
 
 // Replay layer zero on resident activations from a real prompt. Replace
 // only weight bindings and use fresh outputs to avoid corrupting inputs.
-export async function screenPacking({ model: { gpu }, projections, info }, bytes) {
+export async function screenPacking({ model: { gpu }, projections, info }, bytes, arithmetic = false) {
   const { device, batchPlan } = gpu
   const { width, hidden, kv } = info.config
   const { shapes, precision } = batchPlan
   check(device.features.has('timestamp-query') && info.weightLayout === 'split' &&
     batchPlan.half && batchPlan.qkv && batchPlan.ffn === 'swiglu' && precision.norm && precision.gate &&
     !precision.products && batchPlan.attention === 'combined' && !gpu.batchFallback, 'Expected 3B production plan')
-  const { tensors } = parseGGUF(bytes)
+  const tensors = arithmetic ? undefined : parseGGUF(bytes).tensors
   const querySet = device.createQuerySet({ type: 'timestamp', count: 2 })
   const resolve = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
   const stage = gpu.staging(16)
@@ -74,12 +74,13 @@ export async function screenPacking({ model: { gpu }, projections, info }, bytes
     ['ffn_down', shapes.ffn_down, width, [1]],
     ['attention', null, width, []],
   ]) {
+    if (arithmetic && ['ffn_down', 'attention'].includes(label)) continue
     const attention = label === 'attention'
     const rows = attention ? 33 : 32
     const n = label === 'ffn_down' ? hidden : width
     const x = attention ? info.config.heads : channels / shape.channels
     const y = attention ? rows : rows / shape.rows
-    const layouts = attention ? Object.fromEntries(['combined', ...Object.keys(headTiles)]
+    const layouts = arithmetic ? { dot: split, fma: split } : attention ? Object.fromEntries(['combined', ...Object.keys(headTiles)]
       .map(key => [key, attentionPlan(key, info.config, device.limits)])) :
       { split, gguf, tile32: tiledQ4(n, 1), tile64: tiledQ4(n, 2) }
     const names = Object.keys(layouts)
@@ -93,7 +94,7 @@ export async function screenPacking({ model: { gpu }, projections, info }, bytes
     const allocated = [...outputs]
     for (const [name, layout] of Object.entries(layouts)) {
       const args = [...bindings]
-      for (const i of slots) {
+      if (!arithmetic) for (const i of slots) {
         const { data } = tensors.get(bindings[i].label)
         args[i] = gpu.buffer(name, data.length, layout.pack ? layout.pack(data) : data)
         allocated.push(args[i])
@@ -104,16 +105,16 @@ export async function screenPacking({ model: { gpu }, projections, info }, bytes
         results[name] = { times: [], groupsX, groupsY, bytes: layout.bytes, lanes: layout.lanes }
         continue
       }
-      const code = slots.length === 1 ? layout.panel(n, 'add', shape, true, label === 'ffn_down') :
-        layout.combined(n, label.slice(6), shape, true, kv, precision)
+      const code = slots.length === 1 ? layout.panel(n, 'add', shape, true, label === 'ffn_down', false, { fma: name === 'fma' }) :
+        layout.combined(n, label.slice(6), shape, true, kv, precision, name === 'fma')
       runs[name] = gpu.kernel(label, code, args, x)
       results[name] = { times: [] }
     }
     const reference = []
-    for (let round = -1; round < 2 * names.length; round++) {
+    for (let round = -1; round < (arithmetic ? 8 : 2 * names.length); round++) {
       const offset = Math.max(0, round) % names.length
       const order = [...names.slice(offset), ...names.slice(0, offset)]
-      if (round >= names.length) order.reverse()
+      if (Math.floor(round / names.length) % 2 === 1) order.reverse()
       if (round >= 0) schedule.push(order)
       for (const name of order) {
         const encoder = device.createCommandEncoder()
@@ -142,7 +143,11 @@ export async function screenPacking({ model: { gpu }, projections, info }, bytes
           const values = await gpu.read(read, label === 'batch.swiglu' ? Float16Array : Float32Array)
           read.destroy()
           reference[i] ??= values
-          check(values.some(v => v !== 0) && values.every((v, j) => Number.isFinite(v) && v === reference[i][j]),
+          let max = 0
+          for (let j = 0; j < values.length; j++)
+            max = Math.max(max, Math.abs(values[j] - reference[i][j]) / (1 + Math.abs(reference[i][j])))
+          if (arithmetic) (results[name].maxScaledErrors ??= []).push(max)
+          check(values.some(v => v !== 0) && (arithmetic ? max < 0.002 : max === 0),
             'Invalid or mismatched output ' + label + '/' + name)
         }
       }

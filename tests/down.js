@@ -1,3 +1,4 @@
+import { verify as combined } from './combined.js'
 import { screens } from '../bench/tiles/down.js'
 import { connect } from '../src/gpu.js'
 import { downKernel, downResources } from '../src/down.js'
@@ -94,6 +95,6 @@ export async function verify(api) {
     check(gpu.info.fallback === false && gpu.info.shaderF16, 'Hardware shader-f16 required')
     await exercise(gpu, records, 11008, 2048, true)
     await exercise(gpu, records, 17 * 128, 128, false)
-    return { adapter: gpu.info, records }
+    return { adapter: gpu.info, records, fused: (await combined(api, 'fma')).records }
   } finally { gpu.close() }
 }

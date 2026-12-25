@@ -156,7 +156,11 @@ function stats(values) {
 export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down }) {
   if (down && screen) {
     const current = await open(api, read, variant)
-    try { return await screenDown(current, fixtures.long.promptIds) }
+    try {
+      const result = await screenDown(current, fixtures.long.promptIds)
+      result.other = (await screenPacking(current, undefined, true)).samples
+      return result
+    }
     finally { current.model.gpu.close() }
   }
   const replay = reuse || down
