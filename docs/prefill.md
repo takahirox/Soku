@@ -1,5 +1,10 @@
 # Q4 prompt prefill on WebGPU
 
+For 3B, [register-blocked FP32 FMA and split-K](down.md) now
+accelerate the batched FFN down projection. Every 64-ID slab uses the
+same 16 × 32 output tile and eight K partitions, including short final
+slabs. The following studies describe the earlier defaults and controls.
+
 The [3B reuse study](reuse.md) compares packed Q4 weights and cross-head
 KV reuse independently and together on the fused graph.
 

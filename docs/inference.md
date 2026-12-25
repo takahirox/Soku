@@ -99,6 +99,23 @@ Eight lanes now read a 64-channel slice with one packed word per lane.
 The Q8 and Q6_K heads and F16/F32 tensors retain their GGUF bytes. Downloads,
 verification, manual inputs and browser cache entries still use GGUF.
 
+## Batched 3B FFN down
+
+The [down study](down.md) selected eight independent groups along K
+for each 16-row, 32-channel output tile. The panel kernel widens staged
+half operands, transposes four channel vectors in registers and uses
+FP32 vector FMA. One 4 MiB FP32 scratch buffer serves every layer and
+slab. A second dispatch combines all partials in order and adds the
+residual once. This adds one dispatch per layer per slab within the
+existing submission. Cancellation still checks between slabs.
+
+The wider schedule requires shader-f16, compatible geometry, enough
+workgroup storage and a bindable scratch buffer. It adds no adapter
+identity check. Unsupported schedules and transactional setup failures
+retry the previous narrow fused graph before further fallback. The
+other projections, checkpoint layouts, smaller defaults, serial FFN
+and KV precision are unchanged.
+
 ## Single-token FFN
 
 For either Q4 layout, the shared graph uses one `ffn.swiglu` dispatch

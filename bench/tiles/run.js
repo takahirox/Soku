@@ -1,3 +1,4 @@
+import { downArms } from './down.js'
 import { reuseArms } from './reuse.js'
 import { productArms, precisionArms, selectedPlan } from './precision.js'
 import { attentionArms } from '../attention/plans.js'
@@ -13,19 +14,20 @@ import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { combinations } from './combined.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, 'restart-only': restartOnly } } = parseArgs({ options: {
+const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, down, 'restart-only': restartOnly } } = parseArgs({ options: {
   'restart-only': { type: 'boolean' },
-  reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
+  down: { type: 'boolean' }, reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
 const precision = stores || products
-if (restartOnly) assert.ok(reuse && mode !== 'screen', 'Restart trials require a reuse generation mode')
+if (restartOnly) assert.ok((reuse || down) && mode !== 'screen', 'Restart trials require a reuse or down generation mode')
 assert.ok((['screen', 'final', 'production'].includes(mode) || (stores && mode === 'stores') || (reuse && ['alternate', 'heads'].includes(mode))) && /^[-a-z0-9]+$/.test(tag))
-assert.ok([projections, combined, rope, stores, products, attention, reuse].filter(Boolean).length <= 1)
-const mixed = rope || precision || projections || combined || attention || reuse
+assert.ok([projections, combined, rope, stores, products, attention, reuse, down].filter(Boolean).length <= 1)
+const mixed = rope || precision || projections || combined || attention || reuse || down
 const A = { tile: 4, capacity: 32 }
 const sets = {}
-if (reuse) sets['reuse-' + mode] = null
+if (down) sets['down-' + mode] = null
+else if (reuse) sets['reuse-' + mode] = null
 else if (rope) sets['rope-' + mode] = null
 else if (products) sets['products-' + mode] = null
 else if (precision) sets['precision-' + mode] = null
@@ -54,8 +56,8 @@ const system = {
   node: process.version, webgpu: JSON.parse(await readFile('node_modules/webgpu/package.json')).version,
 }
 await mkdir('artifacts', { recursive: true })
-const selection = model ?? (reuse && ['screen', 'heads', 'alternate'].includes(mode) ? '3' : 'all')
-if (reuse && mode === 'screen') assert.equal(selection, '3')
+const selection = model ?? ((reuse || down) && ['screen', 'heads', 'alternate'].includes(mode) ? '3' : 'all')
+if ((reuse || down) && mode === 'screen') assert.equal(selection, '3')
 for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   const variant = variantFor(size)
   const file = 'models/' + filename(variant)
@@ -66,9 +68,13 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
     const baseline = selectedPlan(size)
-    const arms = reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
+    const arms = down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
+    // Keep prior studies on the pre-#49 graph. Only the production
+    // comparison in this study should use the new unforced 3B path.
+    if (size === '3' && !down)
+      for (const key in arms) arms[key] ??= baseline
     const names = Object.keys(arms)
     const rounds = mode === 'heads' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
       mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
@@ -77,13 +83,14 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
       const order = [...names.slice(offset), ...names.slice(0, offset)]
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
-    const screen = (projections || products || reuse) && mode === 'screen'
-    const expected = reuse || products || mode === 'production' ? baseline : undefined
+    const screen = (projections || products || reuse || down) && mode === 'screen'
+    const expected = down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
+      down || reuse || products || mode === 'production' ? baseline : undefined
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.
-    const stopSchedule = reuse || precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
+    const stopSchedule = down || reuse || precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
       Array.from({ length: 24 }, (_, i) => i % 2 ? names.toReversed() : names) : undefined
-    const options = { reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse, precision: precision || reuse, attention, screen, expected }
+    const options = { down, reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse || down, precision: precision || reuse || down, attention, screen, expected }
     // Keep first use, warmups and the balanced stop schedule. Skip ordinary trials and timestamp replays.
     if (restartOnly) options.schedule = []
     async function save(runtime, data) {

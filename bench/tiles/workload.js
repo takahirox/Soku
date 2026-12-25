@@ -1,3 +1,4 @@
+import { screenDown } from './down.js'
 import { gpuPrefill, screenPacking } from './reuse.js'
 import { screenArithmetic } from './arithmetic.js'
 import { load, generate } from '../../src/model.js'
@@ -32,6 +33,8 @@ async function open(api, read, variant, plan) {
   const kernel = gpu.kernel.bind(gpu)
   gpu.kernel = (label, code, bindings, groups) => {
     const run = kernel(label, code, bindings, groups)
+    if (label === 'matmul.q4_0' && bindings[1].label.endsWith('.ffn_down.weight'))
+      projections.lastDown = { bindings }
     if (label === 'attention') projections.attention = { run, bindings, groups }
     if (label.startsWith('rope')) rotations[label] ??= { run, bindings }
     if (label === 'matmul.q4_0' && bindings[1].label.startsWith('blk.0.'))
@@ -150,10 +153,20 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down }) {
+  if (down && screen) {
+    const current = await open(api, read, variant, expected)
+    try {
+      const result = await screenDown(current, fixtures.long.promptIds)
+      result.other = (await screenPacking(current, undefined, true)).samples
+      return result
+    }
+    finally { current.model.gpu.close() }
+  }
+  const replay = reuse || down
   if (screen && (products || reuse)) {
     const bytes = await read()
-    const current = await open(api, () => bytes, variant)
+    const current = await open(api, () => bytes, variant, expected)
     try {
       await current.model.prefill(fixtures.long.promptIds)
       if (reuse) return await screenPacking(current, bytes)
@@ -228,6 +241,12 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
     }
     const blocks = prefillSubmissions * model.info.config.layers
+    if (down) {
+      check(model.info.weightLayout === 'split' && !model.gpu.upload.packing &&
+        Boolean(batchPlan.down) === Boolean(plan.down) &&
+        Object.entries(plan.down ?? {}).every(([key, value]) => batchPlan.down[key] === value) &&
+        (dispatches['down.reduce'] ?? 0) === (plan.down?.parts > 1 ? blocks : 0), 'Unexpected down path')
+    }
     if (combined || attention || rope) {
       check(batchPlan.qkv === plan.qkv && batchPlan.ffn === plan.ffn &&
         (dispatches['batch.qkv'] ?? 0) === (plan.qkv ? blocks : 0) &&
@@ -269,10 +288,10 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       for (const arm of order) {
         const stopMs = await stop(models[arm].model, fixtures.near.prompt)
         // The first request after drain must precede even the timestamp replays.
-        if (reuse) await trial(arm, 'short', 'reset', { round, stopMs })
+        if (replay) await trial(arm, 'short', 'reset', { round, stopMs })
         stops[arm].push(stopMs)
       }
-    if (reuse) {
+    if (replay) {
       for (const arm of names) configs[arm].gpuPrefill = { long: [], near: [] }
       for (const order of schedule) for (const key of ['long', 'near']) for (const arm of order)
         configs[arm].gpuPrefill[key].push(await gpuPrefill(models[arm].model, fixtures[key].promptIds))
@@ -281,9 +300,9 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       const current = models[arm]
       const stopMs = stops[arm]
       if (!stopSchedule) for (let i = 0; i < 3; i++) stopMs.push(await stop(current.model, fixtures.near.prompt))
-      if (!reuse) await trial(arm, 'short', 'reset')
+      if (!replay) await trial(arm, 'short', 'reset')
       configs[arm].stop = { stopMs, ...stats(stopMs) }
-      if (!attention && !reuse) configs[arm].operators = await isolate(current, false, combined, rope)
+      if (!attention && !replay) configs[arm].operators = await isolate(current, false, combined, rope)
       if (!schedule.length) continue
       summary[arm] = {}
       for (const workload in fixtures) {

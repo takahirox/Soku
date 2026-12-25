@@ -29,7 +29,7 @@ function dot(data, x, n, row, col, half, products, error) {
   return sum
 }
 
-async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = false, depth) {
+async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = false, depth, fma = false) {
   const { device } = gpu
   const rows = 35
   const { shapes } = tuned(n, half)
@@ -154,14 +154,14 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
       args[args.indexOf(output.out)] = fresh
       output.out = fresh
     }
-    const kernel = gpu.kernel(mode, layout.combined(n, mode, shape, half, kv, half ? { ...precision, gate: false } : {}), [packed || input, ...args], m / shape.channels)
+    const kernel = gpu.kernel(mode, layout.combined(n, mode, shape, half, kv, half ? { ...precision, gate: false } : {}, fma), [packed || input, ...args], m / shape.channels)
     await compare(mode, outputs, pass => kernel(pass, Math.ceil(rows / shape.rows)))
   }
   await combined('qkv', [q, k, v], [q.w, q.out, k.w, v.w, k.out, v.out, q.b, k.b, v.b], shapes.attn_q, n + 2 * kv)
   await combined('joint', [g, u], [g.w, g.out, u.w, u.out], shapes.ffn_gate, hidden)
   await combined('swiglu', [g], [g.w, g.out, u.w], shapes.ffn_gate, hidden)
   let extremes
-  if (half) {
+  if (half && !fma) {
     const shape = shapes.ffn_gate
     const gate = buffer(64 * hidden * 2)
     const direct = await evaluate(layout.combined(n, 'swiglu', shape, true, kv, precision),
@@ -214,6 +214,11 @@ export async function verify(api, arithmetic = false) {
   try {
     const records = []
     if (gpu.info.fallback !== false) throw Error('Hardware GPU required')
+    if (arithmetic === 'fma') {
+      for (const layout of [gguf, split])
+        records.push(await exercise(gpu, models['3b'], layout, true, false, undefined, true))
+      return { adapter: gpu.info, records }
+    }
     if (arithmetic === 'reuse') {
       const config = models['3b']
       for (const depth of [1, 2]) for (const half of [false, true])
