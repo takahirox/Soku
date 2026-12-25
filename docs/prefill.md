@@ -1,5 +1,10 @@
 # Q4 prompt prefill on WebGPU
 
+The [3B gate and tail study](gate.md) selected unsplit FP32 FMA with
+8 or 16 row tiles for short remainders. At 225 IDs the pair computes
+225 rows across four submissions, saving 31 rows of arithmetic while
+preserving the 64-ID cancellation boundary.
+
 For 3B, [register-blocked FP32 FMA and split-K](down.md) now
 accelerate the batched FFN down projection. Every 64-ID slab uses the
 same 16 × 32 output tile and eight K partitions, including short final
