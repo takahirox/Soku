@@ -24,3 +24,11 @@ export function source(variant) {
   const size = sizeOf(variant)
   return `https://huggingface.co/Qwen/Qwen2.5-${size}B-Instruct-GGUF/resolve/${revisions[size]}/${filename(variant)}`
 }
+
+const q4Bytes = { q4_0: 428730208, '1.5b': 1066227232, '3b': 1997879712 }
+export const checkpoints = Object.fromEntries(sizes.map(size => {
+  const variant = variantFor(size)
+  return [variant, {
+    size, variant, bytes: q4Bytes[variant], sha256: hashes[variant], url: source(variant),
+  }]
+}))

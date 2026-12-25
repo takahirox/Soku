@@ -76,6 +76,7 @@ await withBrowser(['A', 'B', 'AB'], async (page, origin, version, errors) => {
   async function begin(arm, mode) {
     await page.goto(origin + '/' + arm)
     await page.waitForSelector('#load:enabled')
+    await page.selectOption('#model', 'q4_0')
     await page.click('#clear')
     await page.waitForSelector('#load:enabled')
     assert.deepEqual(await entries(), [])
@@ -161,6 +162,7 @@ await withBrowser(['A', 'B', 'AB'], async (page, origin, version, errors) => {
   await page.waitForSelector('#load:enabled')
   assert.ok(!(await entries()).includes(name))
   assert.ok(await page.isDisabled('#run'))
+  await page.selectOption('#model', 'q4_0')
   await page.evaluate(instrument, 'retry')
   await page.click('#load')
   await finished(true)

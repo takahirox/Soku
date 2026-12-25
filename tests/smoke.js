@@ -3,10 +3,10 @@ import { once } from 'node:events'
 import { readdir } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { serve } from '../scripts/serve.js'
-import { modelURL } from '../web/checkpoint.js'
+import { checkpoints } from '../src/artifacts.js'
 
 const assets = ['app.js', 'index.html', 'style.css']
-const download = modelURL.replace('/resolve/', '/blob/')
+const modelURL = checkpoints['3b'].url
 const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src https://huggingface.co https://us.aws.cdn.hf.co; base-uri 'none'; form-action 'none'"
 
 // Never write a signed CDN redirect URL to a test report.
@@ -51,11 +51,17 @@ export async function openDemo(browser, url, unsupported = false) {
   assert.equal(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), policy)
   assert.equal(document.headers()['content-security-policy'],
     new URL(url).pathname === '/' ? policy + "; frame-ancestors 'none'" : undefined)
-  for (const selector of ['#load', '#clear', '.file', '#file', '#prompt', '#run', '.model a'])
+  for (const selector of ['#load', '#clear', '.file', '#file', '#prompt', '#run', '#source'])
     assert.ok(await page.locator(selector).isVisible(), selector)
-  assert.match(await page.locator('#load').textContent(), /429 MB/)
+  const selector = page.getByRole('combobox', { name: 'Model download' })
+  assert.ok(await selector.isVisible())
+  assert.equal(await selector.inputValue(), '3b')
+  assert.deepEqual(await selector.locator('option').allTextContents(),
+    ['Qwen2.5-0.5B · 429 MB', 'Qwen2.5-1.5B · 1.07 GB', 'Qwen2.5-3B · 2.00 GB'])
+  assert.equal(await page.getByRole('link', { name: 'Browser benchmarks' }).getAttribute('href'),
+    'https://github.com/takahirox/Soku/blob/main/docs/benchmarks.md')
   assert.equal(await page.isEnabled('#load'), await page.isEnabled('#file'))
-  assert.equal(await page.locator('.model a').getAttribute('href'), download)
+  assert.equal(await page.locator('#source').getAttribute('href'), modelURL.replace('/resolve/', '/blob/'))
   assert.equal(await page.locator('#file').getAttribute('accept'), '.gguf')
   assert.ok(await page.locator('#run').isDisabled())
   if (unsupported) {
@@ -90,6 +96,7 @@ async function failures(browser, url) {
   await page.goto(url)
   await Promise.all([page.waitForRequest(modelURL), page.click('#load')])
   assert.ok(await page.isDisabled('#load') && await page.isDisabled('#file') && await page.isDisabled('#clear'))
+  assert.ok(await page.isDisabled('#model'))
   await page.dispatchEvent('#load', 'click')
   await page.click('#cancel')
   await page.waitForSelector('#load:enabled')
@@ -119,7 +126,14 @@ if (import.meta.main) {
   assert.ok(files.every(file => file.isFile()))
   for (const base of ['/', '/Soku/']) {
     await withDemo(base, async (browser, url) => {
-      const { page } = await openDemo(browser, url)
+      const { page, requests } = await openDemo(browser, url)
+      for (const { variant, size, url: source } of Object.values(checkpoints)) {
+        await page.selectOption('#model', variant)
+        assert.equal(await page.textContent('#clear'), `Clear cached ${size}B model`)
+        assert.equal(await page.getAttribute('#source', 'href'), source.replace('/resolve/', '/blob/'))
+        assert.ok(await page.isDisabled('#run'))
+      }
+      assert.equal(requests.length, 3)
       console.log('PASS', browser.version(), base, assets.join(' '), await page.locator('#status').textContent())
       if (base === '/Soku/') {
         await openDemo(browser, url, true)

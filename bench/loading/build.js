@@ -24,16 +24,16 @@ export async function bundle(arm, browser) {
             if (!arm.includes('A')) edit("'./checkpoint.js'", "'../bench/loading/serial.js'")
             break
           case 'download.js':
-            edit('fetch(modelURL,', "fetch('/model',")
+            edit('fetch(modelURL,', "fetch('/' + modelURL.split('/').pop(),")
             edit('progress(received)', "if (received === modelSize) performance.mark('lastByte'); progress(received)")
             break
           case 'serial.js':
           case 'checkpoint.js':
             if (arm.includes('B')) {
               edit('async function read()', 'async function read(failure)')
-              edit('return download(signal, progress)', `const stop = AbortSignal.any([signal, failure])
+              edit('return download(checkpoint, signal, progress)', `const stop = AbortSignal.any([signal, failure])
                 stop.throwIfAborted()
-                return download(stop, progress)`)
+                return download(checkpoint, stop, progress)`)
             }
             if (arm.includes('A')) {
               mark('const handle = await root.getFileHandle(staging, { create: true })', 'save')

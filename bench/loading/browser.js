@@ -3,8 +3,7 @@ import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
-import { filename } from '../../src/artifacts.js'
-import { modelSize } from '../../web/checkpoint.js'
+import { checkpoints, filename } from '../../src/artifacts.js'
 import { bundle } from './build.js'
 
 export const model = 'models/' + filename('q4_0')
@@ -17,9 +16,10 @@ export async function withBrowser(arms, run) {
   const css = await readFile('web/style.css')
   const server = createServer(({ url }, res) => {
     res.setHeader('Cache-Control', 'no-store')
-    if (url === '/model') {
-      res.writeHead(200, { 'Content-Length': modelSize, 'Content-Type': 'application/octet-stream' })
-      const stream = createReadStream(model, { highWaterMark: 1024 * 1024 })
+    const checkpoint = Object.values(checkpoints).find(c => '/' + filename(c.variant) === url)
+    if (checkpoint) {
+      res.writeHead(200, { 'Content-Length': checkpoint.bytes, 'Content-Type': 'application/octet-stream' })
+      const stream = createReadStream('models' + url, { highWaterMark: 1024 * 1024 })
       res.on('close', () => stream.destroy())
       stream.on('error', () => res.destroy()).pipe(res)
     } else if (scripts.has(url)) {

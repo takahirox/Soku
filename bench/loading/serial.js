@@ -1,13 +1,13 @@
 // Serial cache path from e8da824. Shares the real download and model loader.
-import { cacheName, download, modelSize, unavailable } from '../../web/download.js'
+import { download, unavailable } from '../../web/download.js'
 import { IntegrityError, load } from '../../src/model.js'
 
-export { modelSize }
+const name = checkpoint => `soku-${checkpoint.sha256}.gguf`
 
-export async function clearCache() {
+export async function clearCache(checkpoint) {
   const root = await navigator.storage.getDirectory()
   try {
-    await root.removeEntry(cacheName)
+    await root.removeEntry(name(checkpoint))
     return true
   } catch (error) {
     if (error.name === 'NotFoundError') return false
@@ -15,7 +15,8 @@ export async function clearCache() {
   }
 }
 
-export async function loadQ4(api, { signal, status, progress, notice }) {
+export async function loadQ4(api, checkpoint, { signal, status, progress, notice }) {
+  const cacheName = name(checkpoint)
   let root, cached = false
   async function read() {
     status('Checking model cache…')
@@ -25,7 +26,7 @@ export async function loadQ4(api, { signal, status, progress, notice }) {
       const file = await handle.getFile()
       cached = true
       status('Reading cached model…')
-      if (file.size !== modelSize) throw new IntegrityError('Incorrect cached model size.')
+      if (file.size !== checkpoint.bytes) throw new IntegrityError('Incorrect cached model size.')
       return new Uint8Array(await file.arrayBuffer())
     } catch (error) {
       if (error instanceof IntegrityError) throw error
@@ -35,7 +36,7 @@ export async function loadQ4(api, { signal, status, progress, notice }) {
         notice(unavailable)
       }
     }
-    return download(signal, progress)
+    return download(checkpoint, signal, progress)
   }
 
   async function onVerified(bytes) {
@@ -51,17 +52,17 @@ export async function loadQ4(api, { signal, status, progress, notice }) {
       notice('Model saved in this browser. The browser may evict it.')
     } catch {
       // Creating a new handle can leave an empty file if the write failed.
-      await clearCache().catch(() => {})
+      await clearCache(checkpoint).catch(() => {})
       notice(unavailable)
     }
   }
 
   try {
-    return await load(api, read, status, { expectedVariant: 'q4_0', onVerified })
+    return await load(api, read, status, { expectedVariant: checkpoint.variant, onVerified })
   } catch (error) {
     if (cached && error instanceof IntegrityError) {
       try {
-        await clearCache()
+        await clearCache(checkpoint)
         notice('Invalid cached model removed. Click Load model to download again.')
       } catch {
         notice('Could not remove the damaged cache. Clear site data or choose a local file.')

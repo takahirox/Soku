@@ -1,10 +1,10 @@
-import { cacheName, download, modelSize, unavailable } from './download.js'
+import { download, unavailable } from './download.js'
 import { IntegrityError, load } from '../src/model.js'
 
-export { modelSize }
-export { modelURL } from './download.js'
-
-const staging = cacheName + '.part'
+function names({ sha256 }) {
+  const cacheName = `soku-${sha256}.gguf`
+  return { cacheName, staging: cacheName + '.part' }
+}
 
 async function remove(root, name) {
   try {
@@ -16,7 +16,8 @@ async function remove(root, name) {
   }
 }
 
-export function clearCache() {
+export function clearCache(checkpoint) {
+  const { cacheName, staging } = names(checkpoint)
   return navigator.locks.request(cacheName, async () => {
     const root = await navigator.storage.getDirectory()
     await remove(root, staging)
@@ -24,7 +25,8 @@ export function clearCache() {
   })
 }
 
-async function persist(root, bytes, signal, notice) {
+async function persist(root, checkpoint, bytes, signal, notice) {
+  const { cacheName, staging } = names(checkpoint)
   let writer
   try {
     const handle = await root.getFileHandle(staging, { create: true })
@@ -37,7 +39,7 @@ async function persist(root, bytes, signal, notice) {
     }
     await writer.close()
     writer = null
-    if ((await handle.getFile()).size !== modelSize) throw Error('Incomplete write')
+    if ((await handle.getFile()).size !== checkpoint.bytes) throw Error('Incomplete write')
     signal.throwIfAborted()
     await handle.move(cacheName)
   } catch {
@@ -51,7 +53,8 @@ async function persist(root, bytes, signal, notice) {
 
 // Keep the origin lock through commit even when the caller already has a
 // model. A new document can discard an interrupted tab's unpublished file.
-export function loadQ4(api, { signal, status, progress, notice }) {
+export function loadQ4(api, checkpoint, { signal, status, progress, notice }) {
+  const { cacheName, staging } = names(checkpoint)
   status('Checking model cache…')
   const ready = Promise.withResolvers()
   const hidden = new AbortController()
@@ -67,21 +70,22 @@ export function loadQ4(api, { signal, status, progress, notice }) {
         root = await navigator.storage.getDirectory()
         await remove(root, staging)
         const handle = await root.getFileHandle(cacheName)
-        const file = await handle.getFile()
         cached = true
+        const file = await handle.getFile()
         status('Reading cached model…')
-        if (file.size !== modelSize) throw new IntegrityError('Incorrect cached model size.')
-        return new Uint8Array(await file.arrayBuffer())
+        if (file.size !== checkpoint.bytes) throw new IntegrityError('Incorrect cached model size.')
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        signal.throwIfAborted()
+        return bytes
       } catch (error) {
-        if (error instanceof IntegrityError) throw error
-        cached = false
+        if (cached) throw error
         if (!root || error.name !== 'NotFoundError') {
           root = null
           notice(unavailable)
         }
       }
       signal.throwIfAborted()
-      return download(signal, progress)
+      return download(checkpoint, signal, progress)
     }
 
     function onVerified(bytes) {
@@ -89,11 +93,11 @@ export function loadQ4(api, { signal, status, progress, notice }) {
       if (cached) return notice('Loaded from verified browser cache.')
       if (!root) return
       notice('Saving verified model…')
-      pending = persist(root, bytes, signal, notice)
+      pending = persist(root, checkpoint, bytes, signal, notice)
     }
 
     try {
-      const model = await load(api, read, status, { expectedVariant: 'q4_0', onVerified })
+      const model = await load(api, read, status, { expectedVariant: checkpoint.variant, onVerified })
       if (signal.aborted) {
         model.gpu.close()
         signal.throwIfAborted()

@@ -18,20 +18,24 @@
   </header>
   <main hidden>
     <section class="model">
-      <h2>Qwen2.5-0.5B-Instruct</h2>
+      <h2>Qwen2.5-Instruct</h2>
       <p>Load Q4_0 from Hugging Face or this browser’s cache. Prompts and responses stay on this device.</p>
+      <label for="model">Model download</label>
+      <select id="model" autocomplete="off" disabled></select>
       <div class="actions">
-        <button id="load" disabled>Load model (~429 MB)</button>
+        <button id="load" disabled>Load model</button>
         <button id="cancel" hidden>Cancel download</button>
         <label class="button file">Choose GGUF<input type="file" id="file" accept=".gguf" disabled></label>
         <button id="clear" disabled>Clear cached model</button>
       </div>
       <progress id="progress" aria-label="Model download" hidden></progress>
+      <div id="loaded"></div>
       <div role="status" id="status">Checking WebGPU…</div>
       <div role="status" id="notice"></div>
-      <p>For manual loading, use <strong>Choose GGUF</strong> with a local
-        <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_0.gguf"
-           target="_blank" rel="noopener noreferrer">official GGUF</a>.</p>
+      <p>Allow several GB of free memory for 3B. Choose 0.5B for smaller devices or slower connections.</p>
+      <p>Choose GGUF accepts the <a id="source" target="_blank" rel="noopener noreferrer">official Q4_0 GGUF</a>
+        or 0.5B FP16. <a href="https://github.com/takahirox/Soku/blob/main/docs/benchmarks.md"
+        target="_blank" rel="noopener noreferrer">Browser benchmarks</a></p>
     </section>
     <form autocomplete="off">
       <label for="prompt">Prompt</label>
