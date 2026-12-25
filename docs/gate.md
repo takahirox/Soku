@@ -1,5 +1,8 @@
 # Fused 3B gate and up projection study
 
+The [subgroup study](subgroups.md) retains the selected FMA and tail
+schedule while testing activation exchange between channel lanes.
+
 [Issue #51](https://github.com/takahirox/Soku/issues/51) asks whether
 FP32 FMA, K partitioning and adaptive token tiles reduce time to first ID.
 The selected 3B path uses unsplit FMA and adaptive tails. It retains

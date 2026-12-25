@@ -1,5 +1,8 @@
 # FP32 prefill attention experiments for #37
 
+The [subgroup follow-up](subgroups.md) compares combined attention
+with one causal online softmax per workgroup.
+
 The [cross-head study](reuse.md) uses the selected 3B combined kernel
 as its control and preserves its FP32 softmax traversal.
 

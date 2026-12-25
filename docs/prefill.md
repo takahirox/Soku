@@ -1,5 +1,8 @@
 # Q4 prompt prefill on WebGPU
 
+The [subgroup study](subgroups.md) measures changes to reductions,
+attention and Q4 activation sharing against the full #51 graph.
+
 The [3B gate and tail study](gate.md) selected unsplit FP32 FMA with
 8 or 16 row tiles for short remainders. At 225 IDs the pair computes
 225 rows across four submissions, saving 31 rows of arithmetic while
