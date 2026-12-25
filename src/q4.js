@@ -43,7 +43,7 @@ fn ${fn}(b: u32, word: u32) -> Terms {
       `enable f16;\nstruct Terms { lo: vec4h, hi: vec4h }${weights('w', 1, 'terms', true)}` : unpack,
       shape.rows, shape.channels, shape.depth, shape.interleave, half, packedInput, { products, schedule }),
     // Keep each original shard bound so decode and prefill use the same bytes.
-    combined(n, mode, shape, half, kv, precision = {}, fma = false) {
+    combined(n, mode, shape, half, kv, precision = {}, fma = false, schedule) {
       const type = half ? 'vec4h' : 'vec4f'
       const header = (half ? 'enable f16;\n' : '') + `struct Terms { lo: ${type}, hi: ${type} }`
       const read = mode === 'qkv' ?
@@ -55,7 +55,7 @@ fn terms(b: u32, word: u32) -> Terms {
 }` : weights('w', 1, 'terms', half) + weights('up', 3, 'upTerms', half)
       return blocked(n, mode, header + read, shape.rows, shape.channels, shape.depth,
         shape.interleave, half, precision.norm, {
-          schedule: fma ? { fma } : undefined, kv, narrow: mode === 'swiglu' && precision.gate,
+          schedule: schedule ?? (fma ? { fma } : undefined), kv, narrow: mode === 'swiglu' && precision.gate,
           products: precision.products === 'all' || precision.products === (mode === 'qkv' ? 'qkv' : 'ffn') ?
             precision.policy ?? true : false,
         })
@@ -188,7 +188,7 @@ var<workgroup> high: array<vec4f, ${64 * slots}>;
 function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false,
     { kv, narrow, products, schedule } = {}) {
   if (!half && (packed || products || narrow)) throw Error('Mixed panels require shader-f16')
-  const { parts = 1, lanes = 64, fma, unroll = 1, panels } = schedule ?? {}
+  const { parts = 1, lanes = 64, fma, unroll = 1, panels, guarded, mask, offset } = schedule ?? {}
   const pair = mode === 'joint' || mode === 'swiglu'
   const grouped = mode === 'qkv'
   const inputs = ['a', 'c', 'd', 'e']
@@ -205,6 +205,7 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
       let c = col - ${(n + kv) / 4}u;
       values[row${i} * ${kv / 4}u + c] = sum${i} + vb[c];
     }`
+    if (pair && parts > 1) return `y[(row${i} * ${parts}u + part) * (groups.x * ${cols}u) + col] = Pair(sum${i}, other${i});`
     if (parts > 1) return `y[(row${i} * ${parts}u + part) * (groups.x * ${cols}u) + col] = sum${i};`
     const dst = `let dst${i} = row${i} * (groups.x * ${cols}u) + col;`
     if (mode === 'swiglu') {
@@ -228,16 +229,17 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
   const accumulate = (i, prefix, sum) => fma ? swizzles.map(c =>
     `${sum}${i} = fma(vec4f(v${i}.${c}), ${prefix}w${c}, ${sum}${i});`).join('\n      ') :
     `${sum}${i} += ${dot(i, prefix)};`
+  const guard = (condition, body) => condition ? `if (${condition}) { ${body} }` : body
   const step = `
       let base = channel * ${4 * vectors}u + k;
       ${inputs.map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
       ${pair ? inputs.map((v, i) => `let u${v} = ${widen(`upWeights[base + ${i * vectors}u]`)};`).join('\n      ') : ''}
       ${fma ? transpose('') : ''}
       ${pair && fma ? transpose('u') : ''}
-      ${each(i => `
+      ${each(i => guard(mask && `token + lane / ${cols}u + ${i * stride}u < step.x`, `
       let v${i} = ${widen(`inputs[(lane / ${cols}u + ${i * stride}u) * ${vectors}u + k]`)};
       ${accumulate(i, '', 'sum')}
-      ${pair ? accumulate(i, 'u', 'other') : ''}`)}`
+      ${pair ? accumulate(i, 'u', 'other') : ''}`))}`
   const steps = unroll === 1 ? step.trimStart() : Array.from({ length: unroll }, (_, j) =>
     `{ let k = startK + ${j}u; ${step} }`).join('\n')
   const range = parts === 1 ? `var b = 0u; b < ${n / 32}u` :
@@ -245,7 +247,9 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
   return `
 ${unpack}
 @group(0) @binding(0) var<storage, read> x: array<${packed ? 'vec4h' : 'vec4f'}>;
-@group(0) @binding(2) var<storage, read_write> y: array<${narrow ? 'vec4h' : 'vec4f'}>;
+${guarded ? '@group(0) @binding(4) var<uniform> step: vec2u;' : ''}
+${pair && parts > 1 ? 'struct Pair { gate: vec4f, up: vec4f }' : ''}
+@group(0) @binding(2) var<storage, read_write> y: array<${pair && parts > 1 ? 'Pair' : narrow ? 'vec4h' : 'vec4f'}>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<vec4f>;' : ''}
 ${grouped ? `
 @group(0) @binding(5) var<storage, read_write> keys: array<vec4f>;
@@ -262,13 +266,13 @@ var<workgroup> weights: array<${type}, ${channels * vectors}>;
                                       @builtin(workgroup_id) group: vec3u,
                                       @builtin(local_invocation_index) lane: u32) {
   ${parts > 1 ? `let part = group.y % ${parts}u;` : ''}
-  let token = group.y ${parts > 1 ? `/ ${parts}u ` : ''}* ${rows}u;
+  let token = ${offset ? offset + 'u + ' : ''}group.y ${parts > 1 ? `/ ${parts}u ` : ''}* ${rows}u;
   let channel = lane % ${cols}u;
   ${each(i => `var sum${i} = vec4f(0);`)}
   ${pair ? each(i => `var other${i} = vec4f(0);`) : ''}
   for (${range}; b += ${depth / 32}u) {
     for (var j = lane; j < ${rows * vectors}u; j += ${lanes}u) {
-      inputs[j] = ${half && !packed ? `vec4h(clamp(${src}, vec4f(-65504), vec4f(65504)))` : src};
+      ${guard(guarded && `token + j / ${vectors}u < step.x`, `inputs[j] = ${half && !packed ? `vec4h(clamp(${src}, vec4f(-65504), vec4f(65504)))` : src};`)}
     }
     for (var j = lane; j < ${channels * words}u; j += ${lanes}u) {
       let row = j ${interleave ? '%' : '/'} ${interleave ? channels : words}u;
@@ -291,7 +295,7 @@ var<workgroup> weights: array<${type}, ${channels * vectors}>;
   let col = group.x * ${cols}u + channel;
   ${each(i => `
   let row${i} = token + lane / ${cols}u + ${i * stride}u;
-  ${store(i)}`)}
+  ${guard(guarded && `row${i} < step.x`, store(i))}`)}
 }`
 }
 
