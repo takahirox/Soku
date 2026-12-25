@@ -39,9 +39,9 @@ fn ${fn}(b: u32, word: u32) -> Terms {
     matvec: (n, mode) => projection(n, mode, unpack, 1),
     matmul: (n, mode, rows = tileRows) => rows === tileRows ?
       projection(n, mode, unpack, rows) : blocked(n, mode, unpack, rows),
-    panel: (n, mode, shape, half, packedInput, products) => blocked(n, mode, half ?
+    panel: (n, mode, shape, half, packedInput, products, down) => blocked(n, mode, half ?
       `enable f16;\nstruct Terms { lo: vec4h, hi: vec4h }${weights('w', 1, 'terms', true)}` : unpack,
-      shape.rows, shape.channels, shape.depth, shape.interleave, half, packedInput, { products }),
+      shape.rows, shape.channels, shape.depth, shape.interleave, half, packedInput, { products, down }),
     // Keep each original shard bound so decode and prefill use the same bytes.
     combined(n, mode, shape, half, kv, precision = {}) {
       const type = half ? 'vec4h' : 'vec4f'
@@ -186,8 +186,9 @@ var<workgroup> high: array<vec4f, ${64 * slots}>;
 // packed words across a panel or the same word from consecutive channels.
 // Preserve the K reduction order even when staging several blocks together.
 function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false,
-    { kv, narrow, products } = {}) {
+    { kv, narrow, products, down } = {}) {
   if (!half && (packed || products || narrow)) throw Error('Mixed panels require shader-f16')
+  const { parts = 1, lanes = 64, fma, unroll = 1, panels } = down ?? {}
   const pair = mode === 'joint' || mode === 'swiglu'
   const grouped = mode === 'qkv'
   const inputs = ['a', 'c', 'd', 'e']
@@ -204,6 +205,7 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
       let c = col - ${(n + kv) / 4}u;
       values[row${i} * ${kv / 4}u + c] = sum${i} + vb[c];
     }`
+    if (parts > 1) return `y[(row${i} * ${parts}u + part) * (groups.x * ${cols}u) + col] = sum${i};`
     const dst = `let dst${i} = row${i} * (groups.x * ${cols}u) + col;`
     if (mode === 'swiglu') {
       const value = `sum${i} / (1.0 + exp(-sum${i})) * other${i}`
@@ -214,11 +216,27 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
     y[dst${i}] ${mode === 'add' ? '+=' : '='} sum${i}${mode === 'bias' ? ' + bias[col]' : ''};
     ${pair ? `second[dst${i}] = other${i};` : ''}`
   }
-  const cols = channels / 4, stride = 64 / cols, vectors = depth / 4, words = depth / 8
+  const cols = channels / 4, stride = lanes / cols, vectors = depth / 4, words = depth / 8
   const each = fn => Array.from({ length: rows / stride }, (_, i) => fn(i)).join('\n')
   const type = half ? 'vec4h' : 'vec4f'
   const src = `x[(token + j / ${vectors}u) * ${n / 4}u + b * 8u + j % ${vectors}u]`
   const widen = v => half && !products ? `vec4f(${v})` : v
+  // Transpose four widened channels in registers once per K step.
+  const swizzles = [...'xyzw']
+  const step = `
+      let base = channel * ${4 * vectors}u + k;
+      ${inputs.map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
+      ${pair ? inputs.map((v, i) => `let u${v} = ${widen(`upWeights[base + ${i * vectors}u]`)};`).join('\n      ') : ''}
+      ${fma ? swizzles.map(c => `let w${c} = vec4f(a.${c}, c.${c}, d.${c}, e.${c});`).join('\n      ') : ''}
+      ${each(i => `
+      let v${i} = ${widen(`inputs[(lane / ${cols}u + ${i * stride}u) * ${vectors}u + k]`)};
+      ${fma ? swizzles.map(c => `sum${i} = fma(vec4f(v${i}.${c}), w${c}, sum${i});`).join('\n      ') :
+        `sum${i} += ${dot(i, '')};`}
+      ${pair ? `other${i} += ${dot(i, 'u')};` : ''}`)}`
+  const steps = unroll === 1 ? step.trimStart() : Array.from({ length: unroll }, (_, j) =>
+    `{ let k = startK + ${j}u; ${step} }`).join('\n')
+  const range = parts === 1 ? `var b = 0u; b < ${n / 32}u` :
+    `var b = (part * ${panels}u / ${parts}u) * ${depth / 32}u; b < ((part + 1u) * ${panels}u / ${parts}u) * ${depth / 32}u`
   return `
 ${unpack}
 @group(0) @binding(0) var<storage, read> x: array<${packed ? 'vec4h' : 'vec4f'}>;
@@ -235,18 +253,19 @@ ${pair ? `var<workgroup> upWeights: array<${type}, ${channels * vectors}>;` : ''
 ${products ? halfDot(products) : ''}
 var<workgroup> inputs: array<${type}, ${rows * vectors}>;
 var<workgroup> weights: array<${type}, ${channels * vectors}>;
-@compute @workgroup_size(64) fn main(@builtin(num_workgroups) groups: vec3u,
+@compute @workgroup_size(${lanes}) fn main(@builtin(num_workgroups) groups: vec3u,
                                       @builtin(workgroup_id) group: vec3u,
                                       @builtin(local_invocation_index) lane: u32) {
-  let token = group.y * ${rows}u;
+   ${parts > 1 ? `let part = group.y % ${parts}u;` : ''}
+  let token = group.y ${parts > 1 ? `/ ${parts}u ` : ''}* ${rows}u;
   let channel = lane % ${cols}u;
   ${each(i => `var sum${i} = vec4f(0);`)}
   ${pair ? each(i => `var other${i} = vec4f(0);`) : ''}
-  for (var b = 0u; b < ${n / 32}u; b += ${depth / 32}u) {
-    for (var j = lane; j < ${rows * vectors}u; j += 64u) {
+  for (${range}; b += ${depth / 32}u) {
+    for (var j = lane; j < ${rows * vectors}u; j += ${lanes}u) {
       inputs[j] = ${half && !packed ? `vec4h(clamp(${src}, vec4f(-65504), vec4f(65504)))` : src};
     }
-    for (var j = lane; j < ${channels * words}u; j += 64u) {
+    for (var j = lane; j < ${channels * words}u; j += ${lanes}u) {
       let row = j ${interleave ? '%' : '/'} ${interleave ? channels : words}u;
       let word = j ${interleave ? '/' : '%'} ${interleave ? channels : words}u;
       let index = (group.x * ${channels}u + row) * ${n / 32}u + b + word / 4u;
@@ -259,14 +278,8 @@ var<workgroup> weights: array<${type}, ${channels * vectors}>;
       upWeights[dst + 4u] = u.hi;` : ''}
     }
     workgroupBarrier();
-    for (var k = 0u; k < ${vectors}u; k++) {
-      let base = channel * ${4 * vectors}u + k;
-      ${inputs.map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
-      ${pair ? inputs.map((v, i) => `let u${v} = ${widen(`upWeights[base + ${i * vectors}u]`)};`).join('\n      ') : ''}
-      ${each(i => `
-      let v${i} = ${widen(`inputs[(lane / ${cols}u + ${i * stride}u) * ${vectors}u + k]`)};
-      sum${i} += ${dot(i, '')};
-      ${pair ? `other${i} += ${dot(i, 'u')};` : ''}`)}
+    for (${unroll === 1 ? `var k = 0u; k < ${vectors}u; k++` : `var startK = 0u; startK < ${vectors}u; startK += ${unroll}u`}) {
+      ${steps}
     }
     workgroupBarrier();
   }

@@ -1,3 +1,4 @@
+import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
 import { attentionPlan } from './attention.js'
 import { models, vocab, context } from './gguf.js'
@@ -37,11 +38,14 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
-  const request = options.prefillPlan
+  const { down: schedule, ...base } = options.prefillPlan ?? {}
+  const request = schedule ? base : options.prefillPlan
   const normal = selectBatch(tensors.get('token_embd.weight').format, gpu.device.limits, config)
   const eligible = request?.shapes && normal && normal !== baseline &&
     supported(request, config, gpu.device.limits, gpu.device.features)
   const combine = eligible && canCombine(request, config, gpu.device.limits)
+  const downPlan = schedule && combine && request.half && !request.precision?.products &&
+    downResources(schedule, request.shapes.ffn_down, hidden, width, request.capacity, gpu.device.limits)
   if (combine && request.precision?.policy)
     gpu.productRange = analyzeProducts(tensors, layers, request.precision.policy)
   // Keep embedding and output untouched. Every transformer projection
@@ -123,6 +127,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
     const attn = activation('attention', width)
     const gate = batch ? activation('gate', hidden, precision?.gate) : activated
     const up = (batch ? ffn !== 'swiglu' : !fused) ? activation('up', hidden) : undefined
+    const scratch = experiment?.down?.scratchBytes && allocate('down partials', experiment.down.scratchBytes)
     const body = [], head = []
     function normalize(list, name) {
       list.push(gpu.kernel('rms', precision?.norm ? wgsl.rmsHalf : wgsl.rms, [x, single(name + '.weight'), norm], 1))
@@ -140,6 +145,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
           const source = layout ?? gguf
           const down = input === gate
           const direct = down && precision?.gate
+          if (down && experiment?.down) {
+            list.push(downKernel(gpu, source, n, count, mode, shape, direct, experiment.down, bindings, scratch))
+            continue
+          }
           const products = down && ['down', 'all'].includes(precision?.products) && (paths?.down ?? true)
           const code = shape ? source.panel(n, mode, shape, experiment.half, packed || direct, products) :
             source.matmul(n, mode, tile)
@@ -279,6 +288,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
       return { x, body, ids, gather, capacity, tile, initialize, details: {
+        ...(choice.down && { down: choice.down }),
         ...(lookup && { ropeTable: true }),
         ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
         ...(precision && { precision }),
@@ -325,6 +335,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
           gpu.check()
           gpu.batchFallback = error.message
         }
+      }
+      if (!batch && schedule) {
+        if (downPlan) batch = await optional({ ...plan, down: downPlan })
+        else gpu.batchFallback ??= 'Unsupported down schedule'
       }
       if (!batch && plan.precision) batch = await optional(plan)
       if (!batch && kernel) batch = await optional(control)
