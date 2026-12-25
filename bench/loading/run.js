@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { cpus, platform, release } from 'node:os'
 import { api } from '../../src/native.js'
-import { hashes } from '../../src/artifacts.js'
+import { filename, hashes } from '../../src/artifacts.js'
 import { selectQ4 } from '../../src/q4.js'
 import oracle from '../../tests/oracle.json' with { type: 'json' }
 import { model, observe, withBrowser } from './browser.js'
@@ -94,6 +94,7 @@ await withBrowser(arms, async (page, origin, chrome, errors) => {
     else await page.reload()
     await page.waitForSelector('#load:enabled, #status.error')
     assert.ok(await page.isEnabled('#load'), await page.textContent('#status'))
+    await page.selectOption('#model', 'q4_0')
     if (workload === 'first') {
       await page.click('#clear')
       await page.waitForSelector('#load:enabled')
@@ -111,7 +112,7 @@ await withBrowser(arms, async (page, origin, chrome, errors) => {
     }))
     assert.equal(fault, undefined)
     assert.deepEqual(errors, [])
-    assert.deepEqual(requests.slice(before), workload === 'first' ? [origin + '/model'] : [])
+    assert.deepEqual(requests.slice(before), workload === 'first' ? [origin + '/' + filename('q4_0')] : [])
     return record(workload, result, marks, atReady)
   }
   for (let i = 0; i <= (trial ? 0 : 7); i++) {

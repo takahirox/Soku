@@ -127,7 +127,7 @@ host allocations. Q4 weights occupy 422,782,464 bytes in original formats.
 ## Issue #11 loading validation
 
 See [the protocol, decision and raw timings](loading.md). After the
-ordinary build and model verification, run `npm run test:loading` for the
+ordinary build and `npm run models -- q4_0 1.5b 3b`, run `npm run test:loading` for the
 [Chrome lifecycle suite](../tests/loading.js). It injects failures around
 real model reads, WebGPU and OPFS. It checks cancellation, duplicate
 clicks, truncated and corrupt responses, device failure during I/O, denied
@@ -137,3 +137,42 @@ reuse with no network transfer. Run `npm run test:download` separately for
 upstream download, inference, durable reuse, quota fallback and damaged
 cache rejection. Keep `npm run test:real`, `npm run test:gpu` and
 `npm run test:layout` for native, browser, operator and Q4 layout regressions.
+
+## Issue #52 browser model selection
+
+On 2026-12-25, hardware Chrome 159.0.8154.113 ran the built demo under
+`/Soku/` on an Apple M4 Max with 64 GiB of memory (Metal, no fallback).
+The [browser results](evidence/model-selection.json) retain the revision,
+adapter, pinned requests, response origins, final progress, Ready messages,
+hashes, continuations and manual file results from the integration reports.
+The download run used `0b70cfd` and the manual run used `b9f05e3`.
+Both used identical browser sources, build scripts and integration tests.
+
+| Requested Q4_0 | Cold bytes | Ready on both loads | Reload bytes | Generated on both loads |
+| --- | ---: | --- | ---: | --- |
+| 3B (fresh default) | 1,997,879,712 | Qwen2.5-3B | 0 | `1, 2, 3, 4, 5, 6` |
+| 1.5B | 1,066,227,232 | Qwen2.5-1.5B | 0 | `1, 2, 3, 4, 5, 6` |
+| 0.5B | 428,730,208 | Qwen2.5-0.5B | 0 | `1, 2, 3, 4, 5, 6` |
+
+- **AC1** passed locally with `npm ci --ignore-scripts`, `npm run build`,
+  `npm test` (63 passed) and `npm run test:smoke`. Both paths showed the
+  labeled selector, correct sizes and links with no automatic transfer.
+- **AC2** passed with `npm run test:loading` and the integration checks.
+  Two tabs shared the 3B lock while 1.5B saved independently. Generation
+  worked during a held save. Switching closed the old device and ignored
+  stale notices. Injected memory failure left 3B selected until explicit
+  retry with 1.5B. Truncated and corrupt caches for all sizes triggered
+  zero model requests or GPU initialization. Clearing 0.5B retained both
+  larger files. The forced quota failure still allowed generation.
+- **AC3** passed with `npm run models`, `npm run models -- 1.5b 3b`,
+  `npm run test:browser` and `npm run test:download`. All three official
+  downloads followed a 302 from Hugging Face to a 200 at
+  `us.aws.cdn.hf.co` under the production CSP. All 16 generated IDs matched
+  the [counting fixture](../tests/oracle.json) on cold and cached loads.
+  Local 0.5B Q4_0 and FP16 also streamed the expected text.
+- **AC4** inspection found no changes to kernels, pinned inputs, comparison
+  protocol or the [Series 3 report](benchmarks.md). The separate loading
+  experiment still selects 0.5B. Its early device fixture requests the
+  same shader features as the regular Q4 loader. All four warmup arms
+  passed with `npm run bench:loading -- --trial`. Hosted CI remains to
+  be verified on the PR head.

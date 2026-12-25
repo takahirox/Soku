@@ -3,27 +3,39 @@
 [**Live Demo**](https://takahirox.github.io/Soku/) · [Local quickstart](#quickstart) · [**Browser benchmarks**](docs/benchmarks.md)
 
 Run Qwen2.5-Instruct locally with a shared WebGPU inference core.
-The one-click demo uses 0.5B. Larger checkpoints are opt-in.
-Open the [demo](https://takahirox.github.io/Soku/) in WebGPU-enabled Chrome
-and click **Load model (~429 MB)**. When the status says **Ready**, enter a
-prompt and click **Generate**. GitHub Pages serves only the static app.
-Inference runs on your GPU with no network requests. Prompts, responses
-and files you select stay on your device.
+Open the [demo](https://takahirox.github.io/Soku/) in WebGPU-enabled Chrome.
+Choose a Q4_0 model and click **Load model** once. The page starts with
+**3B** selected. Opening the page or changing the selection transfers no
+weights. When **Ready** shows your model, enter a prompt and click
+**Generate**. Prompts, responses and files you select stay on your device.
 
-The first click downloads the [official Q4_0 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf)
-(428,730,208 bytes) directly from Hugging Face. You can **Cancel download**
-and click **Load model** to restart. The browser verifies SHA-256 before
-saving the model in this site's origin-private file system. You can generate
-as soon as **Ready** appears, even while saving continues. Wait for **Model
-saved** before leaving the page if you want to reuse the download. On later visits,
-the same button checks the cached bytes again before GPU upload.
-**Clear cached model** removes the stored copy without unloading the running model.
-Browser eviction, unavailable storage or a full quota may mean another
-download next time. You can still run from memory if saving fails.
+| Qwen2.5-Instruct | Download | Exact bytes |
+| --- | ---: | ---: |
+| 3B (default) | 2.00 GB | 1,997,879,712 |
+| 1.5B | 1.07 GB | 1,066,227,232 |
+| 0.5B | 429 MB | 428,730,208 |
 
-Already have a copy or can't reach Hugging Face from the demo? Click
-**Choose GGUF** and select the official Q4_0 or FP16 file. This checks the
-file locally without downloading or caching it.
+Allow several times the download size in free memory during verification
+and GPU setup. For limited GPU memory or slow connections, choose 0.5B.
+Switching sizes unloads the current model. Click **Load model** again to
+start the selected one. Soku never switches to a smaller model automatically.
+
+**Load model** checks this site's browser cache first. On a miss it streams
+the [pinned official GGUF](src/artifacts.js) from Hugging Face. You can
+**Cancel download** and retry. The browser checks size and SHA-256 on
+every load before preparing the GPU. A damaged cache entry is rejected.
+Click **Load model** again to replace it.
+
+Generate as soon as **Ready** appears, even while the verified file saves.
+Wait for **Model saved** before leaving the page to reuse it later.
+The clear button names the selected size and removes only that cached file.
+The running model stays loaded. Browser eviction, denied storage or a full
+quota may mean another download next time. Inference can still run from
+memory if saving fails.
+
+**Choose GGUF** accepts any of the three official Q4_0 files or the
+0.5B FP16 file. The loader identifies and verifies the file locally
+without downloading or caching it.
 
 ## Quickstart
 
@@ -106,14 +118,17 @@ and verify cached reuse and no requests during generation.
   check at both `/` and `/Soku/` without downloading any models.
 - Run `npm run test:download` to exercise the real Hugging Face redirect,
   progress, checksum, WebGPU generation, cache reuse after reload, clearing
-  and quota fallback at `/Soku/`. This transfers about 858 MB across two
-  downloads. See `artifacts/download.json` and `artifacts/download.png`.
-- Run `npm run models -- q4_0` followed by `npm run test:browser` for the real
+  and quota fallback at `/Soku/` on the reference Mac. This transfers
+  about 3.92 GB for all three sizes and a 0.5B retry.
+  See `artifacts/download.json` and `artifacts/download.png`.
+- Run `npm run models` followed by `npm run test:browser` for the real
   WebGPU test at `/Soku/` without localhost security headers. It checks
-  streaming, stop, reset, metrics and zero requests during file selection
-  and inference. See `artifacts/results.json` and `artifacts/browser.png`.
-- With the local Q4 checkpoint, run `npm run test:loading` for browser cache
-  and device lifecycle tests and `npm run bench:loading` for the
+  manual Q4_0 and FP16 loading, streaming, stop, reset, metrics and zero
+  requests during file selection and inference.
+  See `artifacts/results.json` and `artifacts/browser.png`.
+- Fetch all three local Q4 files with `npm run models -- q4_0 1.5b 3b`.
+  Run `npm run test:loading` for browser cache, switching and device
+  lifecycle tests and `npm run bench:loading` for the
   [paired loading and inference experiment](docs/loading.md).
 - `npm run test:gpu` compares WebGPU operators with small CPU reference calculations.
 - After building and verifying both checkpoints, run `npm run test:real`

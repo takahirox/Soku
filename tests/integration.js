@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { filename, hashes } from '../src/artifacts.js'
-import { modelURL, modelSize } from '../web/checkpoint.js'
+import { checkpoints, filename, hashes } from '../src/artifacts.js'
+import { cpus, totalmem } from 'node:os'
 import { tuned } from '../src/panels.js'
 import { selectQ4 } from '../src/q4.js'
 import { chat } from '../src/tokenizer.js'
@@ -11,7 +11,7 @@ import oracle from './oracle.json' with { type: 'json' }
 
 mkdirSync('artifacts', { recursive: true })
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-const report = { revision, oracle: oracle.revision, native: {}, browser: {} }
+const report = { revision, cpu: cpus()[0].model, memory: totalmem(), oracle: oracle.revision, native: {}, browser: {} }
 const path = variant => 'models/' + filename(variant)
 const direct = process.argv.includes('--download')
 const browserOnly = process.argv.includes('--browser')
@@ -113,7 +113,10 @@ if (!browserOnly) {
   }
 }
 
-async function clickLoad(page, requests, cached = false) {
+async function clickLoad(page, requests, checkpoint, cached = false) {
+  const { variant, size, url: modelURL, bytes: modelSize } = checkpoint
+  assert.equal(await page.inputValue('#model'), variant)
+  console.log(cached ? 'Reusing' : 'Downloading', variant, modelSize)
   const before = requests.length
   await page.evaluate(() => {
     const status = document.querySelector('#status')
@@ -137,9 +140,12 @@ async function clickLoad(page, requests, cached = false) {
   await page.waitForSelector('#load:enabled')
   page.off('response', record)
   const ready = await page.textContent('#status')
-  assert.match(ready, /Ready · Q4_0/)
+  if (!ready.startsWith('Ready')) console.log(responses)
+  assert.ok(ready.startsWith(`Ready · Qwen2.5-${size}B · Q4_0`), ready)
+  assert.equal(await page.inputValue('#model'), variant)
   const stages = await page.evaluate(() => window.stages)
   assert.ok(stages.includes('Verifying SHA-256'))
+  assert.ok(stages.indexOf('Initializing WebGPU') > stages.indexOf('Verifying SHA-256'))
   const transfer = requests.slice(before)
   const notice = await page.textContent('#notice')
   if (cached) {
@@ -161,14 +167,15 @@ async function clickLoad(page, requests, cached = false) {
     assert.equal(await page.locator('#progress').evaluate(bar => bar.value), modelSize)
   }
   console.log(ready, notice, transfer.map(u => new URL(u).origin))
-  return { ready, notice, stages, responses }
+  return { variant, ready, notice, stages, responses, bytes: cached ? 0 : modelSize }
 }
 
-async function rejectCorruptCache(page, requests) {
+async function rejectCorruptCache(page, requests, { variant, bytes: modelSize, sha256 }) {
   await page.reload()
   await page.waitForSelector('#load:enabled')
   const before = requests.length
-  const name = `soku-${hashes.q4_0}.gguf`
+  await page.selectOption('#model', variant)
+  const name = `soku-${sha256}.gguf`
   await page.evaluate(() => {
     window.gpuAttempts = 0
     navigator.gpu.requestAdapter = async () => { window.gpuAttempts++; return null }
@@ -196,7 +203,7 @@ async function rejectCorruptCache(page, requests) {
 async function e2e(browser, url) {
   const { page, faults, requests, logs } = await openDemo(browser, url)
   assert.ok(await page.locator('#file').isEnabled(), await page.locator('#status').textContent())
-  page.setDefaultTimeout(direct ? 600000 : 120000)
+  page.setDefaultTimeout(direct ? 1800000 : 120000)
   function instrument() {
     window.results = []
     window.changes = []
@@ -226,7 +233,27 @@ async function e2e(browser, url) {
   await page.evaluate(instrument)
   if (direct) {
     report.browser.url = url
-    report.browser.download = await clickLoad(page, requests)
+    report.browser.chrome = browser.version()
+    report.browser.models = {}
+    for (const variant of ['3b', '1.5b']) {
+      const checkpoint = checkpoints[variant]
+      if (variant !== '3b') await page.selectOption('#model', variant)
+      assert.ok(await page.isDisabled('#run'))
+      const download = await clickLoad(page, requests, checkpoint)
+      const cold = await count(variant)
+      await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('saved'))
+      await page.reload()
+      await page.waitForSelector('#load:enabled')
+      await page.evaluate(instrument)
+      await page.selectOption('#model', variant)
+      const reuse = await clickLoad(page, requests, checkpoint, true)
+      const cached = await count(variant)
+      report.browser.models[variant] = { download, cold, reuse, cached }
+      writeFileSync('artifacts/download.json', JSON.stringify(report, null, 2))
+    }
+    await page.selectOption('#model', 'q4_0')
+    assert.ok(await page.isDisabled('#run'))
+    report.browser.download = await clickLoad(page, requests, checkpoints.q4_0)
     assert.match(report.browser.download.notice, /Saving|saved/)
   } else {
     const file = page.locator('#file')
@@ -234,11 +261,17 @@ async function e2e(browser, url) {
     await page.locator('#status.error').waitFor()
     report.browser.invalid = await page.locator('#status').textContent()
     assert.match(report.browser.invalid, /GGUF/)
+    await file.setInputFiles(path('fp16'))
+    await page.waitForSelector('#load:enabled')
+    assert.match(await page.textContent('#status'), /Ready · Qwen2.5-0.5B · FP16/)
+    assert.equal(await page.inputValue('#model'), 'q4_0')
+    report.browser.fp16 = await run(oracle.fp16.prompt, 16)
+    check(report.browser.fp16, 'fp16', oracle.fp16)
     await file.setInputFiles(path('q4_0'))
     await page.waitForFunction(() => !document.querySelector('#run').disabled || document.querySelector('#status.error') &&
       !document.querySelector('#file').disabled)
     assert.equal(await page.locator('#run').isEnabled(), true, await page.locator('#status').textContent())
-    assert.match(await page.locator('#status').textContent(), /Ready · Q4_0/)
+    assert.match(await page.locator('#status').textContent(), /Ready · Qwen2.5-0.5B · Q4_0/)
     assert.equal(requests.length, 3)
   }
   const loaded = requests.length
@@ -274,7 +307,22 @@ async function e2e(browser, url) {
     assert.equal(Number(await page.locator('#count').textContent()), result.ids.length)
     return { text, copies, maps, updates: changes.length, dispatchCalls: calls, ...result }
   }
-  const english = await run(oracle.q4_0.prompt, 16)
+  async function count(variant) {
+    const before = requests.length
+    const metrics = await run(oracle.q4_0.prompt, 16)
+    assert.equal(metrics.variant, variant)
+    assert.equal(metrics.sha256, hashes[variant])
+    assert.equal(metrics.adapter.fallback, false)
+    assert.equal(metrics.adapter.vendor, 'apple')
+    checkPrompt(metrics, oracle.q4_0)
+    // All three validated Chrome continuations in docs/evidence/scaling match.
+    assert.deepEqual(metrics.ids, oracle.q4_0.steps.map(([id]) => id))
+    assert.equal(metrics.text, '1, 2, 3, 4, 5, 6')
+    assert.equal(requests.length, before)
+    console.log('PASS', variant, metrics.variant, metrics.text)
+    return metrics
+  }
+  const english = direct ? await count('q4_0') : await run(oracle.q4_0.prompt, 16)
   check(english, 'q4_0', oracle.q4_0)
   if (!browserOnly) assert.equal(english.ids[0], report.native.q4_0.ids[0])
   assert.equal(await page.locator('#first').textContent(), Math.round(english.ttftMs) + ' ms')
@@ -335,8 +383,10 @@ async function e2e(browser, url) {
     await page.waitForSelector('#load:enabled')
     assert.equal(requests.length, loaded + 3)
     await page.evaluate(instrument)
-    report.browser.reuse = await clickLoad(page, requests, true)
-    const cached = await run(oracle.q4_0.prompt, 16)
+    await page.selectOption('#model', 'q4_0')
+    report.browser.reuse = await clickLoad(page, requests, checkpoints.q4_0, true)
+    const cached = await count('q4_0')
+    report.browser.models.q4_0 = { download: report.browser.download, cold: english, reuse: report.browser.reuse, cached }
     assert.deepEqual(cached.ids, english.ids)
     assert.equal(requests.length, loaded + 3)
     await page.click('#clear')
@@ -347,7 +397,9 @@ async function e2e(browser, url) {
         throw new DOMException('Full', 'QuotaExceededError')
       }
     })
-    report.browser.quota = await clickLoad(page, requests)
+    const remaining = await page.evaluate(async () => Array.fromAsync((await navigator.storage.getDirectory()).keys()))
+    assert.deepEqual(remaining.sort(), ['3b', '1.5b'].map(v => `soku-${hashes[v]}.gguf`).sort())
+    report.browser.quota = await clickLoad(page, requests, checkpoints.q4_0)
     await page.waitForFunction(() => !document.querySelector('#notice').textContent.includes('Saving'))
     assert.match(await page.textContent('#notice'), /download again/)
     const afterRetry = requests.length
@@ -355,7 +407,7 @@ async function e2e(browser, url) {
     assert.deepEqual(memory.ids, english.ids)
     assert.equal(requests.length, afterRetry)
 
-    await rejectCorruptCache(page, requests)
+    for (const checkpoint of Object.values(checkpoints)) await rejectCorruptCache(page, requests, checkpoint)
     assert.deepEqual(faults, [])
   }
   console.log('Browser', JSON.stringify(english))

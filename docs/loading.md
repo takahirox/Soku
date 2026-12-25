@@ -28,10 +28,13 @@ Google Chrome, OPFS storage and a hardware WebGPU adapter, run the following.
 ```sh
 npm ci --ignore-scripts
 npm run build
-npm run models -- q4_0
+npm run models -- q4_0 1.5b 3b
 npm run test:loading
 npm run bench:loading
 ```
+
+The lifecycle suite covers all three sizes. The experiment explicitly selects
+0.5B for the original paired workloads.
 
 The [runner](../bench/loading/run.js) saves the warmup, paired observations
 in execution order, fixed configuration and revision in
