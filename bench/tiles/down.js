@@ -8,7 +8,7 @@ export function downArms(size, mode) {
   if (mode === 'production') return { A: base, P: null }
   const arm = down => ({ ...base, shapes: { ...base.shapes, ffn_down: wide }, down })
   const parts = 8
-  return { A: null, B: arm({ fma: true }), C: arm({ parts }), D: arm({ parts, fma: true }) }
+  return { A: base, B: arm({ fma: true }), C: arm({ parts }), D: arm({ parts, fma: true }) }
 }
 
 // Eight entries per balanced rotation. Hold geometry fixed first, then

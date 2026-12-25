@@ -155,7 +155,7 @@ function stats(values) {
 
 export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down }) {
   if (down && screen) {
-    const current = await open(api, read, variant)
+    const current = await open(api, read, variant, expected)
     try {
       const result = await screenDown(current, fixtures.long.promptIds)
       result.other = (await screenPacking(current, undefined, true)).samples
@@ -166,7 +166,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
   const replay = reuse || down
   if (screen && (products || reuse)) {
     const bytes = await read()
-    const current = await open(api, () => bytes, variant)
+    const current = await open(api, () => bytes, variant, expected)
     try {
       await current.model.prefill(fixtures.long.promptIds)
       if (reuse) return await screenPacking(current, bytes)

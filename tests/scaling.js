@@ -177,10 +177,13 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         references.push({ initial, next })
       }
       const prior = [], priorLogits = []
+      let baselineBytes
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
-        const production = ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
-          (!paired && attention && prefillPlan.arm === (variant === '3b' ? 'C' : 'A'))
+        // Freeze the older studies at their original 3B graph.
+        const production = variant === '3b' ? (down && prefillPlan.arm === 'D') :
+          ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
+          (!paired && attention && prefillPlan.arm === 'A')
         const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
@@ -205,7 +208,9 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           const { arm, ropeTable } = prefillPlan
           if (rope) check(Boolean(ropeTable) === Boolean(effective.ropeTable) && !gpu.ropeFallback &&
             (gpu.dispatches['rope.init'] ?? 0) === Number(Boolean(ropeTable)), 'Wrong RoPE path')
-          if (down) check(Boolean(effective.down) === Boolean(prefillPlan.down) &&
+          if (down && arm === 'A') baselineBytes = gpu.bytes
+          if (down) check(gpu.bytes === baselineBytes + (effective.down?.scratchBytes ?? 0) &&
+            Boolean(effective.down) === Boolean(prefillPlan.down) &&
             Object.entries(prefillPlan.down ?? {}).every(([k, v]) => effective.down[k] === v) &&
             (gpu.dispatches['down.reduce'] ?? 0) === (prefillPlan.down?.parts > 1 ? info.config.layers : 0),
             'Unexpected down schedule')
@@ -340,8 +345,8 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         } finally { retry.gpu.close() }
       }
       // Exercise separate-projection failure independently of lookup recovery.
-      const retry = await open(paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
-        precision && !products && variant === '3b' ? undefined :
+      const retry = await open(down && variant === '3b' ? undefined : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
+        precision && !products && variant === '3b' ? plans.find(p => p.arm === 'B') :
         attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
         extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
       try {
@@ -357,11 +362,13 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
         if (down) {
           const prediction = await retry.prefill(promptIds)
           const { batchPlan, batchFallback } = retry.gpu
-          check(batchFallback?.includes('Injected') && !batchPlan.down &&
+          check(batchFallback?.includes('Injected') && !batchPlan.down && retry.gpu.bytes === baselineBytes &&
             batchPlan.half && batchPlan.ffn === 'swiglu' && batchPlan.qkv &&
             JSON.stringify(batchPlan.precision) === JSON.stringify(plans[0].precision) &&
             measure(prediction, priorLogits[0], true).pass, 'Down setup recovery failed')
-          recoveries.push({ batchPlan, batchFallback })
+          if (variant === '3b') check(compare(prediction, priorLogits[0]) === 0 &&
+            JSON.stringify(batchPlan) === JSON.stringify(trials[0].effective), 'Expected original narrow graph')
+          recoveries.push({ batchPlan, batchFallback, baselineBytes, recoveredBytes: retry.gpu.bytes })
         } else if (reuse) {
           const prediction = await retry.prefill(promptIds)
           const { batchPlan, batchFallback } = retry.gpu

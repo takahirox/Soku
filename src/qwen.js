@@ -44,8 +44,11 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const eligible = request?.shapes && normal && normal !== baseline &&
     supported(request, config, gpu.device.limits, gpu.device.features)
   const combine = eligible && canCombine(request, config, gpu.device.limits)
+  // Keep the previous narrow geometry for unsupported devices and
+  // transactional retry, even if a wider tile fits the workgroup.
+  const downShape = schedule?.shape ?? request?.shapes?.ffn_down
   const downPlan = schedule && combine && request.half && !request.precision?.products &&
-    downResources(schedule, request.shapes.ffn_down, hidden, width, request.capacity, gpu.device.limits)
+    downResources(schedule, downShape, hidden, width, request.capacity, gpu.device.limits)
   if (combine && request.precision?.policy)
     gpu.productRange = analyzeProducts(tensors, layers, request.precision.policy)
   // Keep embedding and output untouched. Every transformer projection
@@ -337,7 +340,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
         }
       }
       if (!batch && schedule) {
-        if (downPlan) batch = await optional({ ...plan, down: downPlan })
+        if (downPlan) batch = await optional({
+          ...plan, shapes: { ...plan.shapes, ffn_down: downShape }, down: downPlan,
+        })
         else gpu.batchFallback ??= 'Unsupported down schedule'
       }
       if (!batch && plan.precision) batch = await optional(plan)
