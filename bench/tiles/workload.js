@@ -272,7 +272,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
         (dispatches['batch.qkv'] ?? 0) === (plan.qkv ? blocks : 0) &&
         (dispatches['batch.' + plan.ffn] ?? 0) === (plan.ffn ? fullGates : 0) &&
         (dispatches.swiglu ?? 0) === (plan.ffn === 'swiglu' ? 0 : blocks) &&
-        dispatches['ffn.swiglu'] === (budget - 1) * model.info.config.layers, 'Unexpected fusion path')
+        (dispatches['ffn.swiglu'] ?? 0) === (budget - 1) * model.info.config.layers, 'Unexpected fusion path')
     }
     check(!batchFallback && !prefillFallback && batchPlan &&
       (!plan || (batchPlan.tile === plan.tile && batchPlan.chunk === plan.capacity)) &&
