@@ -40,6 +40,8 @@
     "bench:products": "node bench/tiles/run.js --products",
     "bench:precision": "node bench/tiles/run.js --precision",
     "bench:combined": "node bench/tiles/run.js --combined",
+    "bench:gate": "node bench/tiles/run.js --gate",
+    "test:gate": "node tests/gate-gpu.js && node tests/scaling.js --gate 3",
     "bench:down": "node bench/tiles/run.js --down",
     "test:down": "node tests/down-gpu.js && node tests/scaling.js --down",
     "bench:reuse": "node bench/tiles/run.js --reuse",
