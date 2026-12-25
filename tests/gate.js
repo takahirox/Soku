@@ -64,7 +64,7 @@ export async function verify(api) {
             const bytes = new Uint8Array(w.buffer)
             return buffer(layout.pack ? layout.pack(bytes) : bytes)
           })
-          for (const fma of [false, true]) for (const tail of ['fixed', 'mask', 'prefix']) {
+          for (const fma of [false, true]) for (const tail of ['fixed', 'mask', 'prefix', 'adaptive']) {
             const plan = gateResources({ parts, fma, tail }, shape, n, m, 64, device.limits)
             const run = gateKernel(gpu, layout, n, m, shape, plan, [input, gate, output, up], scratch, step)
             const lengths = [1, 2, 4, 8, 9, 16, 17, 31, 32, 33, 42, 49, 63, 64]

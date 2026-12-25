@@ -6,7 +6,7 @@ export function gateResources({ parts = 1, fma = false, tail = 'fixed' }, shape,
   const scratchBytes = parts > 1 ? 8 * capacity * parts * m : 0
   if (rows !== 32 || channels !== 32 || depth !== 32 || capacity !== 64 ||
       ![1, 2, 4].includes(parts) || !Number.isInteger(panels) || panels < parts || m % channels ||
-      typeof fma !== 'boolean' || !['fixed', 'mask', 'prefix'].includes(tail) ||
+      typeof fma !== 'boolean' || !['fixed', 'mask', 'prefix', 'adaptive'].includes(tail) ||
       !(limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
         limits.maxComputeWorkgroupStorageSize >= (rows + 2 * channels) * depth * 2 &&
         limits.maxComputeWorkgroupsPerDimension >= Math.max(m / channels, capacity) &&
@@ -24,7 +24,7 @@ export function gateTiles(length, tail) {
   const tiles = []
   if (full) tiles.push({ rows: 32, offset: 0, groups: full, live: full * 32, guarded: false })
   if (!remaining) return tiles
-  if (tail !== 'prefix')
+  if (tail !== 'prefix' && !(tail === 'adaptive' && remaining <= 16))
     return [{ rows: 32, offset: 0, groups: full + 1, live: length, guarded: true }]
   const rows = remaining <= 8 ? 8 : remaining <= 16 ? 16 : 32
   tiles.push({ rows, offset: full * 32, groups: 1, live: remaining, guarded: true })
@@ -58,7 +58,8 @@ export function gateKernel(gpu, layout, n, m, shape, plan, bindings, scratch, st
   const [input, gate, output, up] = bindings
   const buffers = parts > 1 ? [input, gate, scratch, up] : bindings
   const build = (rows, guarded, offset = 0) => {
-    const schedule = { ...plan, guarded, offset, mask: guarded && tail !== 'fixed' }
+    const mask = guarded && tail !== 'fixed' && !(tail === 'adaptive' && rows === 32)
+    const schedule = { ...plan, guarded, offset, mask }
     const code = layout.combined(n, 'swiglu', { ...shape, rows }, true, 0,
       { norm: true, gate: true }, plan.fma, schedule)
     return gpu.kernel(guarded ? 'gate.tail' : 'batch.swiglu', code,
@@ -66,9 +67,10 @@ export function gateKernel(gpu, layout, n, m, shape, plan, bindings, scratch, st
   }
   const full = build(32, false)
   const tails = new Map()
-  for (const offset of tail === 'prefix' ? [0, 32] : [0])
-    for (const rows of tail === 'prefix' ? [8, 16, 32] : [32])
-      tails.set(offset + rows, build(rows, true, offset))
+  for (const length of [1, 9, 17, 33, 41, 49]) {
+    const { rows, offset } = gateTiles(length, tail).at(-1)
+    if (!tails.has(offset + rows)) tails.set(offset + rows, build(rows, true, offset))
+  }
   const finish = parts > 1 && gpu.kernel('gate.reduce', reduction(m, parts), [scratch, output], Math.ceil(m / 256))
   return (pass, length) => {
     for (const { guarded, offset, rows, groups } of gateTiles(length, tail))

@@ -12,8 +12,9 @@ export function gateArms(size, mode) {
   if (mode === 'production' || size !== '3') return { A: base, P: null }
   const arm = gate => ({ ...base, gate })
   const B = arm({ fma: true })
-  if (mode === 'split') return { A: null, B, S: arm({ parts: 2 }), F: arm({ parts: 2, fma: true }) }
-  const tail = 'prefix'
+  if (mode === 'split') return { A: null, B, S: arm({ parts: 2 }), F: arm({ parts: 2, fma: true }),
+    Q: arm({ parts: 4 }), R: arm({ parts: 4, fma: true }) }
+  const tail = 'adaptive'
   return { A: null, B, C: arm({ tail }), D: arm({ tail, fma: true }) }
 }
 
@@ -21,7 +22,7 @@ export function gateWork(rows, n, m, plan) {
   const { tail = 'fixed', parts = 1 } = plan ?? {}
   const tiles = gateTiles(rows, tail)
   const dispatched = tiles.reduce((total, t) => total + t.rows * t.groups, 0)
-  const computed = tail === 'fixed' ? dispatched : rows
+  const computed = tail === 'fixed' || (tail === 'adaptive' && rows % 32 > 16) ? dispatched : rows
   const accessed = plan ? rows : dispatched
   const partialBytes = parts > 1 ? rows * parts * m * 8 : 0
   return {
@@ -78,7 +79,7 @@ export async function screenGate({ model, projections, info }, ids) {
   const probe = counted(gpu, visits)
   const repeats = 16, samples = []
   const entries = [null, { fma: true }, ...[2, 4].flatMap(parts => [{ parts }, { parts, fma: true }]),
-    ...['mask', 'prefix'].flatMap(tail => [{ tail }, { tail, fma: true }])]
+    ...['mask', 'prefix', 'adaptive'].flatMap(tail => [{ tail }, { tail, fma: true }])]
   for (const rows of [1, 2, 4, 8, 16, 17, 31, 32, 33, 42, 63, 64]) {
     await model.prefill(ids.slice(0, rows))
     const { batchPlan } = gpu
@@ -151,7 +152,7 @@ export async function screenGate({ model, projections, info }, ids) {
     }
     for (const result of results) {
       const sorted = result.times.toSorted((a, b) => a - b)
-      Object.assign(result, { min: sorted[0], median: (sorted[4] + sorted[5]) / 2, max: sorted.at(-1),
+      Object.assign(result, { min: sorted[0], median: (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2, max: sorted.at(-1),
         wins: result.times.filter((v, i) => v < results[0].times[i]).length })
     }
     samples.push({ rows, schedule, results })

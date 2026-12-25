@@ -24,7 +24,7 @@ test('gate setup checks bindings, dispatch, staging and the entire pair scratch'
 })
 
 test('gate dispatch covers every live row once per partition then reduces once', () => {
-  for (const tail of ['fixed', 'mask', 'prefix']) for (const parts of [1, 2, 4]) {
+  for (const tail of ['fixed', 'mask', 'prefix', 'adaptive']) for (const parts of [1, 2, 4]) {
     const gpu = { kernel(label, code, bindings, x) {
       if (label === 'gate.reduce') return (pass, y) => pass.push(['reduce', x, y])
       assert.equal(bindings[2], parts > 1 ? 'scratch' : 'out')

@@ -89,7 +89,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
     if (size === '3' && !down && !gate)
       for (const key in arms) arms[key] ??= baseline
     const names = Object.keys(arms)
-    const rounds = mode === 'heads' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
+    const rounds = mode === 'heads' || mode === 'split' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
       mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
