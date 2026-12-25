@@ -1,5 +1,8 @@
 # Inference design
 
+The [subgroup experiments](subgroups.md) use the same browser and native
+device setup and batch graph. They leave the serial decoder unchanged.
+
 The [3B packing study](reuse.md) tests an alternative Q4 order shared
 by prefill and decode and measures its loading and buffer costs.
 

@@ -154,3 +154,54 @@ export function attentionPlan(name, config, limits) {
   return { name, bytes, rows, span, lanes, stage,
     code: simple ? shared(config) : blocked(config, combine, rows, span, stage) }
 }
+
+// One workgroup per live query and head. Each lane scores one key,
+// then owns a slice of the output. Keep all lanes active for the shuffle.
+export function subgroupAttention({ heads, kvHeads, headSize, kv }, lanes) {
+  const width = headSize / 4
+  if (![16, 32].includes(lanes) || width % lanes) throw Error('Unsupported attention width')
+  const each = fn => Array.from({ length: width / lanes }, (_, i) => fn(i, i * lanes)).join('\n')
+  return { name: 'subgroup', bytes: 0, rows: 1, span: 1, lanes, code: `
+enable subgroups;
+${bindings('vec4f')}
+@compute @workgroup_size(${lanes}) fn main(@builtin(workgroup_id) group: vec3u,
+    @builtin(local_invocation_index) local: u32, @builtin(subgroup_invocation_id) lane: u32,
+    @builtin(num_subgroups) count: u32) {
+  let head = (group.y * ${heads}u + group.x) * ${width}u;
+  let kv = group.x / ${heads / kvHeads}u * ${width}u;
+  let end = step.y + group.y + 1u;
+  // Even when the minimum size covers this workgroup, an implementation
+  // may split it. In that case each invocation computes its own softmax.
+  let single = count == 1u;
+  let col = select(local, lane, single);
+  let block = select(1u, ${lanes}u, single);
+  var peak = -3.402823466e38f;
+  var total = 0.0;
+  ${each(i => `var result${i} = vec4f(0);`)}
+  for (var base = 0u; base < end; base += block) {
+    let key = base + select(0u, lane, single);
+    var score = -3.402823466e38f;
+    if (key < end) {
+      var sum = 0.0;
+      for (var j = 0u; j < ${width}u; j++) {
+        sum += dot(q[head+j], keys[key * ${kv / 4}u + kv+j]);
+      }
+      score = sum * ${1 / Math.sqrt(headSize)};
+    }
+    let old = peak;
+    peak = max(peak, subgroupMax(score));
+    let scale = exp(old - peak);
+    let weight = select(0.0, exp(score - peak), key < end);
+    let sum = subgroupAdd(weight);
+    total = total * scale + select(weight, sum, single);
+    ${each(i => `result${i} *= scale;`)}
+    for (var t = 0u; t < min(block, end - base); t++) {
+      var p = weight;
+      if (single) { p = subgroupShuffle(weight, t); }
+      let index = (base+t) * ${kv / 4}u + kv + col;
+      ${each((i, offset) => `result${i} += p * values[index + ${offset}u];`)}
+    }
+  }
+  ${each((i, offset) => `outVec[head + col + ${offset}u] = result${i} / total;`)}
+}` }
+}

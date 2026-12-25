@@ -1,5 +1,8 @@
 # FP32 register tiles and split-K for Q4 prefill
 
+The [subgroup study](subgroups.md) times activation shuffles with the
+selected eight-way split and includes the final reduction in each sample.
+
 [Issue #49](https://github.com/takahirox/Soku/issues/49) tests whether
 changing the inner arithmetic and distributing a long reduction among
 workgroups improves time to the first ID. The comparison with WebLLM

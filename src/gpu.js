@@ -10,17 +10,22 @@ export class SetupError extends Error {}
 export class BatchSetupError extends SetupError {}
 
 // The backend owns the device and its allocations for exactly one model.
-export async function connect(api, half = false) {
+export async function connect(api, half = false, subgroups = false) {
   const adapter = await api?.requestAdapter({ powerPreference: 'high-performance' })
   if (!adapter) throw Error('No WebGPU adapter. Check GPU drivers and use a WebGPU browser on localhost.')
   const info = adapter.info ?? {}
   const requestHalf = half && adapter.features?.has('shader-f16')
+  const requestGroups = subgroups && adapter.features?.has('subgroups')
+  const requiredFeatures = []
+  if (requestHalf) requiredFeatures.push('shader-f16')
+  if (requestGroups) requiredFeatures.push('subgroups')
   let device
   try {
-    device = await adapter.requestDevice(requestHalf ?
-      { label: 'Soku', requiredFeatures: ['shader-f16'] } : { label: 'Soku' })
+    device = await adapter.requestDevice(requiredFeatures.length ?
+      { label: 'Soku', requiredFeatures } : { label: 'Soku' })
   } catch (error) {
     // A failed request can consume the adapter.
+    if (requestGroups) return connect(api, half)
     if (!requestHalf) throw error
     return connect(api)
   }
@@ -30,6 +35,8 @@ export async function connect(api, half = false) {
     throw Error('Insufficient WebGPU compute limits for Soku')
   }
   const description = {
+    ...(subgroups && { subgroups: Boolean(device.features?.has('subgroups')),
+      subgroupMinSize: info.subgroupMinSize, subgroupMaxSize: info.subgroupMaxSize }),
     vendor: info.vendor, architecture: info.architecture, device: info.device,
     description: info.description, fallback: info.isFallbackAdapter,
     maxBindingBytes: limits.maxStorageBufferBindingSize, shaderF16: Boolean(device.features?.has('shader-f16')),

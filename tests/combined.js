@@ -154,7 +154,8 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
       args[args.indexOf(output.out)] = fresh
       output.out = fresh
     }
-    const kernel = gpu.kernel(mode, layout.combined(n, mode, shape, half, kv, half ? { ...precision, gate: false } : {}, fma), [packed || input, ...args], m / shape.channels)
+    const kernel = gpu.kernel(mode, layout.combined(n, mode, shape, half, kv, half ? { ...precision, gate: false } : {}, fma,
+      gpu.info.subgroups && mode === 'qkv' ? { shuffle: true } : undefined), [packed || input, ...args], m / shape.channels)
     await compare(mode, outputs, pass => kernel(pass, Math.ceil(rows / shape.rows)))
   }
   await combined('qkv', [q, k, v], [q.w, q.out, k.w, v.w, k.out, v.out, q.b, k.b, v.b], shapes.attn_q, n + 2 * kv)
@@ -210,11 +211,11 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
 }
 
 export async function verify(api, arithmetic = false) {
-  const gpu = await connect(api, true)
+  const gpu = await connect(api, true, arithmetic === 'subgroups')
   try {
     const records = []
     if (gpu.info.fallback !== false) throw Error('Hardware GPU required')
-    if (arithmetic === 'fma') {
+    if (arithmetic === 'fma' || arithmetic === 'subgroups') {
       for (const layout of [gguf, split])
         records.push(await exercise(gpu, models['3b'], layout, true, false, undefined, true))
       return { adapter: gpu.info, records }

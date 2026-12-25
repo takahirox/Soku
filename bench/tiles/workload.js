@@ -1,3 +1,4 @@
+import { screenSubgroups } from './subgroups.js'
 import { gateWork, screenGate } from './gate.js'
 import { screenDown } from './down.js'
 import { gpuPrefill, screenPacking } from './reuse.js'
@@ -13,11 +14,12 @@ function check(ok, message) {
 }
 
 // Request timestamps uniformly. Only isolated passes write them.
-async function open(api, read, variant, plan) {
+async function open(api, read, variant, plan, feature) {
   const adapter = await api.requestAdapter({ powerPreference: 'high-performance' })
   const requiredFeatures = adapter.features.has('timestamp-query') ? ['timestamp-query'] : []
+  if (feature === 'screen' && adapter.features.has('subgroups')) requiredFeatures.push('subgroups')
   const instrumented = { requestAdapter: () => ({
-    info: adapter.info, features: adapter.features, requestDevice: options => adapter.requestDevice({
+    info: adapter.info, features: feature === 'mask' ? new Set([...adapter.features].filter(f => f !== 'subgroups')) : adapter.features, requestDevice: options => adapter.requestDevice({
       ...options, requiredFeatures: [...requiredFeatures, ...(options.requiredFeatures ?? [])],
     }),
   }) }
@@ -34,6 +36,7 @@ async function open(api, read, variant, plan) {
   const kernel = gpu.kernel.bind(gpu)
   gpu.kernel = (label, code, bindings, groups) => {
     const run = kernel(label, code, bindings, groups)
+    if (feature === 'screen' && label === 'rms') projections.rms = { bindings }
     if (label === 'matmul.q4_0' && bindings[1].label.endsWith('.ffn_down.weight'))
       projections.lastDown = { bindings }
     if (label === 'batch.swiglu') projections.lastGate = { bindings }
@@ -45,7 +48,9 @@ async function open(api, read, variant, plan) {
       projections[label] ??= { run, bindings }
     return run
   }
-  return { model, projections, rotations, info: { ...info, upload: gpu.upload, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
+  return { model, projections, rotations, info: { ...info,
+    ...(feature && { subgroupSupport: { advertised: adapter.features.has('subgroups'),
+      enabled: gpu.device.features.has('subgroups'), min: adapter.info.subgroupMinSize, max: adapter.info.subgroupMaxSize } }), upload: gpu.upload, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
 }
 
 export async function isolate({ model: { gpu, info }, projections, rotations }, screen = false, combined = false, rope = false) {
@@ -155,7 +160,12 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate }) {
+export async function run(api, read, { variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+  if (subgroups && screen) {
+    const current = await open(api, read, variant, null, 'screen')
+    try { return await screenSubgroups(current, fixtures.near.promptIds) }
+    finally { current.model.gpu.close() }
+  }
   if (gate && screen) {
     const current = await open(api, read, variant, arms.A)
     try { return await screenGate(current, fixtures.long.promptIds) }
@@ -220,7 +230,13 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     const decodeMs = budget === 1 ? 0 : (budget - 1) * 1000 / result.decodeTokensPerSecond
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
-    const plan = arms[arm] ?? expected
+    const masked = subgroups && arm === 'F'
+    const plan = masked ? expected : arms[arm] ?? expected
+    if (subgroups) {
+      check(JSON.stringify(batchPlan.subgroups) === JSON.stringify(plan.subgroups) &&
+        (masked ? model.gpu.subgroupFallback === 'Unsupported subgroups' : !model.gpu.subgroupFallback),
+        'Unexpected subgroup selection ' + arm + ' ' + model.gpu.subgroupFallback)
+    }
     if (reuse) {
       const layout = plan.packing ? 'tile16x' + plan.packing * 32 : 'split'
       check(model.info.weightLayout === layout && model.gpu.upload.packing === plan.packing, 'Packing mismatch')
@@ -242,7 +258,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
     if (mixed) {
       if (precision || rope) check(JSON.stringify(batchPlan.precision) === JSON.stringify(plan.precision) &&
         !dispatches.convert && model.gpu.device.features.has('shader-f16'), 'Unexpected precision path')
-      if (attention || precision || rope) check(batchPlan.attention === plan.attention &&
+      if (attention || precision || rope) check(batchPlan.attention === (plan.subgroups?.attention ? 'subgroup' : plan.attention) &&
         dispatches.attention === model.info.config.layers * (prefillSubmissions + budget - 1), 'Unexpected attention path')
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
@@ -253,6 +269,7 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       const { layers, width, hidden } = model.info.config
       gateSlabs = Array.from({ length: prefillSubmissions }, (_, i) =>
         gateWork(Math.min(64, promptIds.length - i * 64), width, hidden, batchPlan.gate))
+      if (plan.subgroups?.gate) for (const slab of gateSlabs) slab.workgroupBytes = slab.tiles.map(() => 4096)
       const tiles = gateSlabs.flatMap(s => s.tiles)
       const guarded = plan.gate ? tiles.filter(t => t.guarded).length : 0
       if (plan.gate) fullGates = (tiles.length - guarded) * layers
@@ -284,13 +301,16 @@ export async function run(api, read, { variant, fixtures, arms, schedule, stopSc
       nativeDecode: result.decodeTokensPerSecond, greedyDispatches: dispatches['greedy.final'], prefill: result.prefill }
     records.push({ arm, gateSlabs, workload, round, restart, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
       decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches: { ...dispatches }, gpuBufferBytes,
+      ...(subgroups && { subgroupFallback: model.gpu.subgroupFallback }),
       workgroupBytes: batchPlan.shapes ? Object.fromEntries(Object.entries(batchPlan.shapes)
-        .map(([key, shape]) => [key, key === 'ffn_gate' && batchPlan.ffn ?
+        .map(([key, shape]) => [key, plan?.subgroups?.[{
+          attn_q: 'qkv', attn_k: 'qkv', attn_v: 'qkv', attn_output: 'output', ffn_gate: 'gate', ffn_up: 'gate', ffn_down: 'down',
+        }[key]] ? shape.channels * shape.depth * 2 * (['ffn_gate', 'ffn_up'].includes(key) ? 2 : 1) : key === 'ffn_gate' && batchPlan.ffn ?
           pairStorage(shape, batchPlan.half) : storage(shape, batchPlan.half)])) : tileStorage(batchPlan.tile), batchSetupMs: round === 'first' ? model.gpu.batchSetupMs : 0 })
   }
   try {
     for (const arm of names) {
-      const current = models[arm] = await open(api, read, variant, arms[arm])
+      const current = models[arm] = await open(api, read, variant, arms[arm], subgroups && (arm === 'F' ? 'mask' : 'observe'))
       configs[arm] = current.info
       await trial(arm, 'long', 'first')
       if (products) {
