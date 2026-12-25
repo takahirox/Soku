@@ -22,6 +22,9 @@ export const screens = {
     { shape: geometry(16, 16, 32), fma: true }, { shape: geometry(32, 32, 64), fma: true }],
   split: [{}, { parts: 2 }, { parts: 4 }, { parts: 8 }, { parts: 4, tree: true },
     { parts: 8, tree: true }, { parts: 4, shape: wide }, { parts: 4, shape: wide, lanes: 128 }],
+  wide: [{}, { shape: wide, lanes: 128 }, { shape: wide, fma: true, lanes: 128 },
+    { shape: wide, parts: 2 }, { shape: wide, parts: 8 }, { shape: wide, parts: 2, lanes: 128 },
+    { shape: wide, fma: true, parts: 2, lanes: 128 }, { shape: wide, fma: true, parts: 4, lanes: 128 }],
   joint: [{}, { fma: true }, ...[2, 4, 8].flatMap(parts => [
     { parts, fma: true }, { parts, fma: true, shape: wide },
   ])],
@@ -52,7 +55,7 @@ export async function screenDown({ model, projections, info }, ids) {
     check(weight.label === `blk.${layers - 1}.ffn_down.weight` && batchPlan.precision?.gate &&
       !batchPlan.precision.products && !batchPlan.down && !gpu.batchFallback, 'Wrong down graph')
     for (const [series, entries] of Object.entries(screens)) {
-      if (rows !== 32 && series !== 'arithmetic') continue
+      if (rows === 63 && series !== 'arithmetic') continue
       const schedule = [], results = [], runs = []
       for (const { shape = batchPlan.shapes.ffn_down, ...down } of entries) {
         const plan = downResources(down, shape, n, m, 64, device.limits)
