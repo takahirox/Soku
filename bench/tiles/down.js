@@ -6,8 +6,8 @@ import { selectedPlan } from './precision.js'
 export function downArms(size, mode) {
   const base = selectedPlan(size)
   if (mode === 'production') return { A: base, P: null }
-  const arm = down => ({ ...base, down })
-  const parts = 4
+  const arm = down => ({ ...base, shapes: { ...base.shapes, ffn_down: wide }, down })
+  const parts = 8
   return { A: null, B: arm({ fma: true }), C: arm({ parts }), D: arm({ parts, fma: true }) }
 }
 

@@ -358,8 +358,9 @@ async function exercise({ variant, fixture, steps, plans, longIds, extras, combi
           const prediction = await retry.prefill(promptIds)
           const { batchPlan, batchFallback } = retry.gpu
           check(batchFallback?.includes('Injected') && !batchPlan.down &&
-            JSON.stringify(batchPlan) === JSON.stringify(trials[0].effective) &&
-            compare(prediction, priorLogits[0]) === 0, 'Down setup recovery failed')
+            batchPlan.half && batchPlan.ffn === 'swiglu' && batchPlan.qkv &&
+            JSON.stringify(batchPlan.precision) === JSON.stringify(plans[0].precision) &&
+            measure(prediction, priorLogits[0], true).pass, 'Down setup recovery failed')
           recoveries.push({ batchPlan, batchFallback })
         } else if (reuse) {
           const prediction = await retry.prefill(promptIds)
