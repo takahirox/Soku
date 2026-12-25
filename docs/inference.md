@@ -54,7 +54,7 @@ In a batch, the first uniform word supplies the live row count and the
 second supplies the absolute chunk start.
 Single-token embedding still uses the first word for its local row.
 
-### Default 0.5B checkpoints
+### 0.5B checkpoints
 
 Matrix dimensions below are GGUF order, with contiguous input channels
 first. Block tensors have the prefix `blk.0.` through `blk.23.`.
@@ -166,10 +166,28 @@ and greedy selection still apply.
 
 ## Browser loading
 
+The selector defaults to 3B (2.00 GB). Options include 1.5B (1.07 GB)
+and 0.5B (429 MB). Only **Load model** requests weights. It uses the
+same [revision, filename and hash](../src/artifacts.js) as the CLI and
+comparison fixtures. The browser streams into one fixed-size byte array,
+rejecting short and oversized responses. The shared loader requires the
+selected variant's digest before saving or preparing GPU resources.
+**Choose GGUF** instead detects the verified local variant, including
+0.5B FP16, and skips persistence.
+
+Use hardware WebGPU on HTTPS or localhost. Budget several times the GGUF
+size for host and GPU memory during setup, plus browser storage for each
+cached file. If the device runs out of memory or hits a compute limit,
+choose a smaller download and click **Load model** again. Changing the
+selection releases the previous GPU device and disables generation until
+the new model is ready. The loaded label shows the actual size and format.
+
 [The cache coordinator](../web/checkpoint.js) takes an exclusive Web Lock
-named for the pinned OPFS file. Reads, retries and clearing wait for
-pending persistence across tabs. An explicit load with inaccessible
-storage can still run from memory. Only a verified download starts a save.
+named for the pinned OPFS file, `soku-<sha256>.gguf`. Each size has its
+own lock and `.part` file. The original 0.5B cache key still works.
+Reads, retries and clearing wait for pending persistence of that size
+across tabs. Clear removes only the selected cache and temporary file.
+An explicit load with inaccessible storage can still run from memory. Only a verified download starts a save.
 The writer streams views of the same GGUF into a temporary entry, closes
 it, checks its size and moves it to the established name. The UI reports
 success only after publication. A page hide signals cancellation and the

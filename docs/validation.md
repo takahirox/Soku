@@ -127,7 +127,7 @@ host allocations. Q4 weights occupy 422,782,464 bytes in original formats.
 ## Issue #11 loading validation
 
 See [the protocol, decision and raw timings](loading.md). After the
-ordinary build and model verification, run `npm run test:loading` for the
+ordinary build and `npm run models -- q4_0 1.5b 3b`, run `npm run test:loading` for the
 [Chrome lifecycle suite](../tests/loading.js). It injects failures around
 real model reads, WebGPU and OPFS. It checks cancellation, duplicate
 clicks, truncated and corrupt responses, device failure during I/O, denied

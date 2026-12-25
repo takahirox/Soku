@@ -5,7 +5,7 @@ import { prepare, rowsPerShard, supportsBatch } from '../src/qwen.js'
 import { attentionKernels } from '../src/kernels.js'
 import { pinsFor } from '../bench/compare/pins.js'
 import { scalingProtocol } from '../bench/compare/protocol.js'
-import { hashes, filename, variantFor, sizes } from '../src/artifacts.js'
+import { checkpoints, hashes, filename, variantFor, sizes } from '../src/artifacts.js'
 
 // Model directories with byte ranges only. No weights or WebGPU needed.
 function directory({ layers, heads, width, hidden, kv, output }) {
@@ -48,10 +48,20 @@ function directory({ layers, heads, width, hidden, kv, output }) {
 test('model selection pins distinct checkpoints and competitor artifacts', () => {
   assert.throws(() => variantFor('7'))
   assert.throws(() => filename('3b-fp16'))
+  assert.deepEqual(Object.keys(checkpoints), ['q4_0', '1.5b', '3b'])
+  assert.deepEqual(Object.values(checkpoints).map(c => c.bytes), [428730208, 1066227232, 1997879712])
   for (const size of sizes) {
     const variant = variantFor(size)
     const pins = pinsFor(size)
-    assert.equal(pins['gguf/' + filename(variant)].sha256, hashes[variant])
+    const { sha256, source } = pins['gguf/' + filename(variant)]
+    const checkpoint = checkpoints[variant]
+    assert.equal(sha256, hashes[variant])
+    assert.equal(checkpoint.sha256, sha256)
+    assert.equal(checkpoint.url, source)
+    assert.ok(source.startsWith(`https://huggingface.co/Qwen/Qwen2.5-${size}B-Instruct-GGUF/resolve/`))
+    assert.ok(source.endsWith('/' + filename(variant)))
+    assert.equal(checkpoint.size, size)
+    assert.equal(checkpoint.variant, variant)
     const protocol = scalingProtocol(size)
     assert.equal(protocol.configs.soku.expectedVariant, variant)
     assert.equal(protocol.fixtures.long.promptIds.length, 225)
