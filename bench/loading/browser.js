@@ -34,7 +34,8 @@ export async function withBrowser(arms, run) {
   let browser
   try {
     browser = await chromium.launch({ channel: 'chrome', headless: true })
-    const page = await browser.newPage()
+    const context = await browser.newContext()
+    const page = await context.newPage()
     const origin = 'http://127.0.0.1:' + server.address().port
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
