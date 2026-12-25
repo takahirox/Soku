@@ -9,8 +9,8 @@ function check(ok, message) {
 
 // Dyadic operands keep every partial exact, even with different K orders.
 // Distinct signed scales for each block and matrix exercise both reductions.
-export async function verify(api) {
-  const gpu = await connect(api, true)
+export async function verify(api, shuffle = false) {
+  const gpu = await connect(api, true, shuffle)
   try {
     check(gpu.info.shaderF16 && gpu.info.fallback === false, 'Hardware shader-f16 required')
     const { device } = gpu
@@ -40,7 +40,7 @@ export async function verify(api) {
       const input = buffer(x, storage)
       const y = new Float16Array(64 * m).fill(NaN)
       const output = buffer(y, storage), read = gpu.staging(y.byteLength)
-      for (const parts of [1, 2, 4]) {
+      for (const parts of shuffle ? [1] : [1, 2, 4]) {
         const poison = new Float32Array(64 * parts * m * 2).fill(NaN)
         const scratch = buffer(poison, storage), stage = gpu.staging(poison.byteLength)
         const expected = new Float32Array(poison.length)
@@ -65,7 +65,9 @@ export async function verify(api) {
             return buffer(layout.pack ? layout.pack(bytes) : bytes)
           })
           for (const fma of [false, true]) for (const tail of ['fixed', 'mask', 'prefix', 'adaptive']) {
+            if (shuffle && (!fma || tail !== 'adaptive')) continue
             const plan = gateResources({ parts, fma, tail }, shape, n, m, 64, device.limits)
+            if (shuffle) plan.shuffle = true
             const run = gateKernel(gpu, layout, n, m, shape, plan, [input, gate, output, up], scratch, step)
             const lengths = [1, 2, 4, 8, 9, 16, 17, 31, 32, 33, 42, 49, 63, 64]
             let maxError = 0

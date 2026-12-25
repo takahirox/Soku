@@ -1,3 +1,4 @@
+import { subgroupArms, subgroupBase } from './subgroups.js'
 import { gateArms, gateBase } from './gate.js'
 import { downArms } from './down.js'
 import { reuseArms } from './reuse.js'
@@ -15,19 +16,21 @@ import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { combinations } from './combined.js'
 import { run } from './workload.js'
 
-const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, down, gate, 'restart-only': restartOnly } } = parseArgs({ options: {
+const { values: { mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, down, subgroups, gate: gateStudy, 'restart-only': restartOnly } } = parseArgs({ options: {
   'restart-only': { type: 'boolean' },
-  gate: { type: 'boolean' }, down: { type: 'boolean' }, reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
+  subgroups: { type: 'boolean' }, gate: { type: 'boolean' }, down: { type: 'boolean' }, reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
+const gate = gateStudy || subgroups
 const precision = stores || products
 if (restartOnly) assert.ok((reuse || down || gate) && mode !== 'screen', 'Restart trials require a reuse or down generation mode')
-assert.ok((['screen', 'final', 'production'].includes(mode) || (gate && mode === 'split') || (stores && mode === 'stores') || (reuse && ['alternate', 'heads'].includes(mode))) && /^[-a-z0-9]+$/.test(tag))
+assert.ok((['screen', 'final', 'production'].includes(mode) || (subgroups && mode === 'isolate') || (gateStudy && mode === 'split') || (stores && mode === 'stores') || (reuse && ['alternate', 'heads'].includes(mode))) && /^[-a-z0-9]+$/.test(tag))
 assert.ok([projections, combined, rope, stores, products, attention, reuse, down, gate].filter(Boolean).length <= 1)
 const mixed = rope || precision || projections || combined || attention || reuse || down || gate
 const A = { tile: 4, capacity: 32 }
 const sets = {}
-if (gate) sets['gate-' + mode] = null
+if (subgroups) sets['subgroups-' + mode] = null
+else if (gate) sets['gate-' + mode] = null
 else if (down) sets['down-' + mode] = null
 else if (reuse) sets['reuse-' + mode] = null
 else if (rope) sets['rope-' + mode] = null
@@ -67,6 +70,10 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   const near = { prompt: long.prompt.replace(' apple', ' apple'.repeat(256)), budget: 17,
     promptIds: [...long.promptIds.slice(0, 28), ...Array(255).fill(23268), ...long.promptIds.slice(28)] }
   const fixtures = { long, near, short, extended }
+  if (subgroups && mode === 'isolate') {
+    assert.equal(size, '3')
+    delete fixtures.extended
+  }
   if (gate && size === '3' && ['final', 'production'].includes(mode)) {
     fixtures.edge33 = { prompt: 'Count from 1', promptIds: [...short.promptIds.slice(0, 28), ...short.promptIds.slice(-5)], budget: 1 }
     for (const count of [63, 64, 65, 224, 511]) {
@@ -81,14 +88,14 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
     const baseline = selectedPlan(size)
-    const arms = gate ? gateArms(size, mode) : down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
+    const arms = subgroups ? subgroupArms(size, mode) : gate ? gateArms(size, mode) : down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     // Freeze earlier studies on their respective 3B graphs.
     if (size === '3' && !gate)
       for (const key in arms) arms[key] ??= down ? gateBase(size) : baseline
     const names = Object.keys(arms)
-    const rounds = mode === 'heads' || mode === 'split' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
+    const rounds = subgroups && names.length === 3 ? 12 : mode === 'heads' || mode === 'split' ? 12 : products ? (mode === 'screen' ? names.length : 8) :
       mode === 'stores' || (precision && mode === 'production') ? 16 : mode === 'screen' ? names.length : mixed && names.length === 5 ? 10 : 8
     const schedule = Array.from({ length: rounds }, (_, i) => {
       const offset = i % names.length
@@ -96,13 +103,13 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
       return Math.floor(i / names.length) % 2 ? order.reverse() : order
     })
     const screen = (projections || products || reuse || down || gate) && mode === 'screen'
-    const expected = gate ? (size === '3' ? gateArms(size, 'final').D : gateBase(size)) : down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
+    const expected = subgroups ? subgroupBase(size) : gate ? (size === '3' ? gateArms(size, 'final').D : gateBase(size)) : down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
       down || reuse || products || mode === 'production' ? baseline : undefined
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.
     const stopSchedule = gate || down || reuse || precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
       Array.from({ length: 24 }, (_, i) => i % 2 ? names.toReversed() : names) : undefined
-    const options = { gate, down, reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse || down || gate, precision: precision || reuse || down || gate, attention, screen, expected }
+    const options = { subgroups, gate, down, reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse || down || gate, precision: precision || reuse || down || gate, attention, screen, expected }
     // Keep first use, warmups and the balanced stop schedule. Skip ordinary trials and timestamp replays.
     if (restartOnly) options.schedule = []
     async function save(runtime, data) {

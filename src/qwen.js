@@ -1,7 +1,8 @@
 import { gateKernel, gateResources } from './gate.js'
 import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
-import { attentionPlan } from './attention.js'
+import { subgroupWidth } from './subgroups.js'
+import { attentionPlan, subgroupAttention } from './attention.js'
 import { models, vocab, context } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tiledQ4, tileRows } from './q4.js'
@@ -39,7 +40,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
-  const { down: schedule, gate: gateSchedule, ...base } = options.prefillPlan ?? {}
+  const { down: schedule, gate: gateSchedule, subgroups, ...base } = options.prefillPlan ?? {}
   const request = schedule || gateSchedule ? base : options.prefillPlan
   const normal = selectBatch(tensors.get('token_embd.weight').format, gpu.device.limits, config)
   const eligible = request?.shapes && normal && normal !== baseline &&
@@ -124,7 +125,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment, kernel, coefficients) {
     const batch = rows > 1
     const rotation = coefficients ? wgsl.attentionKernels(config, true).rotate : rotate
-    const { qkv, ffn, precision } = experiment ?? {}
+    const { qkv, ffn, precision, collectives } = experiment ?? {}
     const activation = (name, n, half) => allocate(name, n * rows * (half ? 2 : 4))
     const x = allocate('residual', width * rows * 4, null,
       GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
@@ -138,7 +139,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
     const partials = experiment?.gate?.scratchBytes && allocate('gate partials', experiment.gate.scratchBytes)
     const body = [], head = []
     function normalize(list, name) {
-      list.push(gpu.kernel('rms', precision?.norm ? wgsl.rmsHalf : wgsl.rms, [x, single(name + '.weight'), norm], 1))
+      const code = collectives?.rms ? wgsl.subgroupRmsHalf : precision?.norm ? wgsl.rmsHalf : wgsl.rms
+      list.push(gpu.kernel('rms', code, [x, single(name + '.weight'), norm], 1))
       if (compact) list.push(gpu.kernel('convert', convert(width), [norm, compact], Math.ceil(width / 256)))
     }
     let paths
@@ -154,11 +156,13 @@ export async function prepare(gpu, tensors, status, options = {}) {
           const down = input === gate
           const direct = down && precision?.gate
           if (down && experiment?.down) {
-            list.push(downKernel(gpu, source, n, count, mode, shape, direct, experiment.down, bindings, scratch))
+            const schedule = collectives?.down ? { ...experiment.down, shuffle: true } : experiment.down
+            list.push(downKernel(gpu, source, n, count, mode, shape, direct, schedule, bindings, scratch))
             continue
           }
           const products = down && ['down', 'all'].includes(precision?.products) && (paths?.down ?? true)
-          const code = shape ? source.panel(n, mode, shape, experiment.half, packed || direct, products) :
+          const code = shape ? source.panel(n, mode, shape, experiment.half, packed || direct, products,
+            collectives?.output && !down ? { shuffle: true } : undefined) :
             source.matmul(n, mode, tile)
           const run = gpu.kernel('matmul.q4_0', code, bindings, count / (shape?.channels ?? (tile === tileRows ? 8 : 32)))
           list.push((pass, length) => run(pass, Math.ceil(length / (shape?.rows ?? tile))))
@@ -171,13 +175,15 @@ export async function prepare(gpu, tensors, status, options = {}) {
     }
     function combined(mode, shape, buffers, channels) {
       if (mode === 'swiglu' && experiment.gate) {
-        body.push(gateKernel(gpu, projectionLayout ?? gguf, width, channels, shape, experiment.gate,
+        body.push(gateKernel(gpu, projectionLayout ?? gguf, width, channels, shape,
+          collectives?.gate ? { ...experiment.gate, shuffle: true } : experiment.gate,
           [norm, ...buffers], partials, step))
         return
       }
       const policy = paths?.[mode === 'qkv' ? 'qkv' : 'ffn']
       const code = (projectionLayout ?? gguf).combined(width, mode, shape, experiment.half, kv,
-        paths ? { ...precision, policy, products: policy ? 'all' : undefined } : precision)
+        paths ? { ...precision, policy, products: policy ? 'all' : undefined } : precision,
+        false, collectives?.qkv && mode === 'qkv' ? { shuffle: true } : undefined)
       const run = gpu.kernel('batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
       body.push((pass, length) => run(pass, Math.ceil(length / shape.rows)))
     }
@@ -301,6 +307,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
         (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
       return { x, body, ids, gather, capacity, tile, initialize, details: {
+        ...(choice.collectives && { subgroups: choice.collectives }),
         ...(choice.gate && { gate: choice.gate }),
         ...(choice.down && { down: choice.down }),
         ...(lookup && { ropeTable: true }),
@@ -353,8 +360,25 @@ export async function prepare(gpu, tensors, status, options = {}) {
       if (!batch && schedule) {
         if (downPlan) {
           const current = { ...plan, shapes: { ...plan.shapes, ffn_down: downShape }, down: downPlan }
-          if (gatePlan) batch = await optional({ ...current, gate: gatePlan })
-          else if (gateSchedule) gpu.batchFallback ??= 'Unsupported gate schedule'
+          if (gatePlan) {
+            const selected = { ...current, gate: gatePlan }
+            // Retry the complete selected graph on a healthy setup failure.
+            // No subgroup code is carried into any fallback.
+            if (subgroups) {
+              const lanes = subgroupWidth(gpu.info)
+              if (device.features.has('subgroups') && lanes && kernel?.name === 'combined' && plan.qkv) {
+                try {
+                  batch = await setupBatch({ ...selected, collectives: subgroups },
+                    subgroups.attention ? subgroupAttention(config, lanes) : kernel)
+                } catch (error) {
+                  if (!(error instanceof SetupError)) throw error
+                  gpu.check()
+                  gpu.subgroupFallback = error.message
+                }
+              } else gpu.subgroupFallback = 'Unsupported subgroups'
+            }
+            batch ??= await optional(selected)
+          } else if (gateSchedule) gpu.batchFallback ??= 'Unsupported gate schedule'
           batch ??= await optional(current)
         } else gpu.batchFallback ??= 'Unsupported down schedule'
       }

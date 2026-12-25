@@ -189,6 +189,7 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
     { kv, narrow, products, schedule } = {}) {
   if (!half && (packed || products || narrow)) throw Error('Mixed panels require shader-f16')
   const { parts = 1, lanes = 64, fma, unroll = 1, panels, guarded, mask, offset } = schedule ?? {}
+  const shuffle = schedule?.shuffle
   const pair = mode === 'joint' || mode === 'swiglu'
   const grouped = mode === 'qkv'
   const inputs = ['a', 'c', 'd', 'e']
@@ -230,22 +231,44 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
     `${sum}${i} = fma(vec4f(v${i}.${c}), ${prefix}w${c}, ${sum}${i});`).join('\n      ') :
     `${sum}${i} += ${dot(i, prefix)};`
   const guard = (condition, body) => condition ? `if (${condition}) { ${body} }` : body
+  // One stripe per token within each subgroup. Its channels load
+  // consecutive activation vectors, then exchange them in K order.
+  // If stripes cannot be formed, retain local indexing and load directly.
+  if (shuffle && (!half || products || vectors % cols || unroll !== 1))
+    throw Error('Unsupported shuffle panel')
+  const stripe = i => `lane / ${cols}u + ${i * stride}u`
+  const load = index => half && !packed ? `vec4h(clamp(${index}, vec4f(-65504), vec4f(65504)))` : index
+  function activation(i) {
+    const row = stripe(i)
+    const live = guarded && `token + ${row} < step.x`
+    const math = `${accumulate(i, '', 'sum')}
+      ${pair ? accumulate(i, 'u', 'other') : ''}`
+    if (!shuffle) return guard(mask && live, `
+      let v${i} = ${widen(`inputs[(${row}) * ${vectors}u + k]`)};
+      ${math}`)
+    // Never predicate the shuffle on a live row, including masked tails.
+    return `
+      if (k % ${cols}u == 0u || !full) {
+        let index = (token + ${row}) * ${n / 4}u + b * 8u + k + select(0u, channel, full);
+        ${guard(live, `owned${i} = ${load('x[index]')};`)}
+      }
+      var v${i} = vec4f(owned${i});
+      if (full) { v${i} = vec4f(subgroupShuffle(owned${i}, sub - channel + k % ${cols}u)); }
+      ${guard(mask && live, math)}`
+  }
   const step = `
       let base = channel * ${4 * vectors}u + k;
       ${inputs.map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
       ${pair ? inputs.map((v, i) => `let u${v} = ${widen(`upWeights[base + ${i * vectors}u]`)};`).join('\n      ') : ''}
       ${fma ? transpose('') : ''}
       ${pair && fma ? transpose('u') : ''}
-      ${each(i => guard(mask && `token + lane / ${cols}u + ${i * stride}u < step.x`, `
-      let v${i} = ${widen(`inputs[(lane / ${cols}u + ${i * stride}u) * ${vectors}u + k]`)};
-      ${accumulate(i, '', 'sum')}
-      ${pair ? accumulate(i, 'u', 'other') : ''}`))}`
+      ${each(activation)}`
   const steps = unroll === 1 ? step.trimStart() : Array.from({ length: unroll }, (_, j) =>
     `{ let k = startK + ${j}u; ${step} }`).join('\n')
   const range = parts === 1 ? `var b = 0u; b < ${n / 32}u` :
     `var b = (part * ${panels}u / ${parts}u) * ${depth / 32}u; b < ((part + 1u) * ${panels}u / ${parts}u) * ${depth / 32}u`
   return `
-${unpack}
+${shuffle ? 'enable subgroups;\n' : ''}${unpack}
 @group(0) @binding(0) var<storage, read> x: array<${packed ? 'vec4h' : 'vec4f'}>;
 ${guarded ? '@group(0) @binding(4) var<uniform> step: vec2u;' : ''}
 ${pair && parts > 1 ? 'struct Pair { gate: vec4f, up: vec4f }' : ''}
@@ -260,20 +283,26 @@ ${grouped ? `
 ${mode === 'joint' ? '@group(0) @binding(4) var<storage, read_write> second: array<vec4f>;' : ''}
 ${pair ? `var<workgroup> upWeights: array<${type}, ${channels * vectors}>;` : ''}
 ${products ? halfDot(products) : ''}
-var<workgroup> inputs: array<${type}, ${rows * vectors}>;
+${shuffle ? '' : `var<workgroup> inputs: array<${type}, ${rows * vectors}>;`}
 var<workgroup> weights: array<${type}, ${channels * vectors}>;
 @compute @workgroup_size(${lanes}) fn main(@builtin(num_workgroups) groups: vec3u,
                                       @builtin(workgroup_id) group: vec3u,
-                                      @builtin(local_invocation_index) lane: u32) {
+                                      ${shuffle ? `@builtin(local_invocation_index) local: u32,
+                                      @builtin(subgroup_invocation_id) sub: u32,
+                                      @builtin(subgroup_size) size: u32,
+                                      @builtin(subgroup_id) id: u32,
+                                      @builtin(num_subgroups) count: u32) {
+  let full = size >= ${cols}u && size * count == ${lanes}u;
+  let lane = select(local, id * size + sub, full);` : '@builtin(local_invocation_index) lane: u32) {'}
   ${parts > 1 ? `let part = group.y % ${parts}u;` : ''}
   let token = ${offset ? offset + 'u + ' : ''}group.y ${parts > 1 ? `/ ${parts}u ` : ''}* ${rows}u;
   let channel = lane % ${cols}u;
   ${each(i => `var sum${i} = vec4f(0);`)}
   ${pair ? each(i => `var other${i} = vec4f(0);`) : ''}
   for (${range}; b += ${depth / 32}u) {
-    for (var j = lane; j < ${rows * vectors}u; j += ${lanes}u) {
-      ${guard(guarded && `token + j / ${vectors}u < step.x`, `inputs[j] = ${half && !packed ? `vec4h(clamp(${src}, vec4f(-65504), vec4f(65504)))` : src};`)}
-    }
+    ${shuffle ? each(i => `var owned${i} = vec4h(0);`) : `for (var j = lane; j < ${rows * vectors}u; j += ${lanes}u) {
+      ${guard(guarded && `token + j / ${vectors}u < step.x`, `inputs[j] = ${load(src)};`)}
+    }`}
     for (var j = lane; j < ${channels * words}u; j += ${lanes}u) {
       let row = j ${interleave ? '%' : '/'} ${interleave ? channels : words}u;
       let word = j ${interleave ? '/' : '%'} ${interleave ? channels : words}u;

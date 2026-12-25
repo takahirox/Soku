@@ -1,5 +1,5 @@
 import { attentionKernels } from '../../src/kernels.js'
-import { attentionPlan, headTiles } from '../../src/attention.js'
+import { attentionPlan, headTiles, subgroupAttention } from '../../src/attention.js'
 import { context, models } from '../../src/gguf.js'
 import { connect } from '../../src/gpu.js'
 
@@ -37,6 +37,10 @@ async function exercise(gpu, config) {
   const result = gpu.staging(q.size)
   const plans = [{ name: 'reference', code: attentionKernels(config).attention, rows: 1, bytes: context * 4 },
     ...['shared', 'blocked', 'combined', ...Object.keys(headTiles)].map(name => attentionPlan(name, config, device.limits)).filter(Boolean)]
+  if (gpu.info.subgroups) {
+    plans.splice(0, plans.length, plans.find(p => p.name === 'combined'), subgroupAttention(config, 16),
+      { ...subgroupAttention(config, 32), name: 'subgroup32' })
+  }
   const kernels = plans.map(({ name, code, rows, bytes, span = 1, lanes, stage }) => {
     const run = gpu.kernel(name, code, [step, q, k, v, out], heads / span)
     return { name, bytes, tile: { rows, span, lanes, stage, groupsX: heads / span }, encode: (pass, n) => run(pass, Math.ceil(n / rows)) }
@@ -127,17 +131,18 @@ async function exercise(gpu, config) {
   return { heads, headSize, timer: timestamps ? 'timestamp-query' : 'host', repeats, cases }
 }
 
-export async function operators(api) {
+export async function operators(api, subgroups = false) {
   const adapter = await api.requestAdapter({ powerPreference: 'high-performance' })
   const gpu = await connect({ requestAdapter: () => ({
-    info: adapter.info, requestDevice: () => adapter.requestDevice({
-      requiredFeatures: adapter.features.has('timestamp-query') ? ['timestamp-query'] : [],
+    info: adapter.info, features: adapter.features, requestDevice: () => adapter.requestDevice({
+      requiredFeatures: [...(adapter.features.has('timestamp-query') ? ['timestamp-query'] : []),
+        ...(subgroups && adapter.features.has('subgroups') ? ['subgroups'] : [])],
     }),
-  }) })
+  }) }, false, subgroups)
   try {
     if (gpu.info.fallback !== false) throw Error('Hardware required')
     const results = { adapter: gpu.info }
-    for (const variant of ['q4_0', '1.5b', '3b']) results[variant] = await exercise(gpu, models[variant])
+    for (const variant of subgroups ? ['3b'] : ['q4_0', '1.5b', '3b']) results[variant] = await exercise(gpu, models[variant])
     return results
   } finally { gpu.close() }
 }

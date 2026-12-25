@@ -127,7 +127,7 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
     }),
   }
   const half = variant !== 'fp16' && prefillPlan?.shapes && prefillPlan.half
-  const gpu = await connect(api, half)
+  const gpu = await connect(api, half, variant === '3b' && Boolean(prefillPlan?.subgroups))
   try {
     const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config, prefillPlan })
     const formats = {}

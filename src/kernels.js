@@ -1,3 +1,4 @@
+import { subgroupSum } from './subgroups.js'
 import { context, models } from './gguf.js'
 
 // Each source specializes a small compute pipeline. All arithmetic after
@@ -76,24 +77,26 @@ ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<f32>;'
   }
 }`
 
-function normalize(half) {
+function normalize(half, subgroup = false) {
   const value = 'x[base+i] * factor * w[i]'
   return `${half ? 'enable f16;' : ''}
-${reduce}
+${subgroup ? subgroupSum : reduce}
 @group(0) @binding(0) var<storage, read> x: array<f32>;
 @group(0) @binding(1) var<storage, read> w: array<f32>;
 @group(0) @binding(2) var<storage, read_write> y: array<${half ? 'f16' : 'f32'}>;
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u,
+                                     ${subgroup ? '@builtin(subgroup_id) id: u32, @builtin(num_subgroups) count: u32,' : ''}
                                      @builtin(local_invocation_index) lane: u32) {
   let n = arrayLength(&w);
   let base = group.y * n;
   var acc = 0.0;
   for (var i = lane; i < n; i += 64u) { acc += x[base+i] * x[base+i]; }
-  let factor = inverseSqrt(sum64(lane, acc) / f32(n) + 1e-6);
+  let factor = inverseSqrt(sum64(${subgroup ? 'id, count' : 'lane'}, acc) / f32(n) + 1e-6);
   for (var i = lane; i < n; i += 64u) { y[base+i] = ${half ? `f16(clamp(${value}, -65504.0, 65504.0))` : value}; }
 }`
 }
 
+export const subgroupRmsHalf = normalize(true, true)
 export const rms = normalize(false)
 export const rmsHalf = normalize(true)
 
