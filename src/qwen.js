@@ -2,7 +2,8 @@ import { gateKernel, gateResources } from './gate.js'
 import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
 import { subgroupWidth } from './subgroups.js'
-import { attentionPlan, subgroupAttention } from './attention.js'
+import { q6Output, selectedLanes } from './q6.js'
+import { attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
 import { models, vocab, context } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tiledQ4, tileRows } from './q4.js'
@@ -145,7 +146,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
     }
     let paths
     function project(list, name, input, output, mode = 'write', override) {
-      const { n, format, parts, layout = override } = weights.get(name + '.weight')
+      const { n, format, parts, layout: stored } = weights.get(name + '.weight')
+      const layout = override ?? stored
       for (const { buffer, first, count } of parts) {
         const packed = Boolean(compact && input === norm)
         const bindings = [packed ? compact : input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]
@@ -206,8 +208,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const bindings = [step, q, k, v, keys, values]
       if (coefficients) bindings.push(coefficients)
       body.push(gpu.kernel(coefficients ? 'rope.lookup' : 'rope', rotation, bindings, heads))
-      const attend = gpu.kernel('attention', kernel?.code ?? attention, [step, q, keys, values, attn], heads / (kernel?.span ?? 1))
-      body.push(kernel?.rows > 1 ? (pass, length) => attend(pass, Math.ceil(length / kernel.rows)) : attend)
+      body.push(bindAttention(gpu, [step, q, keys, values, attn], heads, kernel ?? { code: attention }, kernel?.alternate))
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
       if (!batch && fused) body.push(fused[i])
@@ -233,7 +234,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
     return { x, body, head, buildOutput }
   }
   const { x, body, head, buildOutput } = graph(1)
-  head.push(...await outputKernels(gpu, weights.get('output.weight'), buildOutput))
+  const output = weights.get('output.weight')
+  const lanes = options.prefillPlan?.q6Lanes ?? selectedLanes(gpu.info, output.n)
+  head.push(...await (lanes && output.format === 'q6_k' ?
+    q6Output(gpu, output, lanes, buildOutput) : outputKernels(gpu, output, buildOutput)))
   const embed = table.parts.map(({ buffer }) => gpu.kernel('embedding.' + table.format,
     table.layout ? table.layout.embedding(width) : wgsl.embedding(table.format, width),
     [step, buffer, x], width / 64))
@@ -313,6 +317,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
         ...(lookup && { ropeTable: true }),
         ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
         ...(precision && { precision }),
+        ...(kernel?.alternate && { subgroupLanes: kernel.alternate.lanes }),
         ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes, attentionRows: kernel.rows, headTile: kernel.span }),
       } }
     })
@@ -368,8 +373,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
               const lanes = subgroupWidth(gpu.info)
               if (device.features.has('subgroups') && lanes && kernel?.name === 'combined' && plan.qkv) {
                 try {
-                  batch = await setupBatch({ ...selected, collectives: subgroups },
-                    subgroups.attention ? subgroupAttention(config, lanes) : kernel)
+                  const alternate = subgroups.attention && subgroupAttention(config, lanes)
+                  const chosen = subgroups.adaptive ? { ...kernel, alternate } : alternate || kernel
+                  batch = await setupBatch({ ...selected, collectives: subgroups }, chosen)
                 } catch (error) {
                   if (!(error instanceof SetupError)) throw error
                   gpu.check()
@@ -412,7 +418,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const pass = encoder.beginComputePass(gpu.prefillPass?.())
       if (batch.initialize) batch.initialize(pass)
       for (const run of batch.gather) run(pass, length)
-      for (const run of batch.body) run(pass, length)
+      const policy = batch.details.subgroups?.adaptive
+      const enabled = policy && useSubgroup(policy, start, length)
+      for (const run of batch.body) run(pass, length, enabled)
       pass.end()
       const final = start + length === ids.length
       if (final) {

@@ -1,5 +1,9 @@
 # Q4 prompt prefill on WebGPU
 
+The [adaptive attention study](head.md) compares per-slab switching
+with tiled and subgroup-only prefill. Selection uses the absolute
+end position and live row count before encoding the layer loop.
+
 The [subgroup study](subgroups.md) measures changes to reductions,
 attention and Q4 activation sharing against the full #51 graph.
 

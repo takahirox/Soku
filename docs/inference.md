@@ -168,8 +168,13 @@ See [the Q8 controls, evidence and limitations](q8.md).
 
 ## Q6_K output projection
 
-The larger checkpoints use the shared one-workgroup-per-row matrix-vector
-path. The Q8 byte kernel cannot read Q6_K. Each 210-byte block encodes
+The [packed Q6_K head](head.md) processes four vocabulary rows per
+64-thread workgroup at width 2048 and eight at width 1536 on hardware
+adapters. It preserves the full FP32 logit buffer and the five output
+shard boundaries. Unknown or fallback adapters and optional setup
+failures use the scalar one-workgroup-per-row path on identical bytes.
+
+The Q8 byte kernel cannot read Q6_K. Each 210-byte block encodes
 256 weights with 128 bytes of low nibbles, 64 bytes of high bits, 16 signed
 sub-block scales and one trailing half scale. The shader reconstructs
 each six-bit value, subtracts 32 and applies both scales in f32. There is

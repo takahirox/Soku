@@ -49,7 +49,9 @@
     "bench:reuse": "node bench/tiles/run.js --reuse",
     "test:reuse": "node tests/combined-gpu.js --browser --reuse && node bench/attention/run.js && node tests/scaling.js --reuse 3",
     "bench:attention": "node bench/tiles/run.js --attention",
-    "test:attention": "node bench/attention/run.js && node tests/scaling.js --attention"
+    "test:attention": "node bench/attention/run.js && node tests/scaling.js --attention",
+    "bench:head": "node bench/tiles/run.js --head",
+    "test:head": "node tests/q6-gpu.js && node tests/scaling.js --head"
   },
   "dependencies": {
     "webgpu": "0.6.2"
