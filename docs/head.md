@@ -24,3 +24,65 @@ A/P variation, actual first ID, prefill, decode rate and total time. Require
 repeatable practical improvements distinguishable from that variation,
 including repeat trials for ambiguous outcomes. Keep A when unresolved.
 Apply the existing FP32 and mixed quality gates throughout.
+
+## Design
+
+[Q6_K](../src/q6.js) keeps 210-byte GGUF blocks, including odd blocks
+starting in the high half of a word. A lane extracts sixteen weights.
+Two low words pair planes 0/2 and 1/3, one high word serves all four
+planes, and two scale words supply the four signed bytes. The trailing
+half is unpacked from its original bits. Four FP32 vector products
+accumulate locally. A 64-thread group uses 256 bytes of shared storage
+and a tree reduction within each row. The three geometries produce 8,
+4 or 2 rows per group. No repack, second upload, or persistent scratch
+is required. All five shard bindings must succeed before use. The
+existing scalar path can use the same bytes on setup failure. The
+logit buffer, greedy reduction and seeded CPU sampler are unchanged.
+
+[Attention](../src/attention.js) chooses between existing combined
+(16 × ceil(rows/4) groups, 8704 workgroup bytes) and subgroup
+(16 × rows groups, zero workgroup bytes) shaders. The policy tests the
+exclusive absolute end and live count once per slab. Both bindings
+share Q, K, V, output and uniform. On 3B that adds one compute pipeline
+and 36 bind groups. There are no new GPU buffers, readbacks, passes or
+submissions. Only the optional graph requests subgroups. The existing
+minimum-width check chooses 32 or 16 lanes, otherwise tiled. Healthy
+setup failure discards the whole optional batch graph before retry.
+Device loss propagates. Decode and every non-attention layer use the
+control graph.
+
+## Resident screening
+
+Replay the last layer's real Q and KV or the normalized final activation
+and five output shards. Replace destinations and compare every output
+against A on warmup (maximum absolute error divided by one plus the
+reference magnitude at most 0.002). GPU timestamps bracket the compute
+pass. Use eight rotations after warmup. Head passes contain three full
+projections, with one on first use. Chrome's initial one-dispatch
+attention warmup returned a zero interval and aborted before saving a
+trial file. The repeat uses 64 dispatches per attention pass including
+warmup. Times below are milliseconds per operator.
+
+| Model and backend | Scalar | 8 lanes | 16 lanes | 32 lanes |
+| --- | ---: | ---: | ---: | ---: |
+| 1.5B Chrome | 2.119 | 0.470 | 0.481 | 0.524 |
+| 1.5B Dawn | 2.119 | 0.459 | 0.470 | 0.524 |
+| 3B Chrome | 2.840 | 0.623 | 0.623 | 0.677 |
+| 3B Dawn | 2.862 | 0.634 | 0.612 | 0.677 |
+
+Select 8 lanes for 1.5B and 16 for 3B. On both backends subgroup
+attention won all eight pairs at each of 12 lengths including one live
+row at 385. Keep the minimum live count at one. At 480 the final slab
+saved a paired median 81 µs in Chrome and 78 µs in Dawn.
+
+## Freeze after the crossover screen
+
+Use **192 positions, one or more live rows** for independent validation.
+T192 was the earliest threshold with lower paired median 480-ID TTFT
+on both backends (Chrome −11.055 ms, Dawn −9.377 ms, 5/7 wins each).
+At 225 it saved 4.665 ms in Chrome and cost 0.583 ms in Dawn.
+T128 cost 33.224 ms at 480 in Dawn. T384 won all seven Chrome 480
+pairs but just four in Dawn. At 225 even T384 appeared to improve
+TTFT despite executing only tiled attention. Seven rounds, extreme
+ranges and this control variation preclude a decision from the screen.
+Use fresh loads and the following independent trials for adoption.
