@@ -68,6 +68,12 @@ var<workgroup> part: array<f32, 64>;
   } }
 }
 
+// A zero override freezes the scalar control in the matched experiments.
+export function selectedLanes(info, width) {
+  if (info.fallback !== false) return 0
+  return width === 2048 ? 16 : width === 1536 ? 8 : 0
+}
+
 export async function q6Output(gpu, tensor, lanes, build) {
   const layout = q6Layout(lanes)
   if ([1536, 2048].includes(tensor.n) && tensor.parts.every(p => p.count % layout.rows === 0)) {

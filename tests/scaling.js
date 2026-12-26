@@ -186,7 +186,7 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = head || subgroups ? prefillPlan.arm === 'A' : variant === '3b' ? (gate && prefillPlan.arm === 'D') :
+        const production = head ? prefillPlan.arm === 'P' : subgroups ? prefillPlan.arm === 'A' : variant === '3b' ? (gate && prefillPlan.arm === 'D') :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const candidate = await open(production ? undefined : prefillPlan)
@@ -214,7 +214,7 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
           if (rope) check(Boolean(ropeTable) === Boolean(effective.ropeTable) && !gpu.ropeFallback &&
             (gpu.dispatches['rope.init'] ?? 0) === Number(Boolean(ropeTable)), 'Wrong RoPE path')
           if (head) {
-            check(gpu.q6Lanes === prefillPlan.q6Lanes && !gpu.q6Fallback, 'Wrong Q6_K path')
+            check(gpu.q6Lanes === (prefillPlan.q6Lanes || undefined) && !gpu.q6Fallback, 'Wrong Q6_K path')
           }
           if (subgroups) {
             if (arm === 'A') baselineBytes = gpu.bytes
@@ -538,7 +538,7 @@ for (const size of selected) {
     assert.ok(['3', '1.5'].includes(size))
     subgroups = size === '3'
     const arms = headArms(size, 'final', head.lanes, head.threshold, head.minRows)
-    delete arms.P
+    arms.P = { ...subgroupBase(size), q6Lanes: size === '3' ? 16 : 8 }
     plans = Object.entries(arms).map(([arm, plan]) => ({ arm, ...(plan ?? subgroupBase(size)) }))
   } else if (subgroups) {
     assert.equal(size, '3')

@@ -59,7 +59,7 @@ export async function screenHead(api, read, variant, ids) {
   }
   try {
     if (gpu.info.fallback !== false) throw Error('Hardware required')
-    const model = await prepare(gpu, parsed.tensors, () => {}, { config, prefillPlan: subgroupBase(variant.slice(0, -1)) })
+    const model = await prepare(gpu, parsed.tensors, () => {}, { config, prefillPlan: { ...subgroupBase(variant.slice(0, -1)), q6Lanes: 0 } })
     const querySet = device.createQuerySet({ type: 'timestamp', count: 2 })
     const resolve = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
     const stage = gpu.staging(16)
@@ -137,13 +137,16 @@ export async function screenHead(api, read, variant, ids) {
 }
 
 export function headArms(size, mode, lanes, threshold, minRows) {
-  const base = subgroupBase(size)
-  const A = null, P = null
-  if (size === '0.5' || mode === 'production') return { A, P }
-  const B = { ...base, q6Lanes: lanes }
+  // Freeze #56 after adoption. Only the production comparison leaves
+  // the selected head unforced. In factorial runs P repeats A.
+  const A = { ...subgroupBase(size), q6Lanes: 0 }
+  if (mode === 'production') return { A, P: null }
+  const P = A
+  if (size === '0.5') return { A, P }
+  const B = { ...A, q6Lanes: lanes }
   if (size === '1.5') return { A, B, P }
-  const adaptive = threshold => ({ ...base, subgroups: { attention: true, adaptive: { threshold, minRows } } })
-  const S = { ...base, subgroups: { attention: true } }
+  const adaptive = threshold => ({ ...A, subgroups: { attention: true, adaptive: { threshold, minRows } } })
+  const S = { ...A, subgroups: { attention: true } }
   if (mode === 'cross') return { A, S, ...Object.fromEntries(thresholds.map(t => ['T' + t, adaptive(t)])) }
   const C = adaptive(threshold)
   const D = { ...B, subgroups: C.subgroups }

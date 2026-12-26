@@ -98,3 +98,27 @@ five pipelines directly and the crossover used only scalar heads. Neither
 depended on that override. The correction gives the explicit layout
 priority and requires the compiled WGSL to exist in the pipeline map.
 The frozen candidate and acceptance gates did not change.
+
+## Numerical checks
+
+The [fixture](../tests/q6.js) encodes logical columns into independently
+indexed GGUF bytes. The [CPU test](../tests/head.test.js) checks exact
+coverage and signed extraction. Chrome and Dawn decoded 98,304 and
+131,072 synthetic weights exactly per width and compared all 151,936
+logits for each geometry and a forced fifth-shard failure (lane count
+zero in the log). Maximum absolute error was below 0.00019. Both ran
+89 CPU/GPU greedy cases including ties across shards and invalid values.
+
+The [scaling harness](../tests/scaling.js) compares all logits with
+llama.cpp's independent FP32 expansion on 35 steps per arm, plus an
+FP32 WebGPU control at 23 lengths and their next cached steps. For
+3B the maximum per-step RMS and absolute errors against the independent
+oracle were 0.005215 and 0.032836 (rounded up). The 1.5B bounds were
+0.010822 and 0.040708. All high-margin decisions and free continuations
+matched. The packed head differed from A on all 81 vector comparisons
+on each backend, consistent with a different FP32 reduction order.
+The checks include seeded sampling, CPU versus GPU greedy selection,
+future-token changes, cancellation, fresh requests, feature masking
+and injected optional shader setup failure. The existing subgroup
+operator test checks both lane widths, distinct heads and queries,
+extreme scores, poisoned future tokens and writes past live rows.

@@ -29,7 +29,7 @@ for (const file of process.argv.slice(2)) {
     assert.equal(config.adapter.fallback, false)
     assert.equal(config.sha256, configs.A.sha256)
     assert.equal(config.weightBytes, configs.A.weightBytes)
-    assert.equal(config.q6Lanes, arms[name]?.q6Lanes)
+    assert.equal(config.q6Lanes, (arms[name] ?? options.expected).q6Lanes || undefined)
     const first = records.find(r => r.arm === name && r.round === 'first')
     console.log(name, 'load/pack/upload/setup/batch/first ms', ...[config.readyMs, config.upload.packMs,
       config.upload.uploadMs, config.setupMs, first.batchSetupMs, first.ttftMs].map(fmt),

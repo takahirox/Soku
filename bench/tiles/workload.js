@@ -234,7 +234,7 @@ export async function run(api, read, { head, variant, fixtures, arms, schedule, 
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
     if (head) {
       const { gpu } = model
-      check(gpu.q6Lanes === arms[arm]?.q6Lanes && !gpu.q6Fallback &&
+      check(gpu.q6Lanes === (arms[arm]?.q6Lanes || (!arms[arm] ? expected.q6Lanes : undefined)) && !gpu.q6Fallback &&
         dispatches['matvec.' + model.info.config.output] === budget * 5, 'Unexpected head')
       if (round === 'first') Object.assign(configs[arm], {
         pipelines: gpu.pipelines.size, q6Lanes: gpu.q6Lanes, limits: Object.fromEntries(

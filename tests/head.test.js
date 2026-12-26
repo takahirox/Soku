@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from './q6.js'
-import { q6Layout, q6Output } from '../src/q6.js'
+import { q6Layout, q6Output, selectedLanes } from '../src/q6.js'
 import { SetupError } from '../src/gpu.js'
 import { bindAttention, useSubgroup } from '../src/attention.js'
 import { thresholds, headArms } from '../bench/tiles/head.js'
@@ -63,13 +63,22 @@ test('each slab selects one attention grid including both sides of every crossov
   const run = bindAttention(gpu, [], 16, { code: 'A', rows: 4 }, { code: 'S', rows: 1 })
   for (const t of thresholds) for (const min of [1, 16, 32]) {
     const { A, B, C, D, P } = headArms('3', 'final', 16, t, min)
-    assert.equal(A, null)
-    assert.equal(P, null)
-    assert.deepEqual(D, { ...B, ...C })
+    assert.equal(A.q6Lanes, 0)
+    assert.deepEqual(P, A)
+    assert.deepEqual(D, { ...C, ...B })
     for (let start = 0; start < 512; start += 64) for (let rows = 1; rows <= 64; rows++) {
       const enabled = useSubgroup(C.subgroups.adaptive, start, rows)
       assert.deepEqual(run(null, rows, enabled), rows >= min && start >= t - rows ?
         ['S', 16, rows] : ['A', 16, Math.ceil(rows / 4)])
     }
   }
+})
+
+test('only measured hardware head widths use packed words by default', () => {
+  for (const fallback of [true, false, undefined]) {
+    assert.equal(selectedLanes({ fallback }, 896), 0)
+    assert.equal(selectedLanes({ fallback }, 1536), fallback === false ? 8 : 0)
+    assert.equal(selectedLanes({ fallback }, 2048), fallback === false ? 16 : 0)
+  }
+  assert.equal(headArms('3', 'production').P, null)
 })

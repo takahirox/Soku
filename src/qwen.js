@@ -2,7 +2,7 @@ import { gateKernel, gateResources } from './gate.js'
 import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
 import { subgroupWidth } from './subgroups.js'
-import { q6Output } from './q6.js'
+import { q6Output, selectedLanes } from './q6.js'
 import { attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
 import { models, vocab, context } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
@@ -235,7 +235,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   }
   const { x, body, head, buildOutput } = graph(1)
   const output = weights.get('output.weight')
-  const lanes = options.prefillPlan?.q6Lanes
+  const lanes = options.prefillPlan?.q6Lanes ?? selectedLanes(gpu.info, output.n)
   head.push(...await (lanes && output.format === 'q6_k' ?
     q6Output(gpu, output, lanes, buildOutput) : outputKernels(gpu, output, buildOutput)))
   const embed = table.parts.map(({ buffer }) => gpu.kernel('embedding.' + table.format,

@@ -122,6 +122,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
     const screen = (projections || products || reuse || down || gate) && mode === 'screen'
     const expected = head || subgroups ? subgroupBase(size) : gate ? (size === '3' ? gateArms(size, 'final').D : gateBase(size)) : down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
       down || reuse || products || mode === 'production' ? baseline : undefined
+    if (head && mode === 'production' && size !== '0.5') expected.q6Lanes = size === '3' ? 16 : 8
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.
     const stopSchedule = gate || down || reuse || precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
