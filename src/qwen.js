@@ -257,7 +257,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const experiment = combine ? request : separate
   const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
   let batch
-  // The experimental graph is all-or-nothing. Bind both consumers
+  // The optional graph is all-or-nothing. Bind both consumers
   // of the same cache before forward() can submit a single token.
   let serial
   if (epilogue) {

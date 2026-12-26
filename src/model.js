@@ -123,6 +123,7 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
     ...(variant === '3b' && {
       attention: 'combined', precision: { norm: true, gate: true },
       gate: { fma: true, tail: 'adaptive' },
+      epilogue: { lanes: 128, output: true },
       down: { shape: geometry(16, 32, 64), parts: 8, fma: true },
     }),
   }

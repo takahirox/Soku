@@ -20,7 +20,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ epilogue, head, variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
+async function exercise({ epilogue, previous, head, variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
   const paired = epilogue || head || reuse || down || gate || subgroups
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
@@ -105,9 +105,16 @@ async function exercise({ epilogue, head, variant, fixture, steps, plans, longId
       return { max, rms, greedy, winner, margin, pass }
     }
     const controls = new Map()
-    let arithmetic, differences
+    const selectedVectors = new Map()
+    let arithmetic, differences, currentArm
     function matched(key, prediction, half, kernel) {
       if (!combined && !precision && !paired) return
+      if (epilogue && currentArm === 'L128B1') selectedVectors.set(key, prediction)
+      if (epilogue && currentArm === 'P') {
+        const selected = selectedVectors.get(key)
+        check(selected?.length === prediction.length && selected.every((v, i) => v === prediction[i]),
+          'Production changed logits at ' + key)
+      }
       const name = [half, paired ? 'paired' : kernel, arithmetic, key].join('/')
       if (!controls.has(name)) controls.set(name, prediction)
       const control = controls.get(name)
@@ -187,12 +194,13 @@ async function exercise({ epilogue, head, variant, fixture, steps, plans, longId
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = epilogue ? prefillPlan.arm === 'A' : head ? prefillPlan.arm === 'P' : subgroups ? prefillPlan.arm === 'A' : variant === '3b' ? (gate && prefillPlan.arm === 'D') :
+        const production = epilogue ? prefillPlan.arm === 'P' : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const candidate = await open(production ? undefined : prefillPlan)
         try {
           const { gpu, prefill, forward } = candidate
+          currentArm = prefillPlan.arm
           differences = []
           const serialDeltas = []
           if (epilogue && prefillPlan.epilogue?.cache) {
@@ -349,7 +357,7 @@ async function exercise({ epilogue, head, variant, fixture, steps, plans, longId
         recoveries.push({ batchPlan, batchFallback, errors })
       }
       if (extras) {
-        const masked = await open(epilogue ? plans.at(-1) : head ? plans.at(-1) : precision || paired ? plans.find(p => p.arm === 'D') : undefined, {
+        const masked = await open(epilogue ? undefined : head ? plans.at(-1) : precision || paired ? plans.find(p => p.arm === 'D') : undefined, {
           async requestAdapter(options) {
             const adapter = await api.requestAdapter(options)
             return { info: adapter.info, features: new Set(), requestDevice(descriptor) {
@@ -395,20 +403,20 @@ async function exercise({ epilogue, head, variant, fixture, steps, plans, longId
         } finally { retry.gpu.close() }
       }
       if (gate) {
-        const unforced = await open()
+        const selectedGate = await open(previous)
         try {
-          const { gpu } = unforced
+          const { gpu } = selectedGate
           const kernel = gpu.kernel.bind(gpu)
           gpu.kernel = (...args) => {
             if (args[0] === 'gate.tail') throw Error('Injected tail failure')
             return kernel(...args)
           }
-          const prediction = await unforced.prefill(promptIds)
+          const prediction = await selectedGate.prefill(promptIds)
           check(gpu.batchFallback?.includes('Injected tail') && gpu.bytes === baselineBytes &&
             compare(prediction, priorLogits[0]) === 0 &&
-            JSON.stringify(gpu.batchPlan) === JSON.stringify(trials[0].effective), 'Unforced gate rollback')
+            JSON.stringify(gpu.batchPlan) === JSON.stringify(trials[0].effective), 'Selected gate rollback')
           recoveries.push({ batchPlan: gpu.batchPlan, batchFallback: gpu.batchFallback, recoveredBytes: gpu.bytes })
-        } finally { unforced.gpu.close() }
+        } finally { selectedGate.gpu.close() }
       }
       if (subgroups) {
         const masked = await open(head ? plans.find(p => p.arm === 'C') : plans.at(-1), {
@@ -428,10 +436,10 @@ async function exercise({ epilogue, head, variant, fixture, steps, plans, longId
           recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.subgroupFallback, bytes: gpu.bytes })
         } finally { masked.gpu.close() }
       }
-      if (epilogue) {
+      if (epilogue) for (const plan of [plans.find(p => p.arm === 'L256Both'), undefined]) {
         // Reject the last fused binding, after serial and most of batch
-        // have already bound the half cache. Verify recovery before use.
-        const retry = await open(plans.at(-1), {
+        // have bound the cache (half experiment and FP32 production). Verify recovery before use.
+        const retry = await open(plan, {
           async requestAdapter(options) {
             const adapter = await api.requestAdapter(options)
             return { info: adapter.info, features: adapter.features, async requestDevice(descriptor) {
@@ -452,11 +460,11 @@ async function exercise({ epilogue, head, variant, fixture, steps, plans, longId
           check(compare(await retry.prefill(promptIds), priorLogits[0]) === 0 && gpu.bytes === baselineBytes &&
             compare(await retry.forward(steps[0][0], promptIds.length, true), priorLogits[1]) === 0 &&
             JSON.stringify(gpu.batchPlan) === JSON.stringify(trials[0].effective), 'Incompatible rollback cache')
-          recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.epilogueFallback, bytes: gpu.bytes })
+          recoveries.push({ production: !plan, batchPlan: gpu.batchPlan, reason: gpu.epilogueFallback, bytes: gpu.bytes })
         } finally { retry.gpu.close() }
       }
       // Exercise separate-projection failure independently of lookup recovery.
-      const retry = await open(epilogue ? { ...plans[0], down: undefined, gate: undefined, precision: undefined } : head && !subgroups ? { ...plans.at(-1), attention: 'combined' } : head && subgroups ? plans.find(p => p.arm === 'C') : down && variant === '3b' ? undefined : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
+      const retry = await open(epilogue ? { ...plans[0], down: undefined, gate: undefined, precision: undefined } : head && !subgroups ? { ...plans.at(-1), attention: 'combined' } : head && subgroups ? plans.find(p => p.arm === 'C') : down && variant === '3b' ? previous : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
         precision && !products && variant === '3b' ? plans.find(p => p.arm === 'B') :
         attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
         extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
@@ -590,6 +598,7 @@ for (const size of selected) {
       for (const policy of ['B1', 'B2', 'Both'])
         arms['L' + lanes + policy] = epilogueArms(size, 'final', lanes, policy).D
     }
+    arms.P = arms.L128B1
     plans = Object.entries(arms).map(([arm, plan]) => ({ arm, ...(plan ?? base) }))
   } else if (head) {
     assert.ok(['3', '1.5'].includes(size))
@@ -681,7 +690,10 @@ for (const size of selected) {
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
   const sampleWeights = precision && !products && weights(await readFile(path), variant)
-  const input = { epilogue, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  // The old default keeps the narrower fallback tile on split-K failure.
+  const previous = size === '3' && { ...selectedPlan(size), gate: { fma: true, tail: 'adaptive' },
+    down: { ...subgroupBase(size).down, shape: subgroupBase(size).shapes.ffn_down } }
+  const input = { epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()

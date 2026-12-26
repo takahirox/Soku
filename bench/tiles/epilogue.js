@@ -10,11 +10,12 @@ const storage = { B1: { output: true }, B2: { cache: true }, Both: { output: tru
 export function epilogueArms(size, mode, lanes, policy) {
   const base = subgroupBase(size)
   if (mode === 'production' || size !== '3') return { A: base, P: null }
+  // Freeze the pre-adoption A and duplicate P after selecting D.
   const arm = epilogue => ({ ...base, epilogue })
   if (mode === 'storage' || mode === 'screen')
-    return { A: null, B1: arm(storage.B1), B2: arm(storage.B2), Both: arm(storage.Both), P: null }
+    return { A: base, B1: arm(storage.B1), B2: arm(storage.B2), Both: arm(storage.Both), P: base }
   if (![64, 128, 256].includes(lanes) || !Object.hasOwn(storage, policy)) throw Error('Choose lanes and storage')
-  return { A: null, B: arm({ lanes }), C: arm(storage[policy]), D: arm({ lanes, ...storage[policy] }), P: null }
+  return { A: base, B: arm({ lanes }), C: arm(storage[policy]), D: arm({ lanes, ...storage[policy] }), P: base }
 }
 
 // Take snapshots of layer 34 during untimed prefill. Its scratch and

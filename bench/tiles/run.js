@@ -125,6 +125,11 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
     const screen = (projections || products || reuse || down || gate) && mode === 'screen'
     const expected = epilogue || head || subgroups ? subgroupBase(size) : gate ? (size === '3' ? gateArms(size, 'final').D : gateBase(size)) : down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
       down || reuse || products || mode === 'production' ? baseline : undefined
+    if (size === '3') {
+      if (epilogue && mode === 'production') expected.epilogue = { lanes: 128, output: true }
+      if (!epilogue && gate) for (const key in arms)
+        arms[key] ??= { ...subgroupBase(size), q6Lanes: 16 }
+    }
     if ((epilogue || head && mode === 'production') && size !== '0.5') expected.q6Lanes = size === '3' ? 16 : 8
     // Balance the first-slab aborts too. Consecutive samples on one arm
     // can otherwise confound device drift with a change in stop latency.
