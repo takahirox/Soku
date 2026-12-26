@@ -48,10 +48,16 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const { layers, width, hidden, kv, heads, headSize } = config
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
   const { down: schedule, gate: gateSchedule, subgroups, epilogue, ...base } = options.prefillPlan ?? {}
-  const request = schedule || gateSchedule || epilogue ? base : options.prefillPlan
-  const normal = selectBatch(tensors.get('token_embd.weight').format, gpu.device.limits, config)
+  // Build the ordinary recovery ladder at 64. The larger fused graph is
+  // transactional and can retry this same graph without re-uploading weights.
+  const large = epilogue && [128, 256].includes(base.capacity)
+  const request = large ? { ...base, capacity: chunkRows } :
+    schedule || gateSchedule || epilogue ? base : options.prefillPlan
+  const format = tensors.get('token_embd.weight').format
+  const normal = selectBatch(format, gpu.device.limits, config)
   const eligible = request?.shapes && normal && normal !== baseline &&
-    supported(request, config, gpu.device.limits, gpu.device.features)
+    supported(request, config, gpu.device.limits, gpu.device.features) &&
+    selectBatch(format, gpu.device.limits, config, request)?.capacity === request.capacity
   const combine = eligible && canCombine(request, config, gpu.device.limits)
   // Keep the previous narrow geometry for unsupported devices and
   // transactional retry, even if a wider tile fits the workgroup.
@@ -266,23 +272,32 @@ export async function prepare(gpu, tensors, status, options = {}) {
       supportsEpilogue(epilogue, device) && attentionPlan(request.attention, config, device.limits, epilogue)
     if (kernel) {
       const start = performance.now()
-      try {
-        const choice = { ...plan, shapes: { ...plan.shapes, ffn_down: downShape },
-          down: downPlan, gate: gatePlan, epilogue }
-        const pair = await gpu.setupOptional('epilogue', allocate => {
-          cache = makeCache(allocate, epilogue.cache)
-          return {
-            serial: graph(1, allocate, { storage: epilogue }),
-            batch: buildBatch(allocate, choice, kernel),
-          }
-        })
-        serial = pair.serial
-        batch = pair.batch
-        gpu.batchSetupMs = performance.now() - start
-      } catch (error) {
-        if (!(error instanceof SetupError)) throw error
-        gpu.check()
-        gpu.epilogueFallback = error.message
+      const capacities = large ? [base.capacity, plan.capacity] : [plan.capacity]
+      for (const capacity of capacities) {
+        const down = downResources(schedule, downShape, hidden, width, capacity, device.limits)
+        const gate = gateResources(gateSchedule, plan.shapes.ffn_gate, width, hidden, capacity, device.limits)
+        if (!down || !gate || selectBatch(table.format, device.limits, config, { ...plan, capacity }).capacity !== capacity) {
+          gpu.epilogueFallback = 'Insufficient slab limits'
+          continue
+        }
+        try {
+          const choice = { ...plan, capacity, shapes: { ...plan.shapes, ffn_down: downShape }, down, gate, epilogue }
+          const pair = await gpu.setupOptional('epilogue', allocate => {
+            cache = makeCache(allocate, epilogue.cache)
+            return {
+              serial: graph(1, allocate, { storage: epilogue }),
+              batch: buildBatch(allocate, choice, kernel),
+            }
+          })
+          serial = pair.serial
+          batch = pair.batch
+          gpu.batchSetupMs = performance.now() - start
+          break
+        } catch (error) {
+          if (!(error instanceof SetupError)) throw error
+          gpu.check()
+          gpu.epilogueFallback = error.message
+        }
       }
     } else gpu.epilogueFallback = 'Unsupported epilogue'
   }
@@ -376,8 +391,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
     return result
   }
 
-  async function prefill(ids, signal, chunk = plan.capacity, output = full) {
-    if (!Number.isInteger(chunk) || chunk < 1 || chunk > plan.capacity ||
+  async function prefill(ids, signal, chunk = batch?.capacity ?? plan.capacity, output = full) {
+    if (!Number.isInteger(chunk) || chunk < 1 || chunk > (large ? base.capacity : plan.capacity) ||
         !Number.isInteger(ids?.length) || ids.length < 1 || ids.length > context) throw Error('Invalid prefill length or chunk size')
     for (const id of ids) if (!validToken(id)) throw Error('Token out of range')
     if (signal?.aborted) return

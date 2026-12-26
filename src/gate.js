@@ -1,10 +1,13 @@
+import { orders } from './ordering.js'
+
 // The 3B pair uses 8 lanes along the row axis. A smaller tile would
 // change the channel mapping or leave lanes idle even for a full tile.
-export function gateResources({ parts = 1, fma = false, tail = 'fixed' }, shape, n, m, capacity, limits) {
+export function gateResources({ order, parts = 1, fma = false, tail = 'fixed' }, shape, n, m, capacity, limits) {
   const { rows, channels, depth } = shape
+  if (order !== undefined && !orders.includes(order)) return
   const panels = n / depth
   const scratchBytes = parts > 1 ? 8 * capacity * parts * m : 0
-  if (rows !== 32 || channels !== 32 || depth !== 32 || capacity !== 64 ||
+  if (rows !== 32 || channels !== 32 || depth !== 32 || ![64, 128, 256].includes(capacity) ||
       ![1, 2, 4].includes(parts) || !Number.isInteger(panels) || panels < parts || m % channels ||
       typeof fma !== 'boolean' || !['fixed', 'mask', 'prefix', 'adaptive'].includes(tail) ||
       !(limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
@@ -13,11 +16,11 @@ export function gateResources({ parts = 1, fma = false, tail = 'fixed' }, shape,
         limits.maxStorageBufferBindingSize >= scratchBytes && limits.maxBufferSize >= scratchBytes &&
         limits.maxBindingsPerBindGroup >= 5 && limits.maxStorageBuffersPerShaderStage >= 4 &&
         limits.maxUniformBuffersPerShaderStage >= 1 && limits.maxUniformBufferBindingSize >= 8)) return
-  return { parts, fma, tail, panels, scratchBytes }
+  return { ...(order && { order }), capacity, parts, fma, tail, panels, scratchBytes }
 }
 
 // One offset per shader. The step uniform is constant for the entire
-// submission. Only a 33..63-row slab can have a nonzero tail offset.
+// submission. A short tail starts after all complete 32-row tiles.
 export function gateTiles(length, tail) {
   const full = Math.floor(length / 32)
   const remaining = length % 32
@@ -67,7 +70,7 @@ export function gateKernel(gpu, layout, n, m, shape, plan, bindings, scratch, st
   }
   const full = build(32, false)
   const tails = new Map()
-  for (const length of [1, 9, 17, 33, 41, 49]) {
+  for (let start = 0; start < plan.capacity; start += 32) for (const length of [start + 1, start + 9, start + 17]) {
     const { rows, offset } = gateTiles(length, tail).at(-1)
     if (!tails.has(offset + rows)) tails.set(offset + rows, build(rows, true, offset))
   }

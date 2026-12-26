@@ -1,3 +1,5 @@
+import { verifyOrdering } from './ordering.js'
+import { orders } from '../src/ordering.js'
 import { verify as combined } from './combined.js'
 import { screens } from '../bench/tiles/down.js'
 import { connect } from '../src/gpu.js'
@@ -51,6 +53,8 @@ async function exercise(gpu, records, n, m, packed) {
     { shape: geometry(32, 32, 64), parts: 8, fma: true },
     { shape: geometry(16, 16, 64) },
   ].map(entry => JSON.stringify(entry)) : new Set(Object.values(screens).flat().map(v => JSON.stringify(v)))
+  if (!gpu.info.subgroups) for (const order of orders)
+    cases.add(JSON.stringify({ shape: geometry(16, 32, 64), parts: 8, fma: true, order }))
   for (const layout of [gguf, split]) {
     const bytes = new Uint8Array(data.buffer)
     const weight = buffer(layout.pack ? layout.pack(bytes) : bytes)
@@ -100,6 +104,6 @@ export async function verify(api, shuffle = false) {
     check(gpu.info.fallback === false && gpu.info.shaderF16, 'Hardware shader-f16 required')
     await exercise(gpu, records, 11008, 2048, true)
     await exercise(gpu, records, 17 * 128, 128, false)
-    return { adapter: gpu.info, records, fused: !shuffle && (await combined(api, 'fma')).records }
+    return { adapter: gpu.info, records, ordering: !shuffle && await verifyOrdering(gpu), fused: !shuffle && (await combined(api, 'fma')).records }
   } finally { gpu.close() }
 }
