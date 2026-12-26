@@ -80,7 +80,7 @@ export async function screenHead(api, read, variant, ids) {
         const enc = device.createCommandEncoder()
         enc.clearBuffer(out)
         const pass = enc.beginComputePass({ timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } })
-        const n = round ? repeats : 1
+        const n = round || label === 'attention' ? repeats : 1
         for (let i = 0; i < n; i++) sample.run(pass)
         pass.end()
         enc.resolveQuerySet(querySet, 0, 2, resolve, 0)
@@ -125,7 +125,7 @@ export async function screenHead(api, read, variant, ids) {
       for (const length of [42, 64, 128, 192, 225, 256, 320, 384, 385, 400, 448, 480]) {
         const rows = length % 64 || 64
         await model.prefill(ids.slice(0, length))
-        await measure('attention', length, ['A', 'S'], 16, width * 64, (name, out) => {
+        await measure('attention', length, ['A', 'S'], 64, width * 64, (name, out) => {
           const plan = name === 'A' ? attentionPlan('combined', config, device.limits) : subgroupAttention(config, lanes)
           const run = kernel(name, plan.code, [...attention.slice(0, 4), out], heads)
           return pass => run(pass, Math.ceil(rows / plan.rows))
