@@ -1,3 +1,4 @@
+import { captureFFN, liveChunk, screenSlabs, traceGrids } from './slabs.js'
 import { screenEpilogue } from './epilogue.js'
 import { screenHead, slabPaths } from './head.js'
 import { screenSubgroups } from './subgroups.js'
@@ -20,10 +21,15 @@ async function open(api, read, variant, plan, feature) {
   const adapter = await api.requestAdapter({ powerPreference: 'high-performance' })
   const requiredFeatures = adapter.features.has('timestamp-query') ? ['timestamp-query'] : []
   if (feature === 'screen' && adapter.features.has('subgroups')) requiredFeatures.push('subgroups')
+  const buffers = {}
   const instrumented = { requestAdapter: () => ({
-    info: adapter.info, features: feature === 'mask' ? new Set([...adapter.features].filter(f => f !== 'subgroups')) : adapter.features, requestDevice: options => adapter.requestDevice({
-      ...options, requiredFeatures: [...requiredFeatures, ...(options.requiredFeatures ?? [])],
-    }),
+    info: adapter.info, features: feature === 'mask' ? new Set([...adapter.features].filter(f => f !== 'subgroups')) : adapter.features, async requestDevice(options) {
+      const device = await adapter.requestDevice({
+        ...options, requiredFeatures: [...requiredFeatures, ...(options.requiredFeatures ?? [])],
+      })
+      if (feature === 'slabs') captureFFN(device, buffers)
+      return device
+    },
   }) }
   const start = performance.now()
   let setup
@@ -50,7 +56,7 @@ async function open(api, read, variant, plan, feature) {
       projections[label] ??= { run, bindings }
     return run
   }
-  return { model, projections, rotations, info: { ...info,
+  return { model, buffers, projections, rotations, info: { ...info,
     ...(feature && { subgroupSupport: { advertised: adapter.features.has('subgroups'),
       enabled: gpu.device.features.has('subgroups'), min: adapter.info.subgroupMinSize, max: adapter.info.subgroupMaxSize } }), upload: gpu.upload, shaderF16: gpu.device.features.has('shader-f16'), readyMs: ready - start, setupMs: ready - setup } }
 }
@@ -137,7 +143,7 @@ export async function isolate({ model: { gpu, info }, projections, rotations }, 
   return { timer: timestamps ? 'timestamp-query' : 'host', repeats, rows, samples }
 }
 
-async function stop(model, prompt) {
+async function stop(model, prompt, chunkSize) {
   const controller = new AbortController()
   const { gpu } = model
   const submit = gpu.submit
@@ -148,7 +154,7 @@ async function stop(model, prompt) {
     controller.abort()
   }
   try {
-    const result = await generate(model, { prompt, maxNewTokens: 17 },
+    const result = await generate(model, { prompt, maxNewTokens: 17, chunkSize },
       () => { throw Error('Output after stop') }, controller.signal)
     await gpu.device.queue.onSubmittedWorkDone()
     check(result.reason === 'stopped' && result.submissions === 1 && !result.ids.length, 'Stop failed')
@@ -162,7 +168,12 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+export async function run(api, read, { slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+  if (slabs && screen) {
+    const current = await open(api, read, variant, arms.A, 'slabs')
+    try { return await screenSlabs(current, fixtures.near.promptIds) }
+    finally { current.model.gpu.close() }
+  }
   if (epilogue && screen) {
     const current = await open(api, read, variant, arms.A)
     try { return await screenEpilogue(current, fixtures.near.promptIds) }
@@ -220,8 +231,10 @@ export async function run(api, read, { epilogue, head, variant, fixtures, arms, 
       restart.submissionsBeforeReset = model.gpu.submissions
       check(restart.submissionsBeforeReset === 1, 'Intervening GPU work before restart')
     }
+    const trace = slabs && round === 'warmup' && traceGrids(model.gpu.device)
     const start = performance.now()
-    const result = await generate(model, { prompt, maxNewTokens: budget }, mixed ? (piece, id) => {
+    const chunkSize = slabs ? liveChunk(arms[arm], promptIds.length) : undefined
+    const result = await generate(model, { prompt, maxNewTokens: budget, chunkSize }, mixed ? (piece, id) => {
       if (id != null) {
         streamed.push(id)
         idMs.push(performance.now() - start)
@@ -236,6 +249,13 @@ export async function run(api, read, { epilogue, head, variant, fixtures, arms, 
     const totalMs = performance.now() - start
     const { ids, dispatches, batchPlan, batchFallback, prefillFallback, prefillMs, ttftMs,
       prefillSubmissions, prefillDispatches, submissions, gpuBufferBytes } = result
+    if (trace) {
+      const grids = trace()
+      const count = grids.slice(0, prefillSubmissions).flat().flatMap(pass => Object.values(pass)).reduce((a, b) => a + b)
+      check(grids.length === submissions && count === prefillDispatches, 'Incomplete grid trace')
+      configs[arm].grids ??= {}
+      configs[arm].grids[workload] = grids
+    }
     const decodeMs = budget === 1 ? 0 : (budget - 1) * 1000 / result.decodeTokensPerSecond
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
@@ -287,7 +307,7 @@ export async function run(api, read, { epilogue, head, variant, fixtures, arms, 
     if (gate && variant === '3b') {
       const { layers, width, hidden } = model.info.config
       gateSlabs = Array.from({ length: prefillSubmissions }, (_, i) =>
-        gateWork(Math.min(64, promptIds.length - i * 64), width, hidden, batchPlan.gate))
+        gateWork(Math.min(batchPlan.chunk, promptIds.length - i * batchPlan.chunk), width, hidden, batchPlan.gate))
       if (plan.subgroups?.gate) for (const slab of gateSlabs) slab.workgroupBytes = slab.tiles.map(() => 4096)
       const tiles = gateSlabs.flatMap(s => s.tiles)
       const guarded = plan.gate ? tiles.filter(t => t.guarded).length : 0
@@ -318,7 +338,7 @@ export async function run(api, read, { epilogue, head, variant, fixtures, arms, 
         (dispatches['ffn.swiglu'] ?? 0) === (budget - 1) * model.info.config.layers, 'Unexpected fusion path')
     }
     check(!batchFallback && !prefillFallback && batchPlan &&
-      (!plan || (batchPlan.tile === plan.tile && batchPlan.chunk === plan.capacity)) &&
+      (!plan || (batchPlan.tile === plan.tile && batchPlan.capacity === plan.capacity && batchPlan.chunk === (chunkSize ?? plan.capacity))) &&
       prefillSubmissions === Math.ceil(promptIds.length / batchPlan.chunk) &&
       dispatches['matmul.q4_0'] === blocks * (7 - (plan?.qkv ? 3 : 0) - (plan?.ffn ? 2 : 0)) &&
       dispatches['greedy.final'] === budget, 'Unexpected path ' + JSON.stringify(result.batchPlan))
@@ -352,7 +372,7 @@ export async function run(api, read, { epilogue, head, variant, fixtures, arms, 
     const stops = Object.fromEntries(names.map(arm => [arm, []]))
     if (stopSchedule) for (const [round, order] of stopSchedule.entries())
       for (const arm of order) {
-        const stopMs = await stop(models[arm].model, fixtures.near.prompt)
+        const stopMs = await stop(models[arm].model, fixtures.near.prompt, liveChunk(arms[arm], fixtures.near.promptIds.length))
         // The first request after drain must precede even the timestamp replays.
         if (replay) await trial(arm, 'short', 'reset', { round, stopMs })
         stops[arm].push(stopMs)
@@ -360,7 +380,7 @@ export async function run(api, read, { epilogue, head, variant, fixtures, arms, 
     if (replay && (!head || schedule.length >= 8)) {
       for (const arm of names) configs[arm].gpuPrefill = { long: [], near: [] }
       for (const order of schedule) for (const key of ['long', 'near']) for (const arm of order)
-        configs[arm].gpuPrefill[key].push(await gpuPrefill(models[arm].model, fixtures[key].promptIds))
+        configs[arm].gpuPrefill[key].push(await gpuPrefill(models[arm].model, fixtures[key].promptIds, liveChunk(arms[arm], fixtures[key].promptIds.length)))
     }
     for (const arm of names) {
       const current = models[arm]

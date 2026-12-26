@@ -1,7 +1,10 @@
+import { orders } from './ordering.js'
+
 // Optional FFN down schedules. Split whole panels so the inner staging
 // loops need no masking. The last panel of each range is exclusive.
-export function downResources({ parts = 1, lanes = 64, unroll = 1, tree = false, fma = false },
+export function downResources({ order, parts = 1, lanes = 64, unroll = 1, tree = false, fma = false },
     { rows, channels, depth }, n, m, capacity, limits) {
+  if (order !== undefined && !orders.includes(order)) return
   const panels = n / depth
   const stride = lanes * 4 / channels
   const scratchBytes = parts > 1 ? capacity * parts * m * 4 : 0
@@ -14,7 +17,7 @@ export function downResources({ parts = 1, lanes = 64, unroll = 1, tree = false,
         limits.maxComputeWorkgroupStorageSize >= (rows + channels) * depth * 2 &&
         limits.maxComputeWorkgroupsPerDimension >= Math.max(m / channels, capacity, parts * capacity / rows) &&
         limits.maxStorageBufferBindingSize >= scratchBytes && limits.maxBufferSize >= scratchBytes)) return
-  return { scratchBytes, panels, parts, lanes, stride, unroll, tree, fma }
+  return { ...(order && { order }), scratchBytes, panels, parts, lanes, stride, unroll, tree, fma }
 }
 
 export function reduction(m, mode, { parts, tree }, lanes) {

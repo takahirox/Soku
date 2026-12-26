@@ -24,7 +24,7 @@ test('gate setup checks bindings, dispatch, staging and the entire pair scratch'
 })
 
 test('gate dispatch covers every live row once per partition then reduces once', () => {
-  for (const tail of ['fixed', 'mask', 'prefix', 'adaptive']) for (const parts of [1, 2, 4]) {
+  for (const capacity of [64, 128, 256]) for (const tail of ['fixed', 'mask', 'prefix', 'adaptive']) for (const parts of [1, 2, 4]) {
     const gpu = { kernel(label, code, bindings, x) {
       if (label === 'gate.reduce') return (pass, y) => pass.push(['reduce', x, y])
       assert.equal(bindings[2], parts > 1 ? 'scratch' : 'out')
@@ -34,9 +34,11 @@ test('gate dispatch covers every live row once per partition then reduces once',
       const [, offset, rows] = code.match(/let token = (?:(\d+)u \+ )?group.y (?:\/ \d+u )?\* (\d+)u;/)
       return (pass, y) => pass.push([Number(offset ?? 0), +rows, x, y])
     } }
-    const run = gateKernel(gpu, split, 2048, 11008, shape, resources({ parts, tail }),
+    const plan = gateResources({ parts, tail }, shape, 2048, 11008, capacity,
+      { ...limits, maxBufferSize: 2 ** 27, maxStorageBufferBindingSize: 2 ** 27 })
+    const run = gateKernel(gpu, split, 2048, 11008, shape, plan,
       ['input', 'gate', 'out', 'up'], 'scratch', 'step')
-    for (let length = 1; length <= 64; length++) {
+    for (let length = 1; length <= capacity; length++) {
       const pass = []
       run(pass, length)
       if (parts > 1) assert.deepEqual(pass.pop(), ['reduce', 43, length])
@@ -45,7 +47,7 @@ test('gate dispatch covers every live row once per partition then reduces once',
         assert.equal(x, 344)
         for (let i = 0; i < y; i++) for (let j = 0; j < rows; j++) {
           const row = offset + Math.floor(i / parts) * rows + j
-          assert.ok(row < 64)
+          assert.ok(row < capacity)
           if (row < length) visits[row]++
         }
       }

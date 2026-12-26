@@ -1,3 +1,4 @@
+import { orders } from '../src/ordering.js'
 import { gateKernel, gateResources } from '../src/gate.js'
 import { geometry } from '../src/panels.js'
 import { split, gguf } from '../src/q4.js'
@@ -19,10 +20,11 @@ export async function verify(api, shuffle = false) {
     const buffer = (a, usage) => gpu.buffer('test', a.byteLength, new Uint8Array(a.buffer), usage)
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     const step = buffer(new Uint32Array(2), GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
+    const capacity = shuffle ? 64 : 256
     const m = 64
     for (const blocks of [11, 64]) {
       const n = blocks * 32
-      const x = Float16Array.from({ length: 64 * n }, (_, i) => ((i * 37 % 41) - 20) / 32)
+      const x = Float16Array.from({ length: capacity * n }, (_, i) => ((i * 37 % 41) - 20) / 32)
       x.fill(1, 0, n)
       x.fill(0, n, 3 * n)
       x[n] = 65504
@@ -38,14 +40,14 @@ export async function verify(api, shuffle = false) {
         return w
       })
       const input = buffer(x, storage)
-      const y = new Float16Array(64 * m).fill(NaN)
+      const y = new Float16Array(capacity * m).fill(NaN)
       const output = buffer(y, storage), read = gpu.staging(y.byteLength)
       for (const parts of shuffle ? [1] : [1, 2, 4]) {
-        const poison = new Float32Array(64 * parts * m * 2).fill(NaN)
+        const poison = new Float32Array(capacity * parts * m * 2).fill(NaN)
         const scratch = buffer(poison, storage), stage = gpu.staging(poison.byteLength)
         const expected = new Float32Array(poison.length)
         const result = new Float16Array(y.length)
-        for (let row = 0; row < 64; row++) for (let c = 0; c < m; c++) {
+        for (let row = 0; row < capacity; row++) for (let c = 0; c < m; c++) {
           const sums = [0, 0]
           for (const [side, w] of matrices.entries()) for (let k = 0; k < n; k++) {
             const b = Math.floor(k / 32), offset = (c * blocks + b) * 18
@@ -64,12 +66,14 @@ export async function verify(api, shuffle = false) {
             const bytes = new Uint8Array(w.buffer)
             return buffer(layout.pack ? layout.pack(bytes) : bytes)
           })
-          for (const fma of [false, true]) for (const tail of ['fixed', 'mask', 'prefix', 'adaptive']) {
+          for (const fma of [false, true]) for (const tail of ['fixed', 'mask', 'prefix', 'adaptive'])
+          for (const order of !shuffle && fma && tail === 'adaptive' ? orders : [undefined]) {
             if (shuffle && (!fma || tail !== 'adaptive')) continue
-            const plan = gateResources({ parts, fma, tail }, shape, n, m, 64, device.limits)
+            const plan = gateResources({ parts, fma, tail, order }, shape, n, m, capacity, device.limits)
             if (shuffle) plan.shuffle = true
             const run = gateKernel(gpu, layout, n, m, shape, plan, [input, gate, output, up], scratch, step)
             const lengths = [1, 2, 4, 8, 9, 16, 17, 31, 32, 33, 42, 49, 63, 64]
+            if (order) lengths.push(65, 97, 127, 128, 129, 170, 201, 224, 225, 239, 255, 256)
             let maxError = 0
             for (const length of lengths) {
               device.queue.writeBuffer(step, 0, new Uint32Array([length, 192]))
@@ -91,7 +95,7 @@ export async function verify(api, shuffle = false) {
                 maxError = Math.max(maxError, Math.abs(result[i] - actual[i]) / (1 + Math.abs(result[i])))
               check(maxError <= 0.001, 'Incorrect gate result ' + maxError)
             }
-            records.push({ n, m, parts, layout: layout.pack ? 'split' : 'gguf', fma, tail, lengths, maxError })
+            records.push({ n, m, parts, layout: layout.pack ? 'split' : 'gguf', fma, tail, order, lengths, maxError })
           }
           gate.destroy()
           up.destroy()

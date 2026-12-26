@@ -25,8 +25,9 @@ export function stats(values) {
 }
 
 export function slabPaths(plan, length) {
-  return Array.from({ length: Math.ceil(length / 64) }, (_, i) => {
-    const start = 64 * i, rows = Math.min(64, length - start)
+  const chunk = plan.chunk ?? 64
+  return Array.from({ length: Math.ceil(length / chunk) }, (_, i) => {
+    const start = chunk * i, rows = Math.min(chunk, length - start)
     const enabled = plan.subgroups?.adaptive ? useSubgroup(plan.subgroups.adaptive, start, rows) :
       plan.attention === 'subgroup'
     return { start, rows, kernel: enabled ? 'subgroup' : plan.attention,

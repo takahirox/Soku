@@ -1,3 +1,4 @@
+import { remap } from './ordering.js'
 import { halfDot } from './products.js'
 
 // A shard contains whole pairs of 32-weight blocks. Keep the codes first
@@ -188,6 +189,7 @@ var<workgroup> high: array<vec4f, ${64 * slots}>;
 function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = false, half = false, packed = false,
     { kv, narrow, products, schedule } = {}) {
   if (!half && (packed || products || narrow)) throw Error('Mixed panels require shader-f16')
+  const ordered = schedule?.order && schedule.order !== 'original'
   const { parts = 1, lanes = 64, fma, unroll = 1, panels, guarded, mask, offset } = schedule ?? {}
   const shuffle = schedule?.shuffle
   const pair = mode === 'joint' || mode === 'swiglu'
@@ -286,14 +288,14 @@ ${products ? halfDot(products) : ''}
 ${shuffle ? '' : `var<workgroup> inputs: array<${type}, ${rows * vectors}>;`}
 var<workgroup> weights: array<${type}, ${channels * vectors}>;
 @compute @workgroup_size(${lanes}) fn main(@builtin(num_workgroups) groups: vec3u,
-                                      @builtin(workgroup_id) group: vec3u,
+                                      @builtin(workgroup_id) ${ordered ? 'physical' : 'group'}: vec3u,
                                       ${shuffle ? `@builtin(local_invocation_index) local: u32,
                                       @builtin(subgroup_invocation_id) sub: u32,
                                       @builtin(subgroup_size) size: u32,
                                       @builtin(subgroup_id) id: u32,
                                       @builtin(num_subgroups) count: u32) {
   let full = size >= ${cols}u && size * count == ${lanes}u;
-  let lane = select(local, id * size + sub, full);` : '@builtin(local_invocation_index) lane: u32) {'}
+  let lane = select(local, id * size + sub, full);` : '@builtin(local_invocation_index) lane: u32) {'}${ordered ? remap(schedule.order, parts) : ''}
   ${parts > 1 ? `let part = group.y % ${parts}u;` : ''}
   let token = ${offset ? offset + 'u + ' : ''}group.y ${parts > 1 ? `/ ${parts}u ` : ''}* ${rows}u;
   let channel = lane % ${cols}u;
