@@ -107,7 +107,8 @@ verification, manual inputs and browser cache entries still use GGUF.
 The [gate study](gate.md) selected unsplit FP32 FMA with direct FP16
 SwiGLU storage. Complete tiles cover 32 rows. A remainder of 1–16
 uses a guarded 8 or 16 row shader. Its constant row offset equals
-the completed prefix length, either 0 or 32 at the default capacity. Larger remainders keep the full arithmetic tile and guard
+the completed prefix length, either 0 or 32 at the default capacity.
+Larger remainders keep the full arithmetic tile and guard
 loads and stores. Guarded dispatches share the slab length uniform.
 Failed setup retries the original fused dot pair with the selected
 down kernel before considering further fallbacks.

@@ -3,8 +3,10 @@
 The [post-#59 slab and workgroup study](slabs.md) compares 64, 128
 and 256 IDs with the same fused 3B operators. It separates allocation
 capacity from live chunk length and measures cancellation after a
-single submission. The earlier #33 measurements below used different
-kernels.
+single submission. The 128-ID plan saved time on long inputs but
+roughly doubled the typical stop delay in the first two qualifying
+sessions. Keep 64 IDs and the original tile order. The earlier #33
+measurements below used different kernels.
 
 The [epilogue study](epilogue.md) selected a 128-lane fused down
 reduction and next-layer RMSNorm for 3B. Tiled attention now writes
