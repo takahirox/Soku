@@ -145,3 +145,78 @@ for (const [variant, layers, width, hidden, heads, group] of [
     }
   })
 }
+
+test('opt-in epilogue shares cache across graphs and stops at the last layer', async t => {
+  const { subgroupBase } = await import('../bench/tiles/subgroups.js')
+  const { SetupError } = await import('../src/gpu.js')
+  const config = models['3b']
+  const limits = { maxComputeWorkgroupStorageSize: 16384, maxBufferSize: 2 ** 28,
+    maxStorageBufferBindingSize: 2 ** 27, maxStorageBuffersPerShaderStage: 8, maxComputeWorkgroupSizeX: 256,
+    maxComputeInvocationsPerWorkgroup: 256, maxComputeWorkgroupsPerDimension: 65535,
+    maxUniformBuffersPerShaderStage: 12, maxUniformBufferBindingSize: 65536, maxBindingsPerBindGroup: 16 }
+  globalThis.GPUBufferUsage = { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 }
+  t.after(() => { delete globalThis.GPUBufferUsage })
+  const epilogue = { output: true, cache: true, lanes: 256 }
+  for (const fault of ['none', 'feature', 'lanes', 'storage', 'allocation', 'binding', 'lost']) {
+    const calls = []
+    const gpu = {
+      device: { limits: { ...limits }, features: new Set(['shader-f16']), pushErrorScope() {}, popErrorScope() {} },
+      check() {}, info: {}, staging() {},
+      buffer: (label, size) => ({ label, size }),
+      setupOptional(name, build) {
+        assert.equal(name, 'epilogue')
+        if (fault === 'lost') throw Error('device lost')
+        if (fault === 'allocation') throw new SetupError('allocation')
+        const result = build(this.buffer)
+        if (fault === 'binding') {
+          calls.length = 0
+          throw new SetupError('binding')
+        }
+        return result
+      },
+      kernel(label, code, bindings, groups) { calls.push({ label, code, bindings, groups }) },
+    }
+    if (fault === 'feature') gpu.device.features.clear()
+    if (fault === 'lanes') gpu.device.limits.maxComputeWorkgroupSizeX = 128
+    if (fault === 'storage') gpu.device.limits.maxComputeWorkgroupStorageSize = 8192
+    const result = prepare(gpu, directory(config).tensors, () => {}, {
+      config, fusion: false, prefillPlan: { ...subgroupBase('3'), epilogue },
+    })
+    if (fault === 'lost') {
+      await assert.rejects(result, /device lost/)
+      continue
+    }
+    await result
+    const by = label => calls.filter(c => c.label === label)
+    const attention = by('attention')
+    if (fault !== 'none') {
+      assert.ok(gpu.epilogueFallback)
+      assert.equal(attention.length, 36)
+      assert.ok(attention.every(a => a.bindings[2].size === 524288 && !a.code.includes('f16')))
+      continue
+    }
+    assert.equal(attention.length, 72)
+    for (let i = 0; i < 36; i++) {
+      for (const j of [2, 3]) {
+        assert.equal(attention[i].bindings[j], attention[i + 36].bindings[j])
+        assert.equal(attention[i].bindings[j].size, 262144)
+      }
+      assert.equal(attention[i + 36].bindings[4].size, 262144)
+      assert.match(attention[i + 36].code, /panel\[i\] = vec4f/)
+    }
+    const norms = by('down.norm')
+    assert.equal(norms.length, 35)
+    assert.equal(by('down.reduce').length, 1)
+    assert.equal(by('rms').length, 36 * 3 + 2)
+    for (const [i, { bindings, groups }] of norms.entries()) {
+      assert.equal(groups, 1)
+      assert.equal(bindings[0], by('down.reduce')[0].bindings[0])
+      assert.equal(bindings[2].label, 'blk.' + (i + 1) + '.attn_norm.weight')
+      assert.equal(bindings[3], by('batch.qkv')[i + 1].bindings[0])
+    }
+    for (const { code } of by('matmul.q4_0').filter(c => c.bindings[1].label.endsWith('attn_output.weight'))) {
+      assert.match(code, /x: array<vec4h>/)
+      assert.doesNotMatch(code, /halfDot/)
+    }
+  }
+})

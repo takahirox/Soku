@@ -1,3 +1,4 @@
+import { epilogueArms } from '../bench/tiles/epilogue.js'
 import { headArms, thresholds } from '../bench/tiles/head.js'
 import { subgroupArms, subgroupBase } from '../bench/tiles/subgroups.js'
 import { gateArms, gateBase } from '../bench/tiles/gate.js'
@@ -19,8 +20,8 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ head, variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
-  const paired = head || reuse || down || gate || subgroups
+async function exercise({ epilogue, head, variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
+  const paired = epilogue || head || reuse || down || gate || subgroups
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
   const api = native?.api ?? navigator.gpu
@@ -172,7 +173,7 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
       const edge = [...longIds, ...longIds, ...longIds.slice(0, 61)]
       const capacity = plans.at(-1).capacity
       const lengths = new Set([33, capacity - 1, capacity, capacity + 1, 225, 480, 511])
-      if (gate || head) lengths.add(224)
+      if (gate || head || epilogue) lengths.add(224)
       if (head) for (const t of head.thresholds) for (const offset of [-1, 0, 1]) lengths.add(t + offset)
       const cases = [...lengths].filter(n => n <= 511).map(n => edge.slice(0, n))
       const references = []
@@ -186,7 +187,7 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = head ? prefillPlan.arm === 'P' : subgroups ? prefillPlan.arm === 'A' : variant === '3b' ? (gate && prefillPlan.arm === 'D') :
+        const production = epilogue ? prefillPlan.arm === 'A' : head ? prefillPlan.arm === 'P' : subgroups ? prefillPlan.arm === 'A' : variant === '3b' ? (gate && prefillPlan.arm === 'D') :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const candidate = await open(production ? undefined : prefillPlan)
@@ -194,6 +195,14 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
           const { gpu, prefill, forward } = candidate
           differences = []
           const serialDeltas = []
+          if (epilogue && prefillPlan.epilogue?.cache) {
+            let vector
+            for (const [i, id] of promptIds.entries()) vector = await forward(id, i, i === promptIds.length - 1)
+            for (const [i, [id]] of steps.entries()) {
+              serialDeltas.push(measure(vector, fp32.subarray(i * 151936, (i + 1) * 151936), true))
+              if (i + 1 < steps.length) vector = await forward(id, promptIds.length + i, true)
+            }
+          }
           if (reuse && prefillPlan.packing) {
             let vector
             for (const [i, id] of promptIds.entries()) vector = await forward(id, i, i === promptIds.length - 1)
@@ -215,6 +224,15 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
             (gpu.dispatches['rope.init'] ?? 0) === Number(Boolean(ropeTable)), 'Wrong RoPE path')
           if (head) {
             check(gpu.q6Lanes === (prefillPlan.q6Lanes || undefined) && !gpu.q6Fallback, 'Wrong Q6_K path')
+          }
+          if (epilogue) {
+            if (arm === 'A') baselineBytes = gpu.bytes
+            const { cache, output, lanes } = prefillPlan.epilogue ?? {}
+            check(gpu.q6Lanes === 16 && !gpu.epilogueFallback &&
+              JSON.stringify(effective.epilogue) === JSON.stringify(prefillPlan.epilogue) &&
+              gpu.bytes === baselineBytes - (cache ? 18 * 2 ** 20 : 0) - (output ? 262144 : 0) &&
+              (gpu.dispatches['down.norm'] ?? 0) === (lanes ? 35 : 0) &&
+              gpu.dispatches['down.reduce'] === (lanes ? 1 : 36), 'Unexpected epilogue selection ' + gpu.epilogueFallback)
           }
           if (subgroups) {
             if (arm === 'A') baselineBytes = gpu.bytes
@@ -331,7 +349,7 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
         recoveries.push({ batchPlan, batchFallback, errors })
       }
       if (extras) {
-        const masked = await open(head ? plans.at(-1) : precision || paired ? plans.find(p => p.arm === 'D') : undefined, {
+        const masked = await open(epilogue ? plans.at(-1) : head ? plans.at(-1) : precision || paired ? plans.find(p => p.arm === 'D') : undefined, {
           async requestAdapter(options) {
             const adapter = await api.requestAdapter(options)
             return { info: adapter.info, features: new Set(), requestDevice(descriptor) {
@@ -410,8 +428,35 @@ async function exercise({ head, variant, fixture, steps, plans, longIds, extras,
           recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.subgroupFallback, bytes: gpu.bytes })
         } finally { masked.gpu.close() }
       }
+      if (epilogue) {
+        // Reject the last fused binding, after serial and most of batch
+        // have already bound the half cache. Verify recovery before use.
+        const retry = await open(plans.at(-1), {
+          async requestAdapter(options) {
+            const adapter = await api.requestAdapter(options)
+            return { info: adapter.info, features: adapter.features, async requestDevice(descriptor) {
+              const device = await adapter.requestDevice(descriptor)
+              const bind = device.createBindGroup.bind(device)
+              let seen = 0
+              device.createBindGroup = desc => {
+                if (desc.label === 'down.norm' && ++seen === 35) throw Error('Injected late failure')
+                return bind(desc)
+              }
+              return device
+            } }
+          },
+        })
+        try {
+          const { gpu } = retry
+          check(!gpu.submissions && gpu.epilogueFallback?.includes('Injected'), 'Missing transactional rollback')
+          check(compare(await retry.prefill(promptIds), priorLogits[0]) === 0 && gpu.bytes === baselineBytes &&
+            compare(await retry.forward(steps[0][0], promptIds.length, true), priorLogits[1]) === 0 &&
+            JSON.stringify(gpu.batchPlan) === JSON.stringify(trials[0].effective), 'Incompatible rollback cache')
+          recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.epilogueFallback, bytes: gpu.bytes })
+        } finally { retry.gpu.close() }
+      }
       // Exercise separate-projection failure independently of lookup recovery.
-      const retry = await open(head && !subgroups ? { ...plans.at(-1), attention: 'combined' } : head && subgroups ? plans.find(p => p.arm === 'C') : down && variant === '3b' ? undefined : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
+      const retry = await open(epilogue ? { ...plans[0], down: undefined, gate: undefined, precision: undefined } : head && !subgroups ? { ...plans.at(-1), attention: 'combined' } : head && subgroups ? plans.find(p => p.arm === 'C') : down && variant === '3b' ? undefined : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
         precision && !products && variant === '3b' ? plans.find(p => p.arm === 'B') :
         attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
         extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
@@ -510,6 +555,7 @@ const alternate = args[0] === '--alternate'
 const reuse = alternate || args[0] === '--reuse'
 const down = args[0] === '--down'
 const gate = args[0] === '--gate'
+const epilogue = args[0] === '--epilogue'
 const head = args[0] === '--head' && { thresholds }
 if (head) {
   const [lanes, threshold, minRows] = args.splice(1, 3).map(Number)
@@ -517,7 +563,7 @@ if (head) {
   Object.assign(head, { lanes, threshold, minRows })
 }
 let subgroups = args[0] === '--subgroups'
-const attention = Boolean(head) || subgroups || gate || down || reuse || args[0] === '--attention'
+const attention = epilogue || Boolean(head) || subgroups || gate || down || reuse || args[0] === '--attention'
 const combined = args[0] === '--combined'
 const products = args[0] === '--products'
 const precision = products || args[0] === '--precision'
@@ -534,7 +580,18 @@ if (args[0] === '--tiles') {
 }
 const selected = args.length ? args : sizes
 for (const size of selected) {
-  if (head) {
+  if (epilogue) {
+    assert.equal(size, '3')
+    const base = subgroupBase(size)
+    const { A, B1, B2, Both } = epilogueArms(size, 'storage')
+    const arms = { A, B1, B2, Both }
+    for (const lanes of [64, 128, 256]) {
+      arms['L' + lanes] = { ...base, epilogue: { lanes } }
+      for (const policy of ['B1', 'B2', 'Both'])
+        arms['L' + lanes + policy] = epilogueArms(size, 'final', lanes, policy).D
+    }
+    plans = Object.entries(arms).map(([arm, plan]) => ({ arm, ...(plan ?? base) }))
+  } else if (head) {
     assert.ok(['3', '1.5'].includes(size))
     subgroups = size === '3'
     const arms = headArms(size, 'final', head.lanes, head.threshold, head.minRows)
@@ -624,7 +681,7 @@ for (const size of selected) {
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
   const sampleWeights = precision && !products && weights(await readFile(path), variant)
-  const input = { head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  const input = { epilogue, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -633,17 +690,17 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
       if (combined || attention || precision) {
         const control = backend.trials.find(t => t.arm === (attention || trial.effective.half ? 'A' : 'A32'))
         const ids = t => t.quality.map(q => q.ids)
-        if (precision && trial.effective.precision?.products) {
+        if (epilogue || precision && trial.effective.precision?.products) {
           if (JSON.stringify(ids(trial)) !== JSON.stringify(ids(control)))
             console.log('Review free generation differences', size, trial.arm)
         } else assert.deepEqual(ids(trial), ids(control))
       }
-      const results = [...trial.errors, ...trial.quality.flatMap(q => q.comparisons),
+      const results = [...(trial.serialDeltas ?? []), ...trial.errors, ...trial.quality.flatMap(q => q.comparisons),
         ...trial.boundaries.flatMap(b => [b.prefill, b.decode, ...Object.values(b.versusA ?? {})])]
       const failed = results.filter(r => r.pass === false)
       if (failed.length) {

@@ -128,16 +128,20 @@ ${coefficients(half)}
 }`
 }
 
-export function attentionKernels({ heads, kvHeads, headSize, kv }, lookup = false) {
+export function attentionKernels({ heads, kvHeads, headSize, kv }, lookup = false, cache = false) {
+  const type = cache ? 'f16' : 'f32'
+  const enable = cache ? 'enable f16;' : ''
+  const store = x => cache ? `f16(clamp(${x}, -65504.0, 65504.0))` : x
+  const load = x => cache ? `f32(${x})` : x
   const half = headSize / 2
   // Rotate split halves (NeoX layout). Only the two KV heads write to cache.
-  const rotate = `
+  const rotate = `${enable}
 ${step}
 @group(0) @binding(1) var<storage, read_write> q: array<f32>;
 @group(0) @binding(2) var<storage, read> k: array<f32>;
 @group(0) @binding(3) var<storage, read> v: array<f32>;
-@group(0) @binding(4) var<storage, read_write> keys: array<f32>;
-@group(0) @binding(5) var<storage, read_write> values: array<f32>;${lookup ? '\n@group(0) @binding(6) var<storage, read> coefficients: array<vec2f>;' : ''}
+@group(0) @binding(4) var<storage, read_write> keys: array<${type}>;
+@group(0) @binding(5) var<storage, read_write> values: array<${type}>;${lookup ? '\n@group(0) @binding(6) var<storage, read> coefficients: array<vec2f>;' : ''}
 @compute @workgroup_size(${half}) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
   let position = step.y + group.y;
@@ -152,18 +156,18 @@ ${lookup ? `  let pair = coefficients[position * ${half}u + lane];
   if (group.x < ${kvHeads}u) {
     let j = position * ${kv}u + group.x * ${headSize}u + lane;
     let source = group.y * ${kv}u + group.x * ${headSize}u + lane;
-    keys[j] = c*k[source] - s*k[source+${half}u];
-    keys[j+${half}u] = s*k[source] + c*k[source+${half}u];
-    values[j] = v[source];
-    values[j+${half}u] = v[source+${half}u];
+    keys[j] = ${store(`c*k[source] - s*k[source+${half}u]`)};
+    keys[j+${half}u] = ${store(`s*k[source] + c*k[source+${half}u]`)};
+    values[j] = ${store(`v[source]`)};
+    values[j+${half}u] = ${store(`v[source+${half}u]`)};
   }
 }`
 
-  const attention = `
+  const attention = `${enable}
 ${step}
 @group(0) @binding(1) var<storage, read> q: array<f32>;
-@group(0) @binding(2) var<storage, read> keys: array<f32>;
-@group(0) @binding(3) var<storage, read> values: array<f32>;
+@group(0) @binding(2) var<storage, read> keys: array<${type}>;
+@group(0) @binding(3) var<storage, read> values: array<${type}>;
 @group(0) @binding(4) var<storage, read_write> outVec: array<f32>;
 var<workgroup> scores: array<f32, ${context}>;
 @compute @workgroup_size(${headSize}) fn main(@builtin(workgroup_id) group: vec3u,
@@ -174,7 +178,7 @@ var<workgroup> scores: array<f32, ${context}>;
   for (var t = lane; t <= position; t += ${headSize}u) {
     var score = 0.0;
     for (var j = 0u; j < ${headSize}u; j++) {
-      score += q[head+j] * keys[t*${kv}u + kv+j];
+      score += q[head+j] * ${load(`keys[t*${kv}u + kv+j]`)};
     }
     scores[t] = score * ${1 / Math.sqrt(headSize)};
   }
@@ -185,7 +189,7 @@ var<workgroup> scores: array<f32, ${context}>;
   var result = 0.0;
   for (var t = 0u; t <= position; t++) {
     let p = exp(scores[t] - peak);
-    result += p * values[t*${kv}u + kv+lane];
+    result += p * ${load(`values[t*${kv}u + kv+lane]`)};
     total += p;
   }
   outVec[head+lane] = result / total;

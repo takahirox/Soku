@@ -37,12 +37,18 @@ export function supportsRopeTable(limits, { headSize }) {
     limits.maxStorageBufferBindingSize >= bytes && limits.maxBufferSize >= bytes
 }
 
+export function supportsEpilogue({ lanes, output, cache }, { features, limits }) {
+  return features?.has('shader-f16') && (lanes !== undefined || output === true || cache === true) &&
+    [undefined, true, false].includes(output) && [undefined, true, false].includes(cache) &&
+    (lanes === undefined || ([64, 128, 256].includes(lanes) && supportsCompute(limits, lanes)))
+}
+
 export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
-  const { down: schedule, gate: gateSchedule, subgroups, ...base } = options.prefillPlan ?? {}
-  const request = schedule || gateSchedule ? base : options.prefillPlan
+  const { down: schedule, gate: gateSchedule, subgroups, epilogue, ...base } = options.prefillPlan ?? {}
+  const request = schedule || gateSchedule || epilogue ? base : options.prefillPlan
   const normal = selectBatch(tensors.get('token_embd.weight').format, gpu.device.limits, config)
   const eligible = request?.shapes && normal && normal !== baseline &&
     supported(request, config, gpu.device.limits, gpu.device.features)
@@ -63,7 +69,6 @@ export async function prepare(gpu, tensors, status, options = {}) {
     [width, hidden].every(n => n % 64 === 0) && kv % 16 === 0 ? request.packing : undefined
   const projectionLayout = packing ? tiledQ4(width, packing) : q4
   const downLayout = packing ? tiledQ4(hidden, packing) : q4
-  const { rotate, attention } = wgsl.attentionKernels(config)
   const { device } = gpu
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -107,25 +112,31 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const logits = vector('logits', vocab), staging = gpu.staging(logits.size)
   const single = name => weights.get(name).parts[0].buffer
   const table = weights.get('token_embd.weight')
-  const cache = Array.from({ length: layers }, (_, i) => [
-    vector('blk.' + i + '.keys', kv * context), vector('blk.' + i + '.values', kv * context),
-  ])
+  function makeCache(allocate, half) {
+    const bytes = kv * context * (half ? 2 : 4)
+    return Array.from({ length: layers }, (_, i) => [
+      allocate('blk.' + i + '.keys', bytes), allocate('blk.' + i + '.values', bytes),
+    ])
+  }
+  let cache
   const normalized = vector('normalized', width)
   const activated = vector('gate', hidden)
   // Prepare all layers atomically. The verified FFN matrices are single
   // shards with the same layout as the other layer projections.
   const fused = fusion && await setupFusion(gpu, table.format, () => {
     const code = (projectionLayout ?? gguf).fused(width)
-    return cache.map((_, i) => gpu.kernel('ffn.swiglu', code, [
+    return Array.from({ length: layers }, (_, i) => gpu.kernel('ffn.swiglu', code, [
       normalized, single(`blk.${i}.ffn_gate.weight`), activated, single(`blk.${i}.ffn_up.weight`),
     ], hidden / 8))
   })
 
   // Bind the same layer graph to one row for decode or a reusable slab for
   // prefill. Tiled kernels round up to whole groups and mask trailing rows.
-  function graph(rows, allocate = gpu.buffer.bind(gpu), tile = tileRows, experiment, kernel, coefficients) {
+  function graph(rows, allocate = gpu.buffer.bind(gpu), { tile = tileRows, experiment, kernel, coefficients, storage } = {}) {
     const batch = rows > 1
-    const rotation = coefficients ? wgsl.attentionKernels(config, true).rotate : rotate
+    const { rotate: rotation, attention } = wgsl.attentionKernels(config, Boolean(coefficients), storage?.cache)
+    const directAttention = batch && storage?.output
+    const fuse = batch && storage?.lanes
     const { qkv, ffn, precision, collectives } = experiment ?? {}
     const activation = (name, n, half) => allocate(name, n * rows * (half ? 2 : 4))
     const x = allocate('residual', width * rows * 4, null,
@@ -133,7 +144,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
     const norm = batch ? activation('normalized', width, precision?.norm) : normalized
     const compact = experiment?.reuse && allocate('half norm', width * rows * 2)
     const q = activation('query', width), k = activation('key', kv), v = activation('value', kv)
-    const attn = activation('attention', width)
+    const attn = activation('attention', width, directAttention)
     const gate = batch ? activation('gate', hidden, precision?.gate) : activated
     const up = (batch ? ffn !== 'swiglu' : !fused) ? activation('up', hidden) : undefined
     const scratch = experiment?.down?.scratchBytes && allocate('down partials', experiment.down.scratchBytes)
@@ -145,7 +156,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       if (compact) list.push(gpu.kernel('convert', convert(width), [norm, compact], Math.ceil(width / 256)))
     }
     let paths
-    function project(list, name, input, output, mode = 'write', override) {
+    function project(list, name, input, output, mode = 'write', override, next) {
       const { n, format, parts, layout: stored } = weights.get(name + '.weight')
       const layout = override ?? stored
       for (const { buffer, first, count } of parts) {
@@ -156,15 +167,17 @@ export async function prepare(gpu, tensors, status, options = {}) {
           const shape = experiment?.shapes[name.split('.')[2]]
           const source = layout ?? gguf
           const down = input === gate
-          const direct = down && precision?.gate
+          const direct = directAttention && input === attn
+          if (direct) bindings.push(step)
+          const halfInput = packed || direct || (down && precision?.gate)
           if (down && experiment?.down) {
             const schedule = collectives?.down ? { ...experiment.down, shuffle: true } : experiment.down
-            list.push(downKernel(gpu, source, n, count, mode, shape, direct, schedule, bindings, scratch))
+            list.push(downKernel(gpu, source, n, count, mode, shape, halfInput, schedule, bindings, scratch, next))
             continue
           }
           const products = down && ['down', 'all'].includes(precision?.products) && (paths?.down ?? true)
-          const code = shape ? source.panel(n, mode, shape, experiment.half, packed || direct, products,
-            collectives?.output && !down ? { shuffle: true } : undefined) :
+          const code = shape ? source.panel(n, mode, shape, experiment.half, halfInput, products,
+            direct ? { guarded: true } : collectives?.output && !down ? { shuffle: true } : undefined) :
             source.matmul(n, mode, tile)
           const run = gpu.kernel('matmul.q4_0', code, bindings, count / (shape?.channels ?? (tile === tileRows ? 8 : 32)))
           list.push((pass, length) => run(pass, Math.ceil(length / (shape?.rows ?? tile))))
@@ -193,7 +206,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       if (precision?.policy) paths = gpu.productRange.paths[i]
       const prefix = 'blk.' + i + '.'
       const [keys, values] = cache[i]
-      normalize(body, prefix + 'attn_norm')
+      if (!fuse || i === 0) normalize(body, prefix + 'attn_norm')
       if (qkv) {
         const projection = suffix => single(prefix + 'attn_' + suffix)
         combined('qkv', experiment.shapes.attn_q, [
@@ -223,7 +236,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
         }
         if (up) body.push(gpu.kernel('swiglu', wgsl.swiglu, [gate, up], hidden / 64))
       }
-      project(body, prefix + 'ffn_down', gate, x, 'add')
+      const next = fuse && i + 1 < layers && {
+        lanes: fuse, weight: single(`blk.${i + 1}.attn_norm.weight`), norm,
+      }
+      project(body, prefix + 'ffn_down', gate, x, 'add', undefined, next)
     }
     if (!batch) normalize(head, 'output_norm')
     function buildOutput(layout) {
@@ -233,7 +249,48 @@ export async function prepare(gpu, tensors, status, options = {}) {
     }
     return { x, body, head, buildOutput }
   }
-  const { x, body, head, buildOutput } = graph(1)
+  // A failed precision graph first retries the original fused graph
+  // (including its attention plan), then the existing fallback ladder.
+  const original = request?.precision ? { ...request, precision: undefined } : request
+  const separate = eligible && (request.qkv || request.ffn) ?
+    { ...original, qkv: undefined, ffn: undefined } : undefined
+  const experiment = combine ? request : separate
+  const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
+  let batch
+  // The experimental graph is all-or-nothing. Bind both consumers
+  // of the same cache before forward() can submit a single token.
+  let serial
+  if (epilogue) {
+    const kernel = gatePlan && !subgroups && !request.ropeTable &&
+      request.attention === 'combined' && downPlan.parts === 8 && width === 2048 &&
+      supportsEpilogue(epilogue, device) && attentionPlan(request.attention, config, device.limits, epilogue)
+    if (kernel) {
+      const start = performance.now()
+      try {
+        const choice = { ...plan, shapes: { ...plan.shapes, ffn_down: downShape },
+          down: downPlan, gate: gatePlan, epilogue }
+        const pair = await gpu.setupOptional('epilogue', allocate => {
+          cache = makeCache(allocate, epilogue.cache)
+          return {
+            serial: graph(1, allocate, { storage: epilogue }),
+            batch: buildBatch(allocate, choice, kernel),
+          }
+        })
+        serial = pair.serial
+        batch = pair.batch
+        gpu.batchSetupMs = performance.now() - start
+      } catch (error) {
+        if (!(error instanceof SetupError)) throw error
+        gpu.check()
+        gpu.epilogueFallback = error.message
+      }
+    } else gpu.epilogueFallback = 'Unsupported epilogue'
+  }
+  if (!serial) {
+    cache = makeCache(gpu.buffer.bind(gpu))
+    serial = graph(1)
+  }
+  const { x, body, head, buildOutput } = serial
   const output = weights.get('output.weight')
   const lanes = options.prefillPlan?.q6Lanes ?? selectedLanes(gpu.info, output.n)
   head.push(...await (lanes && output.format === 'q6_k' ?
@@ -292,35 +349,29 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (position % 8 === 7) await device.queue.onSubmittedWorkDone()
   }
 
-  // A failed precision graph first retries the original fused graph
-  // (including its attention plan), then the existing fallback ladder.
-  const original = request?.precision ? { ...request, precision: undefined } : request
-  const separate = eligible && (request.qkv || request.ffn) ?
-    { ...original, qkv: undefined, ffn: undefined } : undefined
-  const experiment = combine ? request : separate
-  const plan = request?.shapes ? experiment ?? normal : selectBatch(table.format, device.limits, config, request)
-  let batch
-  async function setupBatch(choice, kernel, lookup = false) {
-    const { capacity, tile, shapes, half, reuse, qkv, ffn, precision } = choice
+  function buildBatch(allocate, choice, kernel, lookup = false) {
+    const { capacity, tile, shapes, half, reuse, qkv, ffn, precision, epilogue } = choice
+    const coefficients = lookup && allocate('RoPE coefficients', context * headSize * 4)
+    const initialize = lookup && gpu.kernel('rope.init', wgsl.ropeTable(config), [coefficients], context)
+    const { x, body } = graph(capacity, allocate, { tile, experiment: shapes && choice, kernel, coefficients, storage: epilogue })
+    const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+    const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
+      (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
+    return { x, body, ids, gather, capacity, tile, initialize, details: {
+      ...(epilogue && { epilogue }),
+      ...(choice.collectives && { subgroups: choice.collectives }),
+      ...(choice.gate && { gate: choice.gate }),
+      ...(choice.down && { down: choice.down }),
+      ...(lookup && { ropeTable: true }),
+      ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
+      ...(precision && { precision }),
+      ...(kernel?.alternate && { subgroupLanes: kernel.alternate.lanes }),
+      ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes, attentionRows: kernel.rows, headTile: kernel.span }),
+    } }
+  }
+  async function setupBatch(choice, kernel, lookup) {
     const start = performance.now()
-    const result = await gpu.setupBatch(allocate => {
-      const coefficients = lookup && allocate('RoPE coefficients', context * headSize * 4)
-      const initialize = lookup && gpu.kernel('rope.init', wgsl.ropeTable(config), [coefficients], context)
-      const { x, body } = graph(capacity, allocate, tile, shapes && choice, kernel, coefficients)
-      const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
-      const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
-        (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-      return { x, body, ids, gather, capacity, tile, initialize, details: {
-        ...(choice.collectives && { subgroups: choice.collectives }),
-        ...(choice.gate && { gate: choice.gate }),
-        ...(choice.down && { down: choice.down }),
-        ...(lookup && { ropeTable: true }),
-        ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
-        ...(precision && { precision }),
-        ...(kernel?.alternate && { subgroupLanes: kernel.alternate.lanes }),
-        ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes, attentionRows: kernel.rows, headTile: kernel.span }),
-      } }
-    })
+    const result = await gpu.setupBatch(allocate => buildBatch(allocate, choice, kernel, lookup))
     gpu.batchSetupMs = performance.now() - start
     return result
   }

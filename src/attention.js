@@ -1,13 +1,13 @@
 import { context } from './gguf.js'
 
 // step.x is the live row count for a slab. step.y is its absolute start.
-function bindings(type) {
-  return `
+function bindings(type, { cache, output } = {}) {
+  return `${cache || output ? 'enable f16;' : ''}
 @group(0) @binding(0) var<uniform> step: vec2u;
 @group(0) @binding(1) var<storage, read> q: array<${type}>;
-@group(0) @binding(2) var<storage, read> keys: array<${type}>;
-@group(0) @binding(3) var<storage, read> values: array<${type}>;
-@group(0) @binding(4) var<storage, read_write> outVec: array<${type}>;`
+@group(0) @binding(2) var<storage, read> keys: array<${cache ? 'vec4h' : type}>;
+@group(0) @binding(3) var<storage, read> values: array<${cache ? 'vec4h' : type}>;
+@group(0) @binding(4) var<storage, read_write> outVec: array<${output ? 'vec4h' : type}>;`
 }
 
 // Keep the original dot and value traversal. Sixteen disjoint stripes
@@ -66,7 +66,9 @@ var<workgroup> sums: array<f32, 16>;
 // Share each 16-key panel across queries. Recycle its storage for V.
 // Each lane computes one score, then owns 4 or 8 output channels.
 // In the combined arm each lane also publishes one exponential.
-function blocked({ heads, kvHeads, headSize, kv }, combine, rows, span, stage) {
+function blocked({ heads, kvHeads, headSize, kv }, combine, rows, span, stage, storage) {
+  const widen = x => storage?.cache ? `vec4f(${x})` : x
+  const store = x => storage?.output ? `vec4h(clamp(${x}, vec4f(-65504), vec4f(65504)))` : x
   // One stripe of 16 lanes per (row, query head). All stripes in
   // a workgroup share the same KV head and the same barrier sequence.
   const lanes = 16 * rows * span
@@ -75,10 +77,10 @@ function blocked({ heads, kvHeads, headSize, kv }, combine, rows, span, stage) {
   const each = fn => vectors.map(fn).join('\n')
   const load = source => `
     for (var i = lane; i < live * ${width}u; i += ${lanes}u) {
-      panel[i] = ${source}[(base + i / ${width}u) * ${kv / 4}u + kv + i % ${width}u];
+      panel[i] = ${widen(`${source}[(base + i / ${width}u) * ${kv / 4}u + kv + i % ${width}u]`)};
     }
     workgroupBarrier();`
-  return `${bindings('vec4f')}
+  return `${bindings('vec4f', storage)}
 var<workgroup> panel: array<vec4f, ${16 * width}>;
 ${stage ? `var<workgroup> queries: array<vec4f, ${rows * span * width}>;` : ''}
 var<workgroup> scores: array<f32, ${lanes}>;
@@ -128,7 +130,7 @@ ${combine ? `var<workgroup> weights: array<f32, ${lanes}>;` : ''}
     if (base + 16u < end) { workgroupBarrier(); }
   }
   if (row < step.x) {
-    ${each(i => `outVec[head + col + ${16 * i}u] = result${i} / total;`)}
+    ${each(i => `outVec[head + col + ${16 * i}u] = ${store(`result${i} / total`)};`)}
   }
 }`
 }
@@ -138,7 +140,9 @@ export const headTiles = {
   h2: [2, 2], h4: [4, 2], h8: [8, 2], h2r4: [2, 4], h4q: [4, 2, true],
 }
 
-export function attentionPlan(name, config, limits) {
+export function attentionPlan(name, config, limits, storage) {
+  // Only tiled batch kernels can participate in the optional transaction.
+  if (storage && name === 'shared') return
   const cross = Object.hasOwn(headTiles, name)
   if (!cross && !['shared', 'blocked', 'combined'].includes(name)) throw Error('Unknown attention plan')
   const { headSize, heads, kvHeads } = config
@@ -152,7 +156,7 @@ export function attentionPlan(name, config, limits) {
       limits.maxComputeWorkgroupStorageSize < bytes ||
       limits.maxComputeInvocationsPerWorkgroup < lanes || limits.maxComputeWorkgroupSizeX < lanes) return
   return { name, bytes, rows, span, lanes, stage,
-    code: simple ? shared(config) : blocked(config, combine, rows, span, stage) }
+    code: simple ? shared(config) : blocked(config, combine, rows, span, stage, storage) }
 }
 
 // One workgroup per live query and head. Each lane scores one key,
