@@ -77,3 +77,27 @@ warmup grid counts by pipeline and x/y/z, all samples and paired
 summaries. Separate timestamp replays time the prefill bodies without
 prediction. Stop times start just after submitting the first slab of
 480 IDs. Each reset record measures the very next short generation.
+
+## Selection before independent sessions
+
+Screen revision 2163585. Freeze **128 capacity and chunk** and **transpose
+gate only, original down**. In eight-way down, remaps tied or slowed
+both backends at 128 and 256 rows. Transposed gate occasionally improved
+the 64-row case and tied or improved 128 and 256. Carry this plausible
+candidate through generation even though the isolated differences
+are small. At 480 IDs 256 saved more time but its median stop cost
+reached 184–194 ms. The adaptive cap shared that long stop. At 128 the
+median was 101–111 ms and scratch doubled instead of quadrupling.
+Measure whether even this smaller tradeoff is worthwhile. The screens
+overlapped comparison asset downloads. Outside GPU activity stayed
+low but host timing varied, especially between identical Chrome loads.
+
+```sh
+for tag in s1 s2 s3; do
+  python3 bench/tiles/quiet.py artifacts/$tag-activity.json bench:slabs -- --tag "$tag" --mode final --chunk 128 --policy transpose,original
+done
+python3 bench/tiles/quiet.py artifacts/edges-activity.json bench:slabs -- --tag edges --mode edges --chunk 128 --policy transpose,original
+python3 bench/tiles/quiet.py artifacts/production-activity.json bench:slabs -- --tag production --mode production
+python3 bench/tiles/quiet.py artifacts/small-activity.json bench:slabs -- --tag small --mode production --model 0.5
+python3 bench/tiles/quiet.py artifacts/medium-activity.json bench:slabs -- --tag medium --mode production --model 1.5
+```

@@ -106,11 +106,17 @@ verification, manual inputs and browser cache entries still use GGUF.
 
 The [gate study](gate.md) selected unsplit FP32 FMA with direct FP16
 SwiGLU storage. Complete tiles cover 32 rows. A remainder of 1–16
-uses a guarded 8 or 16 row shader, with a constant row offset of
-0 or 32. Larger remainders keep the full arithmetic tile and guard
+uses a guarded 8 or 16 row shader. Its constant row offset equals
+the completed prefix length, either 0 or 32 at the default capacity. Larger remainders keep the full arithmetic tile and guard
 loads and stores. Guarded dispatches share the slab length uniform.
 Failed setup retries the original fused dot pair with the selected
 down kernel before considering further fallbacks.
+
+The [slab study](slabs.md) also builds the same optimized graph at
+128 and 256 rows. Each guarded tail starts at a multiple of 32 up to
+capacity minus 32. Capacity bounds the reusable buffers. A request can
+use smaller live chunks without rebuilding the graph. A failed large
+allocation retries the 64-row graph before any submission.
 
 ## Batched 3B FFN down
 
@@ -121,6 +127,9 @@ FP32 vector FMA. One 4 MiB FP32 scratch buffer serves every layer and
 slab. A second dispatch combines all partials in order and adds the
 residual once. This adds one dispatch per layer per slab within the
 existing submission. Cancellation still checks between slabs.
+Scratch scales with capacity × 8 × 2048 × 4 bytes. The experimental
+tile permutations preserve physical grids, logical output strides,
+partition coverage and summation order.
 
 The wider schedule requires shader-f16, compatible geometry, enough
 workgroup storage and a bindable scratch buffer. It adds no adapter

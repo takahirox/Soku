@@ -612,6 +612,8 @@ for (const size of selected) {
   if (slabs) {
     assert.equal(size, '3')
     const arms = { A: slabPlan(), B: slabPlan(128), D: slabPlan(256) }
+    for (const capacity of [64, 128, 256])
+      arms['gateOnly' + capacity] = slabPlan(capacity, 'transpose', 'original')
     for (const order of ['transpose', 'group2', 'group4'])
       for (const capacity of [64, 128, 256]) arms[order + capacity] = slabPlan(capacity, order, order)
     plans = Object.entries(arms).map(([arm, plan]) => ({ arm, ...plan }))
