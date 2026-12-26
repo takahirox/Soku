@@ -1,5 +1,10 @@
 # Q4 prompt prefill on WebGPU
 
+The [epilogue study](epilogue.md) selected a 128-lane fused down
+reduction and next-layer RMSNorm for 3B. Tiled attention now writes
+FP16 directly for its projection. KV remains FP32. For 225 IDs this
+removes 140 dispatches while keeping four submissions.
+
 The [adaptive attention study](head.md) compares per-slab switching
 with tiled and subgroup-only prefill. Selection uses the absolute
 end position and live row count before encoding the layer loop.
@@ -91,6 +96,12 @@ slabs without conversion dispatches. Check `batchPlan.precision.norm`
 and `batchPlan.precision.gate` for those stores. When `precision` is
 absent the graph keeps FP32 slabs. A failed direct setup first retries
 the fused mixed plan with FP32 storage on a healthy device.
+The selected 3B plan also reports `batchPlan.epilogue.lanes` (128)
+and `batchPlan.epilogue.output` (true). It prepares both graphs at
+load. On a healthy setup failure, the loader rolls back the pair and
+rebuilds serial before submission. The next batch request tries the
+previous split-K graph with a separate RMSNorm and FP32 attention
+output. Inspect `gpu.epilogueFallback` for the reason.
 Inspect `batchPlan.shapes` for the effective geometry of each projection.
 When `batchPlan.qkv` is true, three groups of channels share a dispatch.
 When `batchPlan.ffn` is `swiglu`, gate and up share one input panel and
@@ -123,12 +134,17 @@ to `load` for the original graph.
 * Separate scratch costs `capacity × (4 × width + 2 × KV width + 2 × hidden + 1) × 4`
   bytes including IDs. At 64 rows this is 3,473,664 bytes for 0.5B,
   6,291,712 for 1.5B and 7,864,576 for 3B. Fused SwiGLU removes one hidden slab, leaving
-  2,228,480, 3,997,952 and 5,046,528 bytes respectively. The largest binding is
-  `64 × hidden × 4`. Upload only live IDs and an eight-byte uniform.
+  2,228,480, 3,997,952 and 5,046,528 bytes respectively with FP32 slabs.
+  For the selected 3B path, subtract 262,144 bytes each for normalized
+  and attention output and 1,409,024 bytes for gate output. Add 4,194,304
+  bytes for split-K partials, giving 7,307,520 bytes of batch scratch. Upload only live IDs and an eight-byte uniform.
   Stop is checked between completed chunks. Synchronous setup can delay
   event handling.
 
 ## Correctness protocol
+
+Run `npm run test:epilogue` after building the [reference oracle](scaling.md#run-the-checks)
+for the selected 3B path, independent storage factors and rollback.
 
 Run `npm run test:combined` for both fused operators, the real-model
 comparisons with separate panels and setup recovery.

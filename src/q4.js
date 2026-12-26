@@ -270,7 +270,7 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
   return `
 ${shuffle ? 'enable subgroups;\n' : ''}${unpack}
 @group(0) @binding(0) var<storage, read> x: array<${packed ? 'vec4h' : 'vec4f'}>;
-${guarded ? '@group(0) @binding(4) var<uniform> step: vec2u;' : ''}
+${guarded ? `@group(0) @binding(${pair ? 4 : 3}) var<uniform> step: vec2u;` : ''}
 ${pair && parts > 1 ? 'struct Pair { gate: vec4f, up: vec4f }' : ''}
 @group(0) @binding(2) var<storage, read_write> y: array<${pair && parts > 1 ? 'Pair' : narrow ? 'vec4h' : 'vec4f'}>;
 ${mode === 'bias' ? '@group(0) @binding(3) var<storage, read> bias: array<vec4f>;' : ''}

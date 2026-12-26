@@ -1,3 +1,4 @@
+import { screenEpilogue } from './epilogue.js'
 import { screenHead, slabPaths } from './head.js'
 import { screenSubgroups } from './subgroups.js'
 import { gateWork, screenGate } from './gate.js'
@@ -161,10 +162,16 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+export async function run(api, read, { epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+  if (epilogue && screen) {
+    const current = await open(api, read, variant, arms.A)
+    try { return await screenEpilogue(current, fixtures.near.promptIds) }
+    finally { current.model.gpu.close() }
+  }
   if (head && screen) return screenHead(api, read, variant, fixtures.near.promptIds)
   if (subgroups && screen) {
-    const current = await open(api, read, variant, null, 'screen')
+    // The frozen control builds the batch graph after open installs the capture hook.
+    const current = await open(api, read, variant, arms.A, 'screen')
     try { return await screenSubgroups(current, fixtures.near.promptIds) }
     finally { current.model.gpu.close() }
   }
@@ -232,9 +239,9 @@ export async function run(api, read, { head, variant, fixtures, arms, schedule, 
     const decodeMs = budget === 1 ? 0 : (budget - 1) * 1000 / result.decodeTokensPerSecond
     check(String(result.promptIds) === String(promptIds) && ids.length === budget &&
       String(answers[workload] ??= ids) === String(ids), 'Unmatched IDs for ' + workload + ' ' + arm)
-    if (head) {
+    if (head || epilogue) {
       const { gpu } = model
-      check(gpu.q6Lanes === (arms[arm]?.q6Lanes || (!arms[arm] ? expected.q6Lanes : undefined)) && !gpu.q6Fallback &&
+      check(gpu.q6Lanes === (epilogue ? expected.q6Lanes : arms[arm]?.q6Lanes || (!arms[arm] ? expected.q6Lanes : undefined)) && !gpu.q6Fallback &&
         dispatches['matvec.' + model.info.config.output] === budget * 5, 'Unexpected head')
       if (round === 'first') Object.assign(configs[arm], {
         pipelines: gpu.pipelines.size, q6Lanes: gpu.q6Lanes, limits: Object.fromEntries(
@@ -290,11 +297,18 @@ export async function run(api, read, { head, variant, fixtures, arms, schedule, 
         (dispatches['gate.tail'] ?? 0) === guarded * layers &&
         (dispatches['gate.reduce'] ?? 0) === (plan.gate?.parts > 1 ? blocks : 0), 'Wrong gate path')
     }
+    const fused = plan?.epilogue?.lanes ? prefillSubmissions * (model.info.config.layers - 1) : 0
+    if (epilogue) {
+      check(JSON.stringify(batchPlan.epilogue) === JSON.stringify(plan.epilogue) &&
+        !model.gpu.epilogueFallback && (dispatches['down.norm'] ?? 0) === fused &&
+        dispatches.rms === 2 * (blocks + (budget - 1) * model.info.config.layers) + budget - fused,
+        'Unexpected epilogue path')
+    }
     if (down || gate) {
       check(model.info.weightLayout === 'split' && !model.gpu.upload.packing &&
         Boolean(batchPlan.down) === Boolean(plan.down) &&
         Object.entries(plan.down ?? {}).every(([key, value]) => batchPlan.down[key] === value) &&
-        (dispatches['down.reduce'] ?? 0) === (plan.down?.parts > 1 ? blocks : 0), 'Unexpected down path')
+        (dispatches['down.reduce'] ?? 0) === (plan.down?.parts > 1 ? blocks - fused : 0), 'Unexpected down path')
     }
     if (combined || attention || rope) {
       check(batchPlan.qkv === plan.qkv && batchPlan.ffn === plan.ffn &&
@@ -311,7 +325,7 @@ export async function run(api, read, { head, variant, fixtures, arms, schedule, 
     const events = mixed && { text, streamed, idMs, textMs, throughFirstId, readsThroughFirstId,
       promptIds: result.promptIds, reads: model.gpu.trace.maps.length, reason: result.reason,
       nativeDecode: result.decodeTokensPerSecond, greedyDispatches: dispatches['greedy.final'], prefill: result.prefill }
-    records.push({ arm, ...(head && variant === '3b' && { slabs: slabPaths(batchPlan, promptIds.length) }), gateSlabs, workload, round, restart, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
+    records.push({ arm, ...((epilogue || head) && variant === '3b' && { slabs: slabPaths(batchPlan, promptIds.length) }), gateSlabs, workload, round, restart, ids, ...events, batchPlan, batchFallback, prefillFallback, ttftMs, prefillMs,
       decodeMs, totalMs, prefillSubmissions, prefillDispatches, submissions, dispatches: { ...dispatches }, gpuBufferBytes,
       ...(subgroups && { subgroupFallback: model.gpu.subgroupFallback }),
       workgroupBytes: batchPlan.shapes ? Object.fromEntries(Object.entries(batchPlan.shapes)

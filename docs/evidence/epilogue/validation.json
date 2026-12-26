@@ -1,0 +1,822 @@
+{
+  "revision": "f3e0b824cd5acbef221cfb466763c3b167006315",
+  "dateUTC": "2026-12-26",
+  "commands": [
+    {
+      "command": "npm run build",
+      "startUTC": "08:32:43",
+      "endUTC": "08:32:43",
+      "exit": 0
+    },
+    {
+      "command": "npm run test",
+      "startUTC": "08:32:43",
+      "endUTC": "08:32:44",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:smoke",
+      "startUTC": "08:32:44",
+      "endUTC": "08:32:48",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:gpu",
+      "startUTC": "08:32:48",
+      "endUTC": "08:33:09",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:epilogue",
+      "startUTC": "08:33:09",
+      "endUTC": "08:38:11",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:real",
+      "startUTC": "08:38:11",
+      "endUTC": "08:38:24",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:prefill",
+      "startUTC": "08:38:24",
+      "endUTC": "08:39:18",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:scaling",
+      "startUTC": "08:39:18",
+      "endUTC": "08:40:06",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:mixed",
+      "startUTC": "08:40:06",
+      "endUTC": "08:44:12",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:combined",
+      "startUTC": "08:44:12",
+      "endUTC": "08:51:32",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:attention",
+      "startUTC": "08:51:32",
+      "endUTC": "08:56:41",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:precision",
+      "startUTC": "08:56:41",
+      "endUTC": "09:00:54",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:reuse",
+      "startUTC": "09:00:54",
+      "endUTC": "09:03:08",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:down",
+      "startUTC": "09:03:08",
+      "endUTC": "09:06:25",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:gate",
+      "startUTC": "09:06:25",
+      "endUTC": "09:09:38",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:subgroups",
+      "startUTC": "09:09:38",
+      "endUTC": "09:11:38",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:head -- 16 192 1 3",
+      "startUTC": "09:11:38",
+      "endUTC": "09:14:31",
+      "exit": 0
+    },
+    {
+      "command": "npm run test:head -- 8 192 1 1.5",
+      "startUTC": "09:14:31",
+      "endUTC": "09:15:49",
+      "exit": 0
+    }
+  ],
+  "scaling": {
+    "attention-scaling-0.5.json": {
+      "chrome": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "S",
+          "B",
+          "C",
+          "S-fp32",
+          "B-fp32",
+          "C-fp32"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "S",
+          "B",
+          "C",
+          "S-fp32",
+          "B-fp32",
+          "C-fp32"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "attention-scaling-1.5.json": {
+      "chrome": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "S",
+          "B",
+          "C",
+          "S-fp32",
+          "B-fp32",
+          "C-fp32"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "S",
+          "B",
+          "C",
+          "S-fp32",
+          "B-fp32",
+          "C-fp32"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "attention-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "S",
+          "B",
+          "C",
+          "S-fp32",
+          "B-fp32",
+          "C-fp32"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "S",
+          "B",
+          "C",
+          "S-fp32",
+          "B-fp32",
+          "C-fp32"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "combined-scaling-0.5.json": {
+      "chrome": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A32",
+          "B32",
+          "C32",
+          "D32",
+          "J32",
+          "A",
+          "B",
+          "C",
+          "D",
+          "J",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A32",
+          "B32",
+          "C32",
+          "D32",
+          "J32",
+          "A",
+          "B",
+          "C",
+          "D",
+          "J",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      }
+    },
+    "combined-scaling-1.5.json": {
+      "chrome": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A32",
+          "B32",
+          "C32",
+          "D32",
+          "J32",
+          "A",
+          "B",
+          "C",
+          "D",
+          "J",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A32",
+          "B32",
+          "C32",
+          "D32",
+          "J32",
+          "A",
+          "B",
+          "C",
+          "D",
+          "J",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      }
+    },
+    "combined-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A32",
+          "B32",
+          "C32",
+          "D32",
+          "J32",
+          "A",
+          "B",
+          "C",
+          "D",
+          "J",
+          "A37",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A32",
+          "B32",
+          "C32",
+          "D32",
+          "J32",
+          "A",
+          "B",
+          "C",
+          "D",
+          "J",
+          "A37",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      }
+    },
+    "down-scaling-0.5.json": {
+      "chrome": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "down-scaling-1.5.json": {
+      "chrome": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "down-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "epilogue-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B1",
+          "B2",
+          "Both",
+          "L64",
+          "L64B1",
+          "L64B2",
+          "L64Both",
+          "L128",
+          "L128B1",
+          "L128B2",
+          "L128Both",
+          "L256",
+          "L256B1",
+          "L256B2",
+          "L256Both",
+          "P"
+        ],
+        "recoveries": 4,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B1",
+          "B2",
+          "Both",
+          "L64",
+          "L64B1",
+          "L64B2",
+          "L64Both",
+          "L128",
+          "L128B1",
+          "L128B2",
+          "L128Both",
+          "L256",
+          "L256B1",
+          "L256B2",
+          "L256Both",
+          "P"
+        ],
+        "recoveries": 4,
+        "reset": true
+      }
+    },
+    "gate-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "S",
+          "F",
+          "Q",
+          "R",
+          "M",
+          "T"
+        ],
+        "recoveries": 3,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "S",
+          "F",
+          "Q",
+          "R",
+          "M",
+          "T"
+        ],
+        "recoveries": 3,
+        "reset": true
+      }
+    },
+    "head-scaling-1.5.json": {
+      "chrome": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "head-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 3,
+        "reset": true
+      }
+    },
+    "mixed-scaling-0.5.json": {
+      "chrome": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "R"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "R"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "mixed-scaling-1.5.json": {
+      "chrome": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "R"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "R"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "mixed-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "R"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "R"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "precision-scaling-0.5.json": {
+      "chrome": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "precision-scaling-1.5.json": {
+      "chrome": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "precision-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "P"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "reuse-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 2,
+        "reset": true
+      }
+    },
+    "scaling-0.5.json": {
+      "chrome": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [],
+        "recoveries": 0,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 8.64863395690918e-05,
+        "decisions": 16,
+        "arms": [],
+        "recoveries": 0,
+        "reset": true
+      }
+    },
+    "scaling-1.5.json": {
+      "chrome": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [],
+        "recoveries": 0,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.00013124942779541016,
+        "decisions": 16,
+        "arms": [],
+        "recoveries": 0,
+        "reset": true
+      }
+    },
+    "scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [],
+        "recoveries": 0,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [],
+        "recoveries": 0,
+        "reset": true
+      }
+    },
+    "subgroups-scaling-3.json": {
+      "chrome": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 3,
+        "reset": true
+      },
+      "dawn": {
+        "fp32Max": 0.000331878662109375,
+        "decisions": 16,
+        "arms": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "recoveries": 3,
+        "reset": true
+      }
+    }
+  }
+}

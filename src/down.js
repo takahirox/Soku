@@ -17,11 +17,43 @@ export function downResources({ parts = 1, lanes = 64, unroll = 1, tree = false,
   return { scratchBytes, panels, parts, lanes, stride, unroll, tree, fma }
 }
 
-function reduction(m, mode, { parts, tree }) {
-  function sum(first, length) {
-    if (length === 1) return `partial[base + ${first * m / 4}u]`
+export function reduction(m, mode, { parts, tree }, lanes) {
+  function sum(first, length, index = 'base') {
+    if (length === 1) return `partial[${index} + ${first * m / 4}u]`
     const left = tree ? length / 2 : length - 1
-    return `(${sum(first, left)} + ${sum(first + left, length - left)})`
+    return `(${sum(first, left, index)} + ${sum(first + left, length - left, index)})`
+  }
+  // Each workgroup owns one live row. Keep its updated residuals in
+  // lane-local vectors across the square reduction, without a storage read.
+  if (lanes) {
+    const width = m / 4
+    if (mode !== 'add' || width % lanes) throw Error('Unsupported fused reduction')
+    const each = fn => Array.from({ length: width / lanes }, (_, i) => fn(i)).join('\n')
+    return `
+enable f16;
+@group(0) @binding(0) var<storage, read> partial: array<vec4f>;
+@group(0) @binding(1) var<storage, read_write> y: array<vec4f>;
+@group(0) @binding(2) var<storage, read> w: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> norm: array<vec4h>;
+var<workgroup> squares: array<f32, ${lanes}>;
+@compute @workgroup_size(${lanes}) fn main(@builtin(workgroup_id) group: vec3u,
+                                          @builtin(local_invocation_index) lane: u32) {
+  let row = group.y * ${width}u;
+  var acc = 0.0;
+  ${each(i => `let col${i} = lane + ${i * lanes}u;
+  let base${i} = group.y * ${parts * width}u + col${i};
+  let x${i} = y[row + col${i}] + ${sum(0, parts, 'base' + i)};
+  y[row + col${i}] = x${i};
+  acc += dot(x${i}, x${i});`)}
+  squares[lane] = acc;
+  for (var stride = ${lanes / 2}u; stride > 0u; stride >>= 1u) {
+    workgroupBarrier();
+    if (lane < stride) { squares[lane] += squares[lane + stride]; }
+  }
+  workgroupBarrier();
+  let factor = inverseSqrt(squares[0] / ${m}.0 + 1e-6);
+  ${each(i => `norm[row + col${i}] = vec4h(clamp(x${i} * factor * w[col${i}], vec4f(-65504), vec4f(65504)));`)}
+}`
   }
   return `
 @group(0) @binding(0) var<storage, read> partial: array<vec4f>;
@@ -37,12 +69,14 @@ ${mode === 'bias' ? '@group(0) @binding(2) var<storage, read> bias: array<vec4f>
 
 // One scratch allocation serves every layer and slab. Dispatch ordering
 // makes the complete partial array visible before the epilogue reads it.
-export function downKernel(gpu, layout, n, m, mode, shape, packed, plan, bindings, scratch) {
+export function downKernel(gpu, layout, n, m, mode, shape, packed, plan, bindings, scratch, next) {
   const split = plan.parts > 1
   const [input, weight, output, ...bias] = bindings
   const code = layout.panel(n, split ? 'write' : mode, shape, true, packed, false, plan)
   const partial = gpu.kernel('matmul.q4_0', code, split ? [input, weight, scratch] : bindings, m / shape.channels)
-  const finish = split && gpu.kernel('down.reduce', reduction(m, mode, plan), [scratch, output, ...bias], Math.ceil(m / 256))
+  const finish = next ? gpu.kernel('down.norm', reduction(m, mode, plan, next.lanes),
+    [scratch, output, next.weight, next.norm], 1) :
+    split && gpu.kernel('down.reduce', reduction(m, mode, plan), [scratch, output, ...bias], Math.ceil(m / 256))
   return (pass, length) => {
     partial(pass, Math.ceil(length / shape.rows) * plan.parts)
     if (finish) finish(pass, length)

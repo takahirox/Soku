@@ -129,6 +129,15 @@ retry the previous narrow fused graph before further fallback. The
 other projections, checkpoint layouts, smaller defaults, serial FFN
 and KV precision are unchanged.
 
+On eligible 3B devices the [selected epilogue](epilogue.md) combines
+the second dispatch with the next layer's attention normalization in
+one 128-lane workgroup per row. Only live rows enter the fused dispatch.
+The final layer still writes the residual for the serial output head.
+Tiled attention writes saturated FP16
+vectors for the guarded projection. KV remains FP32 by default.
+Serial and batched graphs bind one cache type for the lifetime of a model.
+A failed optional setup discards both graphs before any GPU submission.
+
 ## Single-token FFN
 
 For either Q4 layout, the shared graph uses one `ffn.swiglu` dispatch
@@ -250,8 +259,11 @@ creation still follows validation in both runtimes. See the
    selects the 16 × 32 × 32 FP32 graph. Limited
    activation bindings can require the original four-token, 32-row graph.
    Even a one-token user message clears
-   this threshold with the pinned chat template. Setup remains lazy and
-   the model reuses the graph. Both GGUF and split weights qualify, even
+   this threshold with the pinned chat template. Eligible 3B models
+   prepare both graphs together at load. On healthy setup failure they
+   rebuild with FP32 attention output and separate RMSNorm. That retry
+   and smaller models build the batch graph on first use. All reuse it.
+   Both GGUF and split weights qualify, even
    when adapter identity is unavailable. The signature above only selects
    the weight layout. Shorter prompts, FP16 and devices with insufficient
    batch limits use serial prefill. If batch setup and recovery fail on a healthy

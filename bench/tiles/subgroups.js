@@ -39,16 +39,22 @@ export async function screenSubgroups({ model, info, projections }, ids) {
   const stage = gpu.staging(16)
   const scratch = gpu.buffer('partials', 8 * 64 * width * 4)
   const samples = []
+  let captured
   for (const length of [225, 234, 480, 448]) {
     const rows = length % 64 || 64
     await model.prefill(ids.slice(0, length))
+    // Replay kernels reuse graph labels and would overwrite the original bindings.
+    captured ??= { ...projections }
     const plan = gpu.batchPlan
     check(plan.gate?.tail === 'adaptive' && plan.gate.fma && plan.down.parts === 8 && plan.down.fma &&
-      plan.attention === 'combined' && !plan.subgroups && !gpu.batchFallback, 'Wrong screen control')
+      plan.attention === 'combined' && !plan.epilogue && !plan.subgroups && !gpu.batchFallback, 'Wrong screen control')
+    const attention = captured.attention?.bindings[4]
+    check(attention?.size === width * 64 * 4 && attention === captured.attn_output?.bindings[0],
+      'Expected a shared FP32 attention buffer')
     const { shapes, precision } = plan
-    const [step] = projections.attention.bindings
+    const [step] = captured.attention.bindings
     for (const label of ['rms', 'attention', 'lastGate', 'lastDown', 'batch.qkv', 'attn_output']) {
-      const args = [...projections[label].bindings]
+      const args = [...captured[label].bindings]
       const half = label === 'lastGate' || label === 'rms'
       const slots = label === 'batch.qkv' ? [2, 5, 6] : [label === 'attention' ? 4 : 2]
       const outputs = slots.map(i => {
