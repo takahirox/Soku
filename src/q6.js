@@ -73,6 +73,9 @@ export async function q6Output(gpu, tensor, lanes, build) {
   if ([1536, 2048].includes(tensor.n) && tensor.parts.every(p => p.count % layout.rows === 0)) {
     try {
       const runs = await gpu.setupOptional('Q6_K projection', () => build(layout))
+      // Confirm the actual module, not just the requested layout. A null
+      // tensor layout must not silently select the generic shader.
+      if (!gpu.pipelines.has(layout.matvec(tensor.n))) throw Error('Missing Q6_K pipeline')
       gpu.q6Lanes = lanes
       return runs
     } catch (error) {

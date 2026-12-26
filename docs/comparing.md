@@ -1,5 +1,9 @@
 # Comparing browser inference engines
 
+For the matched same-engine Q6_K and attention trials, see the
+[paired evaluation](head.md). The browser comparison measures complete
+engines and cannot isolate a kernel change.
+
 The [latest results](benchmarks.md) compare local generation with the production
 Soku defaults. Use the same series to evaluate a performance change. For a
 small difference, repeat the comparison and inspect the spread and individual

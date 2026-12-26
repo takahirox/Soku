@@ -50,6 +50,8 @@ test('all Q6_K shards roll back on failure and a lost device propagates', async 
   const gpu = { setupOptional: async () => { throw new SetupError('injected') }, check() {} }
   assert.equal(await q6Output(gpu, tensor, 16, x => x), null)
   assert.equal(gpu.q6Fallback, 'injected')
+  await assert.rejects(q6Output({ pipelines: new Map(), setupOptional: async (_, build) => build() },
+    tensor, 16, () => []), /Missing Q6_K pipeline/)
   gpu.check = () => { throw Error('lost') }
   await assert.rejects(q6Output(gpu, tensor, 16, x => x), /lost/)
   assert.throws(() => q6Layout(4))

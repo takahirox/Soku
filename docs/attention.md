@@ -1,5 +1,9 @@
 # FP32 prefill attention experiments for #37
 
+The [crossover measurements](head.md) compare this tiled kernel and
+subgroup attention on matched prefixes with the production gate and down
+projections.
+
 The [subgroup follow-up](subgroups.md) compares combined attention
 with one causal online softmax per workgroup.
 

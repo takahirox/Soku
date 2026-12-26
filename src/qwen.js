@@ -146,7 +146,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
     }
     let paths
     function project(list, name, input, output, mode = 'write', override) {
-      const { n, format, parts, layout = override } = weights.get(name + '.weight')
+      const { n, format, parts, layout: stored } = weights.get(name + '.weight')
+      const layout = override ?? stored
       for (const { buffer, first, count } of parts) {
         const packed = Boolean(compact && input === norm)
         const bindings = [packed ? compact : input, buffer, { buffer: output, offset: first * 4, size: count * rows * 4 }]

@@ -86,3 +86,15 @@ pairs but just four in Dawn. At 225 even T384 appeared to improve
 TTFT despite executing only tiled attention. Seven rounds, extreme
 ranges and this control variation preclude a decision from the screen.
 Use fresh loads and the following independent trials for adoption.
+
+## Discarded generation attempt
+
+The first generation harness requested packed Q6_K but the tensor's
+explicit null layout suppressed the override. This left B on A and D
+on C. The zero differences in the oracle log prompted the source audit.
+Keep the [discarded runs](evidence/head/discarded/) for provenance.
+Do not use them as Q6_K measurements. The isolated screen built its own
+five pipelines directly and the crossover used only scalar heads. Neither
+depended on that override. The correction gives the explicit layout
+priority and requires the compiled WGSL to exist in the pipeline map.
+The frozen candidate and acceptance gates did not change.

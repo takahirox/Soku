@@ -168,6 +168,10 @@ See [the Q8 controls, evidence and limitations](q8.md).
 
 ## Q6_K output projection
 
+The [packed Q6_K study](head.md) evaluates multiple vocabulary rows per
+workgroup on the same GGUF bytes. Its opt-in graphs preserve the full
+FP32 logit buffer and the five output shard boundaries.
+
 The larger checkpoints use the shared one-workgroup-per-row matrix-vector
 path. The Q8 byte kernel cannot read Q6_K. Each 210-byte block encodes
 256 weights with 128 bytes of low nibbles, 64 bytes of high bits, 16 signed
