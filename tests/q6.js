@@ -1,4 +1,6 @@
-import { q6Layout, unpack } from '../src/q6.js'
+import { selection } from '../bench/decode/selection.js'
+import { matvec } from '../src/kernels.js'
+import { q6Output, unpack } from '../src/q6.js'
 import { connect } from '../src/gpu.js'
 import { rowsPerShard } from '../src/qwen.js'
 import { vocab } from '../src/gguf.js'
@@ -72,11 +74,20 @@ export async function verify(api) {
         }
         shards.push({ first, count, w: buffer(data) })
       }
-      for (const lanes of [8, 16, 32]) {
-        const layout = q6Layout(lanes)
+      for (const lanes of [0, 8, 16, 32]) {
         const y = buffer(new Float32Array(vocab).fill(NaN))
-        const actual = await read(y, shards.map(({ first, count, w }) => gpu.kernel('head', layout.matvec(n),
-          [x, w, { buffer: y, offset: first * 4, size: count * 4 }], count / layout.rows)))
+        const before = gpu.submissions
+        gpu.q6Lanes = gpu.q6Fallback = undefined
+        const runs = await q6Output(gpu, { n, parts: shards }, lanes || 8, layout =>
+          shards.map(({ first, count, w }, i) => {
+            if (!lanes && layout && i === 4) throw Error('Injected last shard failure')
+            const code = layout ? layout.matvec(n) : matvec('q6_k', n)
+            return gpu.kernel('head', code, [x, w, { buffer: y, offset: first * 4, size: count * 4 }],
+              count / (layout?.rows ?? 1))
+          }))
+        if (gpu.submissions !== before || (lanes ? gpu.q6Lanes !== lanes :
+          !gpu.q6Fallback?.includes('Injected') || gpu.q6Lanes)) throw Error('Invalid output graph')
+        const actual = await read(y, runs)
         let max = 0
         for (let i = 0; i < vocab; i++)
           max = Math.max(max, Math.abs(actual[i] - dots[(i + Math.floor(i / rowsPerShard)) % 64]))
@@ -85,6 +96,6 @@ export async function verify(api) {
       }
       for (const { w } of shards) w.destroy()
     }
-    return { adapter: gpu.info, results }
+    return { adapter: gpu.info, results, greedy: await selection(gpu, true) }
   } finally { gpu.close() }
 }
