@@ -205,3 +205,19 @@ ${bindings('vec4f')}
   ${each((i, offset) => `outVec[head + col + ${offset}u] = result${i} / total;`)}
 }` }
 }
+
+// The end is exclusive. Decide once for the entire slab, including tails.
+export function useSubgroup({ threshold, minRows }, start, rows) {
+  return start + rows >= threshold && rows >= minRows
+}
+
+export function bindAttention(gpu, bindings, heads, kernel, alternate) {
+  function bind(plan) {
+    const run = gpu.kernel('attention', plan.code, bindings, heads / (plan.span ?? 1))
+    return plan.rows > 1 ? (pass, length) => run(pass, Math.ceil(length / plan.rows)) : run
+  }
+  const tiled = bind(kernel)
+  if (!alternate) return tiled
+  const subgroup = bind(alternate)
+  return (pass, length, enabled) => (enabled ? subgroup : tiled)(pass, length)
+}
