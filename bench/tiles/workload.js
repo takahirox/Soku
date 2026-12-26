@@ -170,7 +170,8 @@ export async function run(api, read, { epilogue, head, variant, fixtures, arms, 
   }
   if (head && screen) return screenHead(api, read, variant, fixtures.near.promptIds)
   if (subgroups && screen) {
-    const current = await open(api, read, variant, null, 'screen')
+    // The frozen control builds the batch graph after open installs the capture hook.
+    const current = await open(api, read, variant, arms.A, 'screen')
     try { return await screenSubgroups(current, fixtures.near.promptIds) }
     finally { current.model.gpu.close() }
   }

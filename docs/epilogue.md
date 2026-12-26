@@ -226,9 +226,10 @@ parentheses and the last column is total time including 48 decode steps.
 | repeat | Dawn | −3.63 (8) | −7.69 (8) | −3.51 | −6.85 | −0.83 | +3.42 |
 | confirm | Dawn | −3.82 (8) | −7.34 (8) | −3.87 | −6.19 | −0.77 | +0.26 |
 
-The GPU body won every production pair at both long lengths. Their
-total savings ranged from 2.29 to 6.83 ms at 225 and 5.79 to 8.84 ms
-at 480. The larger Dawn short-decode losses did not recur. The remaining
+The GPU body won every production pair at both long lengths. Across
+sessions and backends, paired median total savings ranged from 2.294 to
+7.365 ms at 225 IDs and 5.794 to 8.844 ms at 480 IDs.
+The larger Dawn short-decode losses did not recur. The remaining
 small slowdown at 42 → 49 in Dawn is a limitation. Its paired decode
 changes were +1.87, +4.18 and −0.01 ms, within the earlier identical-path
 variation. There is no evidence here for a decode speedup. First-slab
