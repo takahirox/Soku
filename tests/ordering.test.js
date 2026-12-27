@@ -5,7 +5,7 @@ import { downResources } from '../src/down.js'
 import { gateResources } from '../src/gate.js'
 import { geometry } from '../src/panels.js'
 import { coordinates } from './ordering.js'
-import { slabArms, liveChunk } from '../bench/tiles/slabs.js'
+import { slabArms, slabPlan, liveChunk } from '../bench/tiles/slabs.js'
 
 test('token bands enumerate each channel, row tile and K partition exactly once', () => {
   for (const order of orders) for (const width of [1, 7, 64, 344]) for (const parts of [1, 2, 4, 8])
@@ -36,6 +36,22 @@ test('slab limits include the entire eight-part scratch and both dispatch axes',
   assert.deepEqual([42, 128, 129, 225, 256, 480].map(n => liveChunk(arms.Adaptive, n)), [64, 64, 128, 128, 128, 256])
   assert.equal(arms.Fixed.capacity, 256)
   assert.equal(liveChunk(arms.Fixed, 480), 64)
-  assert.equal(arms.A, null)
-  assert.equal(arms.P, null)
+  assert.deepEqual(arms.A, slabPlan())
+  assert.deepEqual(arms.P, slabPlan())
+})
+
+test('only optimized 3B defaults to 128 and production measures it against frozen 64', async () => {
+  const { defaultPrefillPlan } = await import('../src/model.js')
+  const { down: { shape, ...down }, shapes, ...base } = defaultPrefillPlan('3b')
+  assert.equal(shapes.ffn_down.channels, 16) // narrow fallback
+  assert.deepEqual({ ...base, down, shapes: { ...shapes, ffn_down: shape } }, slabPlan(128))
+  assert.equal(defaultPrefillPlan('fp16'), undefined)
+  for (const mode of ['production', 'edges']) {
+    assert.deepEqual(slabArms('3', mode), { A: slabPlan(64), P: null })
+    for (const [size, variant] of [['0.5', 'q4_0'], ['1.5', '1.5b']]) {
+      const plan = defaultPrefillPlan(variant)
+      assert.equal(plan.capacity, 64)
+      assert.deepEqual(slabArms(size, mode), { A: plan, P: null })
+    }
+  }
 })

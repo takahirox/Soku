@@ -14,16 +14,18 @@ export function slabPlan(capacity = 64, gate, down) {
 }
 
 export function slabArms(size, mode, chunk, policy) {
-  if (mode === 'production' || size !== '3') return { A: null, P: null }
+  if (size !== '3') return { A: subgroupBase(size), P: null }
+  if (mode === 'production' || (mode === 'edges' && !policy)) return { A: slabPlan(), P: null }
+  // Freeze both independent 64-row loads in the original #61 experiments.
   if (mode === 'screen') return { A: slabPlan(256) }
   if (mode === 'capacity') return {
-    A: null, B: slabPlan(128), C: slabPlan(256), Fixed: { ...slabPlan(256), chunk: 64 },
-    Adaptive: { ...slabPlan(256), chunk: 'adaptive' }, P: null,
+    A: slabPlan(), B: slabPlan(128), C: slabPlan(256), Fixed: { ...slabPlan(256), chunk: 64 },
+    Adaptive: { ...slabPlan(256), chunk: 'adaptive' }, P: slabPlan(),
   }
   const [gate, down] = policy.split(',')
   if (![128, 256].includes(chunk) || !orders.includes(gate) || !orders.includes(down))
     throw Error('Choose capacity and gate,down order')
-  return { A: null, B: slabPlan(chunk), C: slabPlan(64, gate, down), D: slabPlan(chunk, gate, down), P: null }
+  return { A: slabPlan(), B: slabPlan(chunk), C: slabPlan(64, gate, down), D: slabPlan(chunk, gate, down), P: slabPlan() }
 }
 
 export function liveChunk(plan, length) {

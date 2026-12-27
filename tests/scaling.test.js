@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { formats, models, validate, vocab } from '../src/gguf.js'
+import { defaultPrefillPlan } from '../src/model.js'
 import { prepare, rowsPerShard, supportsBatch } from '../src/qwen.js'
 import { attentionKernels } from '../src/kernels.js'
 import { pinsFor } from '../bench/compare/pins.js'
@@ -146,7 +147,7 @@ for (const [variant, layers, width, hidden, heads, group] of [
   })
 }
 
-test('opt-in epilogue shares cache across graphs and stops at the last layer', async t => {
+test('default and optional epilogues share cache across graphs and stop at the last layer', async t => {
   const { subgroupBase } = await import('../bench/tiles/subgroups.js')
   const { SetupError } = await import('../src/gpu.js')
   const config = models['3b']
@@ -157,9 +158,10 @@ test('opt-in epilogue shares cache across graphs and stops at the last layer', a
   globalThis.GPUBufferUsage = { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 }
   t.after(() => { delete globalThis.GPUBufferUsage })
   const epilogue = { output: true, cache: true, lanes: 256 }
-  for (const fault of ['none', 'wide', 'retry', 'limits', 'feature', 'lanes', 'storage', 'allocation', 'binding', 'lost']) {
+  for (const fault of ['default', 'retry128', 'limits128', 'none', 'wide', 'retry', 'limits', 'feature', 'lanes', 'storage', 'allocation', 'binding', 'lost']) {
     const calls = []
-    const capacity = ['wide', 'retry', 'limits'].includes(fault) ? 256 : 64
+    const production = ['default', 'retry128', 'limits128', 'lost'].includes(fault)
+    const capacity = production ? 128 : ['wide', 'retry', 'limits'].includes(fault) ? 256 : 64
     const gpu = {
       device: { limits: { ...limits }, features: new Set(['shader-f16']), pushErrorScope() {}, popErrorScope() {} },
       check() {}, info: {}, staging() {},
@@ -169,7 +171,7 @@ test('opt-in epilogue shares cache across graphs and stops at the last layer', a
         if (fault === 'lost') throw Error('device lost')
         if (fault === 'allocation') throw new SetupError('allocation')
         const result = build((name, size) => {
-          if (fault === 'retry' && name === 'down partials' && size > 4194304) {
+          if (fault.startsWith('retry') && name === 'down partials' && size > 4194304) {
             calls.length = 0
             throw new SetupError('allocation')
           }
@@ -183,12 +185,13 @@ test('opt-in epilogue shares cache across graphs and stops at the last layer', a
       },
       kernel(label, code, bindings, groups) { calls.push({ label, code, bindings, groups }) },
     }
+    if (fault === 'limits128') gpu.device.limits.maxStorageBufferBindingSize = 8388607
     if (fault === 'limits') gpu.device.limits.maxStorageBufferBindingSize = 16000000
     if (fault === 'feature') gpu.device.features.clear()
     if (fault === 'lanes') gpu.device.limits.maxComputeWorkgroupSizeX = 128
     if (fault === 'storage') gpu.device.limits.maxComputeWorkgroupStorageSize = 8192
     const result = prepare(gpu, directory(config).tensors, () => {}, {
-      config, fusion: false, prefillPlan: { ...subgroupBase('3'), capacity, epilogue },
+      config, fusion: false, prefillPlan: production ? defaultPrefillPlan('3b') : { ...subgroupBase('3'), capacity, epilogue },
     })
     if (fault === 'lost') {
       await assert.rejects(result, /device lost/)
@@ -197,23 +200,23 @@ test('opt-in epilogue shares cache across graphs and stops at the last layer', a
     await result
     const by = label => calls.filter(c => c.label === label)
     const attention = by('attention')
-    if (['retry', 'limits'].includes(fault)) assert.ok(gpu.epilogueFallback)
+    if (/^(retry|limits)/.test(fault)) assert.ok(gpu.epilogueFallback)
     if (fault !== 'none' && capacity === 64) {
       assert.ok(gpu.epilogueFallback)
       assert.equal(attention.length, 36)
       assert.ok(attention.every(a => a.bindings[2].size === 524288 && !a.code.includes('f16')))
       continue
     }
-    const actual = fault === 'wide' ? 256 : 64
+    const actual = fault === 'wide' ? 256 : fault === 'default' ? 128 : 64
     assert.equal(by('down.reduce')[0].bindings[0].size, actual * 8 * 2048 * 4)
     assert.equal(attention.length, 72)
     for (let i = 0; i < 36; i++) {
       for (const j of [2, 3]) {
         assert.equal(attention[i].bindings[j], attention[i + 36].bindings[j])
-        assert.equal(attention[i].bindings[j].size, 262144)
+        assert.equal(attention[i].bindings[j].size, production ? 524288 : 262144)
       }
       assert.equal(attention[i + 36].bindings[4].size, actual * 4096)
-      assert.match(attention[i + 36].code, /panel\[i\] = vec4f/)
+      if (!production) assert.match(attention[i + 36].code, /panel\[i\] = vec4f/)
     }
     const norms = by('down.norm')
     assert.equal(norms.length, 35)
