@@ -1,4 +1,8 @@
-# Prefill slab size and Q4 workgroup ordering (#61)
+# Prefill slab size and Q4 workgroup ordering
+
+See the [current 3B default](#production-default-for-63) for the adoption
+decision and production verification. The original #61 study follows.
+Use its recorded revisions to reproduce the historical unforced loads.
 
 ## Protocol fixed before screening
 
@@ -279,14 +283,14 @@ from 60.00 to 110.56 ms on Dawn. The same paired format follows.
 
 ### Decision
 
-Retain the unforced 64-row graph and original ordering. The 128-row
+The original #61 decision retained the unforced 64-row graph and original ordering. The 128-row
 speedup at 480 is repeatable. It costs another 7,307,520 requested bytes
 per model and delays a stop just after submission by roughly 42–61 ms
 in the first three qualifying sessions. That penalty exceeds even the
 typical whole-request savings at 480 and is several times the benefit
 at 225. The length-aware screen still exposed the longest drain on
 the longest requests. Given interactive cancellation and no short-input
-gain, keep larger graphs opt-in for experiments. Gate-only ordering
+gain, #61 kept larger graphs opt-in for experiments. Gate-only ordering
 did not reliably improve both primary lengths beyond identical-load
 variation. There is no evidence here for a change in cache hit rate.
 
@@ -324,7 +328,7 @@ for Chrome A/P and 48.44/48.42 ms for Dawn. The prefill replays again
 ran slower than some whole generations. Outside activity peaked at
 82 ms. Absolute latency remains sensitive to the run.
 
-The [refreshed comparison](benchmarks.md) used b57edca and the same
+The December 26 comparison used b57edca and the same
 reference system. Its [activity log](evidence/slabs/comparison-activity.json.gz)
 peaked at 107 ms outside GPU time. The [archived run](evidence/compare/2026-12-26T15-26-38.980Z.json)
 reproduces the table byte for byte. Against the [previous archive](evidence/compare/2026-12-26T09-18-05.853Z.json),
@@ -346,3 +350,192 @@ Local CI commands passed with Node 26.12.1 and npm 11.20.0, including
 a clean install, build, 75 tests and the Chrome smoke suite. The GPU
 suite and all model suites in the command record passed. Hosted CI
 requires a pushed revision. Publication checks follow merge and closure.
+
+## Production default for #63
+
+Adopt **128 rows with original workgroup ordering** for optimized
+mixed 3B Q4_0. The maintainer accepted the additional 42–61 ms of stop
+drain and 7,307,520 requested GPU bytes in [#63](https://github.com/takahirox/Soku/issues/63).
+In the [three qualifying sessions](#independent-validation), increasing
+capacity alone saved 11–15 ms to first ID at 225 and 22–39 ms at 480,
+with 10–14 and 21–39 ms lower total latency respectively. The decision
+leaves 256 rows and alternate orders experimental. The 512-ID context,
+weights, serial decode, smaller models and FP16 behavior stay unchanged.
+
+### Reproduce the production checks
+
+Follow the [reference setup and suites](epilogue.md#reproduction)
+through both head checks. Also run the following from a clean source
+commit. Use the [activity rule](epilogue.md#protocol-fixed-before-screening)
+and run one GPU workload at a time.
+
+```sh
+npm run test:slabs
+node tests/slabs.js
+python3 bench/tiles/quiet.py artifacts/verify-activity.json bench:slabs -- --mode production --model all --tag verify
+python3 bench/tiles/quiet.py artifacts/boundary-activity.json bench:slabs -- --mode edges --tag boundary
+npm ci --ignore-scripts --prefix bench/compare
+python3 bench/tiles/quiet.py artifacts/comparison-activity.json bench:compare -- --model all
+```
+
+A explicitly selects the frozen 64-row graph. P uses the shared loader
+without an override. Both select 64 on smaller models. Each main workload
+uses eight balanced paired rounds on Chrome and Dawn. The separate edge
+run uses two orders. The first submission of a 480-ID request triggers
+cancellation. Each stop is immediately followed by a 42-ID request.
+
+### Correctness and recovery
+
+The [hardware slab suite](evidence/slabs-128/slabs-scaling-3.json.gz)
+exercised 15 plans on each backend. The unforced P run matched all 69
+full logit vectors compared with A, including cached decode and the
+extra oracle prompts. Over the 35 independent FP32 counting and extra
+steps per backend the worst mixed RMS was 0.018794 and the largest
+absolute error was 0.091590 (rounded up). All 35 high-margin decisions
+and the five free continuations matched. The FP32 control's largest
+absolute error was 0.000332. The [documented direct GGUF exceptions](scaling.md#correctness-criteria)
+still apply.
+
+The suite captures actual step uniform writes and submission counts.
+Each pair below gives live rows and absolute cache start. The suite
+also tested smaller explicit chunks, the causal prefix after changing
+later IDs, cancellation after one submission and a fresh request.
+
+| Prompt IDs | P steps on both backends |
+| --- | --- |
+| 42, 64, 65, 127, 128 | One step with the full prompt length at 0 |
+| 129 | (128, 0), (1, 128) |
+| 225 | (128, 0), (97, 128) |
+| 480 | (128, 0), (128, 128), (128, 256), (96, 384) |
+| 511 | (128, 0), (128, 128), (128, 256), (127, 384) |
+
+On each backend the injected failure in the last fused binding destroyed
+all 85 temporary buffers before any submission. The unforced load then
+selected the same optimized 64-row graph as A, with matching byte count,
+prefill logits and first cached decode. The [graph tests](../tests/scaling.test.js)
+also simulate insufficient scratch limits, allocation failure and device
+loss. The 64-row fallback retains FP32 KV shared with serial decode.
+
+### Matched production verification
+
+[Chrome](evidence/slabs-128/verify-slabs-production-3-chrome.json.gz)
+and [Dawn](evidence/slabs-128/verify-slabs-production-3-dawn.json.gz)
+ran on the reference M4 Max at `995543c`. Values are milliseconds.
+Each delta is the median of the eight within-round P minus A differences.
+Wins count faster P results for first ID and total respectively.
+
+| Backend | IDs | First ID A / P | Δ first ID | Δ prefill | Δ decode | Δ total | Wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chrome | 225 → 17 | 182.02 / 169.89 | −12.22 | −12.10 | −1.97 | −15.84 | 8 / 8 |
+| Chrome | 480 → 17 | 386.03 / 359.36 | −26.71 | −26.68 | +3.60 | −22.46 | 8 / 8 |
+| Chrome | 42 → 17 | 39.27 / 39.22 | −0.12 | −0.08 | −0.03 | −0.18 | 5 / 5 |
+| Chrome | 42 → 49 | 39.27 / 38.85 | −0.38 | −0.35 | −2.33 | −2.71 | 8 / 5 |
+| Dawn | 225 → 17 | 181.18 / 169.29 | −11.66 | −11.64 | +1.28 | −9.81 | 8 / 8 |
+| Dawn | 480 → 17 | 385.84 / 359.48 | −26.08 | −26.06 | −1.87 | −27.02 | 7 / 7 |
+| Dawn | 42 → 17 | 38.92 / 38.89 | −0.02 | −0.02 | +2.15 | +2.15 | 6 / 1 |
+| Dawn | 42 → 49 | 38.93 / 38.89 | −0.03 | −0.04 | −0.35 | −0.37 | 6 / 6 |
+
+P reduced prefill dispatches from 1,220 to 632 at 225 and 2,360 to
+1,184 at 480. Both used 338 at 42. Each generated ID after the first
+still uses one serial submission. P requested 2,045,583,040 GPU bytes
+after greedy setup versus A's 2,038,275,520 on both backends. These are
+requested buffer sizes. Physical residency was not measured.
+
+| Backend | Arm | Load to ready | Setup | Batch setup | First use TTFT | Stop median | Restart TTFT | Restart total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chrome | A | 2254.2 | 258.7 | 35.6 | 198.5 | 46.12 | 39.14 | 201.32 |
+| Chrome | P | 2068.9 | 136.6 | 14.2 | 184.9 | 87.54 | 39.13 | 202.17 |
+| Dawn | A | 1809.9 | 34.8 | 29.4 | 197.6 | 45.09 | 38.82 | 193.00 |
+| Dawn | P | 1784.1 | 37.7 | 34.7 | 186.8 | 86.92 | 39.03 | 193.99 |
+
+Setup is included in load. First use is a 225-ID request. Each model
+loaded once in A then P order, so these times can include cache effects.
+Paired stop drain increased by 41.65 ms on Chrome and 41.85 ms on Dawn.
+All immediate restarts matched. Across the 0.5B and 1.5B controls, both
+loads used 64 rows and identical bytes per size. Paired first-ID changes
+ranged from −0.20 to +0.90 ms, total from −1.17 to +1.31 ms. The
+[activity log](evidence/slabs-128/verify-activity.json.gz) peaked at
+38.87 ms of outside GPU time per interval.
+
+### Repeats and interpretation
+
+Some Dawn totals varied by over 90 ms across pairs, including both
+short workloads. We kept every observation and repeated the 3B main
+workloads and the edge controls in separate processes.
+
+```sh
+python3 bench/tiles/quiet.py artifacts/repeat-activity.json bench:slabs -- --mode production --model 3 --tag repeat
+python3 bench/tiles/quiet.py artifacts/edges2-activity.json bench:slabs -- --mode edges --tag edges2
+```
+
+| Repeat | IDs | First ID A / P | Δ first ID | Δ prefill | Δ decode | Δ total | Wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chrome | 225 → 17 | 181.04 / 169.43 | −11.59 | −11.56 | −0.04 | −11.62 | 8 / 8 |
+| Chrome | 480 → 17 | 385.90 / 358.00 | −27.63 | −27.74 | −0.42 | −28.41 | 8 / 8 |
+| Chrome | 42 → 17 | 39.13 / 39.02 | −0.10 | −0.13 | +1.15 | +0.86 | 6 / 3 |
+| Chrome | 42 → 49 | 39.18 / 39.03 | −0.17 | −0.14 | −0.13 | −0.08 | 6 / 4 |
+| Dawn | 225 → 17 | 180.65 / 169.41 | −11.44 | −11.43 | −1.25 | −12.25 | 8 / 8 |
+| Dawn | 480 → 17 | 384.89 / 362.33 | −22.93 | −22.91 | +0.43 | −24.96 | 7 / 7 |
+| Dawn | 42 → 17 | 38.87 / 38.88 | +0.01 | +0.02 | +0.58 | +0.59 | 3 / 1 |
+| Dawn | 42 → 49 | 38.88 / 38.87 | 0.00 | 0.00 | +1.42 | +1.42 | 4 / 3 |
+
+The [Chrome repeat](evidence/slabs-128/repeat-slabs-production-3-chrome.json.gz)
+added 41.67 ms paired stop drain and the [Dawn repeat](evidence/slabs-128/repeat-slabs-production-3-dawn.json.gz)
+added 42.52 ms. Restart TTFT medians stayed within 0.8 ms of A.
+Dawn's 42 → 17 total was slower in seven pairs both times, but the
+median penalty fell from 2.15 to 0.59 ms and the extended workload
+showed no consistent penalty. The gain on both long inputs repeated
+with unchanged bytes and stop cost close to the low end of the
+accepted range. This supports the 128-row default.
+
+The [first edge run on Chrome](evidence/slabs-128/boundary-slabs-edges-3-chrome.json.gz)
+and [Dawn](evidence/slabs-128/boundary-slabs-edges-3-dawn.json.gz)
+and the [Chrome](evidence/slabs-128/edges2-slabs-edges-3-chrome.json.gz)
+and [Dawn](evidence/slabs-128/edges2-slabs-edges-3-dawn.json.gz) repeats
+showed first-ID changes within 0.5 ms at 33, 63 and 64. At 65, 127,
+128 and 129 P saved 4.87–5.98 ms by paired median. At 511 P used four
+submissions and returned the same single ID. With two pairs per edge,
+isolated delays had large effects. For example, one Dawn 480-ID P run
+took 424.81 ms to first ID and the other took 358.26 ms. Use the two
+eight-round runs above for the main latency comparison. No session
+triggered the activity exclusion or a thermal warning. No rows were
+trimmed. Each timed fixture had matching prompt and generated IDs across plans
+and backends.
+
+### Browser comparison and validation
+
+The [refreshed Series 3 report](benchmarks.md) and
+[raw comparison](evidence/compare/2026-12-27T07-43-00.402Z.json)
+use the same source as the paired runs. [Outside activity](evidence/slabs-128/comparison-activity.json.gz)
+peaked at 37.91 ms per interval. Against the
+[December 26 archive](evidence/compare/2026-12-26T15-26-38.980Z.json),
+Soku's 225 → 17 first ID moved from 181.0 to 169.9 ms on 3B and
+total from 383.1 to 370.7 ms. The 0.5B and 1.5B first IDs moved from
+48.6 to 48.6 and 122.6 to 122.8 ms respectively. The matched A/P trials
+above isolate the slab change. Soku and wllama outputs matched. The
+1.5B Transformers.js q4 allocation failed and its q4f16 fallback
+generated invalid output. The 3B ONNX Add type error persisted.
+Those results remain N/A.
+
+The two report commands generated identical Markdown. The final
+command checks the archived paired records and recalculates summaries.
+
+```sh
+npm run bench:report -- artifacts/comparison-2026-12-27T07-40-58.259Z.json artifacts/comparison-2026-12-27T07-41-45.201Z.json artifacts/comparison-2026-12-27T07-43-00.402Z.json
+npm run bench:report -- docs/evidence/compare/2026-12-27T07-43-00.402Z.json
+node bench/tiles/head-report.js docs/evidence/slabs-128/*-slabs-*.json.gz
+```
+
+The [command record](evidence/slabs-128/validation.json) identifies
+the revision and exit code of each local suite. The initial checks
+started on `3f8cc5f`. The only addition at `995543c` was the
+[entry-point test](../tests/slabs.js). Both have source tree
+`a7b3c1b97a31ce288198d4a10db7cd5c189a85b0`. Subsequent documentation
+and evidence changes leave that tree unchanged.
+
+| Criterion | Local evidence |
+| --- | --- |
+| AC1 | Clean install, build, 76 unit tests, Chrome smoke and GPU suites passed. The [CLI and demo results](evidence/slabs-128/slabs-entry.json.gz) agree at 225 IDs. The demo checks all nine requested lengths with 17 outputs, except 511 with one. |
+| AC2 | Both model commands and all requested suites passed. The [archive](evidence/slabs-128/) includes the per-model oracle checks, operator records and [slab recovery results](evidence/slabs-128/slabs-scaling-3.json.gz). |
+| AC3 | The [paired verification](#matched-production-verification) and [independent validation](#independent-validation) support adoption. |
+| AC4 | The linked archive, report and regeneration checks cover local validation. The hosted `check` job requires a pushed head. Verify its success for the proposed head before merge. |

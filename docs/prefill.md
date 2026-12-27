@@ -1,17 +1,22 @@
 # Q4 prompt prefill on WebGPU
 
-The [post-#59 slab and workgroup study](slabs.md) compares 64, 128
-and 256 IDs with the same fused 3B operators. It separates allocation
-capacity from live chunk length and measures cancellation after a
-single submission. The 128-ID plan saved time on long inputs but
-roughly doubled the typical stop delay in the first two qualifying
-sessions. Keep 64 IDs and the original tile order. The earlier #33
-measurements below used different kernels.
+Optimized mixed 3B Q4_0 prefill defaults to **128 IDs per submission**
+in both the CLI and web demo. A 225-ID prompt runs 128 + 97 rows, a
+480-ID prompt runs 128 + 128 + 128 + 96, and a 42-ID prompt uses just
+42 rows. Smaller Q4 models retain 64. FP16 remains serial.
+
+The [production decision](slabs.md#production-default-for-63) accepts
+7,307,520 extra requested GPU bytes per model and about 42–61 ms
+additional cancellation drain in the [three qualifying sessions](slabs.md#independent-validation)
+in exchange for earlier first IDs and lower total latency on long prompts.
+The original workgroup ordering remains in use. The earlier studies below
+give results for the graph and capacity measured at each revision.
 
 The [epilogue study](epilogue.md) selected a 128-lane fused down
 reduction and next-layer RMSNorm for 3B. Tiled attention now writes
 FP16 directly for its projection. KV remains FP32. For 225 IDs this
-removes 140 dispatches while keeping four submissions.
+removed 140 dispatches over four 64-row submissions. At 128 rows
+it removes 70 over two submissions.
 
 The [adaptive attention study](head.md) compares per-slab switching
 with tiled and subgroup-only prefill. Selection uses the absolute
@@ -22,11 +27,10 @@ attention and Q4 activation sharing against the full #51 graph.
 
 The [3B gate and tail study](gate.md) selected unsplit FP32 FMA with
 8 or 16 row tiles for short remainders. At 225 IDs the pair computes
-225 rows across four submissions, saving 31 rows of arithmetic while
-preserving the 64-ID cancellation boundary.
+225 rows across two submissions, saving 31 rows of arithmetic.
 
 For 3B, [register-blocked FP32 FMA and split-K](down.md) now
-accelerate the batched FFN down projection. Every 64-ID slab uses the
+accelerate the batched FFN down projection. Every slab uses the
 same 16 × 32 output tile and eight K partitions, including short final
 slabs. The following studies describe the earlier defaults and controls.
 
@@ -106,10 +110,15 @@ absent the graph keeps FP32 slabs. A failed direct setup first retries
 the fused mixed plan with FP32 storage on a healthy device.
 The selected 3B plan also reports `batchPlan.epilogue.lanes` (128)
 and `batchPlan.epilogue.output` (true). It prepares both graphs at
-load. On a healthy setup failure, the loader rolls back the pair and
-rebuilds serial before submission. The next batch request tries the
-previous split-K graph with a separate RMSNorm and FP32 attention
-output. Inspect `gpu.epilogueFallback` for the reason.
+load. If 128 exceeds limits or setup fails on a healthy device, the
+loader discards any partial pair and retries the same fused graph at
+64 with the uploaded weights. If that also fails, it rebuilds serial
+before submission. The next batch request tries split-K with a separate
+RMSNorm and FP32 attention output. Inspect `epilogueFallback` on the
+generation result for the reason. `batchPlan.capacity` gives the actual
+allocation and `batchPlan.chunk` the effective limit per submission.
+An explicit load plan replaces the default. A smaller `chunkSize` on
+a request leaves the allocation intact.
 Inspect `batchPlan.shapes` for the effective geometry of each projection.
 When `batchPlan.qkv` is true, three groups of channels share a dispatch.
 When `batchPlan.ffn` is `swiglu`, gate and up share one input panel and
@@ -127,7 +136,7 @@ Generation reports the actual `batchPlan` and any `batchFallback`.
 For controlled measurements, pass `prefillPlan: { tile: 4, capacity: 32 }`
 to `load` for the original graph.
 
-* Each submission handles up to 64 IDs. Five gather dispatches select
+* Each submission handles up to the effective chunk size. Five gather dispatches select
   embedding shards. RMSNorm, RoPE, attention and standalone SwiGLU
   run on live rows. Fused SwiGLU runs on the padded projection tile.
   The [blocked kernel](#kernel-and-correctness) rounds only projections to
@@ -143,9 +152,11 @@ to `load` for the original graph.
   bytes including IDs. At 64 rows this is 3,473,664 bytes for 0.5B,
   6,291,712 for 1.5B and 7,864,576 for 3B. Fused SwiGLU removes one hidden slab, leaving
   2,228,480, 3,997,952 and 5,046,528 bytes respectively with FP32 slabs.
-  For the selected 3B path, subtract 262,144 bytes each for normalized
+  For optimized 3B at 64 rows, subtract 262,144 bytes each for normalized
   and attention output and 1,409,024 bytes for gate output. Add 4,194,304
-  bytes for split-K partials, giving 7,307,520 bytes of batch scratch. Upload only live IDs and an eight-byte uniform.
+  bytes for split-K partials, giving 7,307,520 bytes of batch scratch.
+  The 128-row default doubles this to 14,615,040 bytes including 8 MiB
+  of partials. Upload only live IDs and an eight-byte uniform.
   Stop is checked between completed chunks. Synchronous setup can delay
   event handling.
 
@@ -287,9 +298,10 @@ checks. The limit remains 0.001.
 
 ### Decision
 
-Use **16 tokens × 32 channels with up to 64 IDs per submission** for
-batched Q4 on all three sizes. The data favor the combination. The
-16-token kernel alone lost all eight 0.5B Chrome pairs at 225 IDs.
+The #33 FP32 study selected **16 tokens × 32 channels with up to 64 IDs
+per submission** for batched Q4 on all three sizes. The data favor the
+combination. The 16-token kernel alone lost all eight 0.5B Chrome
+pairs at 225 IDs.
 Larger chunks alone gave inconsistent 3B gains. Together they won all
 eight TTFT pairs for every size, workload and backend. This is an
 end-to-end interaction. The timings cannot separate dispatch, cache,

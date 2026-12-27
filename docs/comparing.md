@@ -1,7 +1,8 @@
 # Comparing browser inference engines
 
-For the matched same-engine Q6_K and attention trials, see the
-[paired evaluation](head.md). The browser comparison measures complete
+For the matched same-engine trials, see the [128-row production
+verification](slabs.md#production-default-for-63) and the
+[Q6_K and attention evaluation](head.md). The browser comparison measures complete
 engines and cannot isolate a kernel change.
 
 The [latest results](benchmarks.md) compare local generation with the production

@@ -107,27 +107,28 @@ verification, manual inputs and browser cache entries still use GGUF.
 The [gate study](gate.md) selected unsplit FP32 FMA with direct FP16
 SwiGLU storage. Complete tiles cover 32 rows. A remainder of 1–16
 uses a guarded 8 or 16 row shader. Its constant row offset equals
-the completed prefix length, either 0 or 32 at the default capacity.
+the completed prefix length, 0, 32, 64 or 96 at the default capacity.
 Larger remainders keep the full arithmetic tile and guard
 loads and stores. Guarded dispatches share the slab length uniform.
 Failed setup retries the original fused dot pair with the selected
 down kernel before considering further fallbacks.
 
-The [slab study](slabs.md) also builds the same optimized graph at
-128 and 256 rows. Each guarded tail starts at a multiple of 32 up to
-capacity minus 32. Capacity bounds the reusable buffers. A request can
-use smaller live chunks without rebuilding the graph. A failed large
-allocation retries the 64-row graph before any submission.
+The [shared loader](../src/model.js) selects 128 rows for optimized
+mixed 3B. The original workgroup order is unchanged. The 256-row plan
+remains an experiment. A smaller request chunk leaves capacity intact.
+A short final slab passes its actual length and absolute start to
+the shaders. The last live residual feeds prediction.
 
 ## Batched 3B FFN down
 
 The [down study](down.md) selected eight independent groups along K
 for each 16-row, 32-channel output tile. The panel kernel widens staged
 half operands, transposes four channel vectors in registers and uses
-FP32 vector FMA. One 4 MiB FP32 scratch buffer serves every layer and
-slab. A second dispatch combines all partials in order and adds the
-residual once. This adds one dispatch per layer per slab within the
-existing submission. Cancellation still checks between slabs.
+FP32 vector FMA. One FP32 scratch buffer serves every layer and slab
+(8 MiB at 128 rows, 4 MiB at 64). A second dispatch combines all
+partials in order and adds the residual once. This adds one dispatch
+per layer per slab within the existing submission. Cancellation still
+checks between slabs.
 Scratch scales with capacity × 8 × 2048 × 4 bytes. The experimental
 tile permutations preserve physical grids, logical output strides,
 partition coverage and summation order.
@@ -258,7 +259,8 @@ creation still follows validation in both runtimes. See the
    and up projection, then a down projection with residual addition.
 4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
    verified Q4_0 prompts of at least **16 IDs after formatting** when the
-   device supports batching. Chunks contain up to 64 IDs. On Q4 models
+   device supports batching. Chunks contain up to 128 IDs on optimized
+   3B and 64 on the smaller models. On Q4 models
    the loader requests `shader-f16` when advertised and retries device
    creation without it if needed. The [measured panels](mixed.md#screening-results)
    vary by projection and model width. With sufficient bindings, one
@@ -270,9 +272,11 @@ creation still follows validation in both runtimes. See the
    activation bindings can require the original four-token, 32-row graph.
    Even a one-token user message clears
    this threshold with the pinned chat template. Eligible 3B models
-   prepare both graphs together at load. On healthy setup failure they
-   rebuild with FP32 attention output and separate RMSNorm. That retry
-   and smaller models build the batch graph on first use. All reuse it.
+   prepare both graphs together at load. If limits, compilation or
+   allocation prevent 128 rows on a healthy device, the loader retries
+   the same optimized graph at 64 with a fresh shared FP32 cache before
+   considering FP32 attention output and separate RMSNorm. That latter
+   fallback and smaller models build the batch graph on first use.
    Both GGUF and split weights qualify, even
    when adapter identity is unavailable. The signature above only selects
    the weight layout. Shorter prompts, FP16 and devices with insufficient
@@ -322,7 +326,10 @@ after dispatch propagate. No stochastic RNG step runs on the GPU.
   A new prompt overwrites cache entries from zero before reading them.
   Each layer reserves two 512 × KV width f32 buffers, totaling 12, 28 or
   36 MiB across the model. Stop takes effect between submissions, with up to eight
-  serial prefill steps or one 64-token chunk queued at once.
+  serial prefill steps or one batch chunk queued at once. The
+  [128-row decision](slabs.md#production-default-for-63) accepts about
+  42–61 ms more drain after a stop and 7,307,520 extra requested GPU
+  bytes per optimized 3B model for faster long inputs.
 - Matrices split at 32,768 rows, so each binding is at most 56 MiB.
   Soku checks compute and buffer limits and reports setup or device errors.
   Available device memory can still limit loading. The browser target is Q4.
