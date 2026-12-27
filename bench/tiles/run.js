@@ -128,7 +128,10 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
     const expected = slabs || epilogue || head || subgroups ? subgroupBase(size) : gate ? (size === '3' ? gateArms(size, 'final').D : gateBase(size)) : down && mode === 'production' && size === '3' ? downArms(size, 'final').D :
       down || reuse || products || mode === 'production' ? baseline : undefined
     if (size === '3') {
-      if (slabs || epilogue && mode === 'production') expected.epilogue = { lanes: 128, output: true }
+      if (slabs || epilogue && mode === 'production') {
+        expected.epilogue = { lanes: 128, output: true }
+        expected.capacity = 128
+      }
       if (!slabs && !epilogue && gate) for (const key in arms)
         arms[key] ??= { ...subgroupBase(size), q6Lanes: 16 }
     }

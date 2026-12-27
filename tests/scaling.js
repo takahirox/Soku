@@ -196,7 +196,7 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = slabs ? prefillPlan.arm === 'A' : epilogue ? prefillPlan.arm === 'P' : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
+        const production = slabs ? prefillPlan.arm === 'P' : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const candidate = await open(production ? undefined : prefillPlan)
@@ -237,6 +237,7 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
           }
           if (slabs) {
             if (arm === 'A') baselineBytes = gpu.bytes
+            if (production) check(gpu.bytes === baselineBytes + 7307520, 'Unexpected 128-row allocation')
             check(gpu.q6Lanes === 16 && !gpu.q6Fallback && !gpu.epilogueFallback &&
               effective.epilogue?.lanes === 128 && effective.epilogue.output && !effective.epilogue.cache &&
               gpu.dispatches['down.norm'] === 35 && gpu.dispatches['down.reduce'] === 1 &&
@@ -311,7 +312,24 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
           const boundaries = []
           let range
           for (const [index, ids] of cases.entries()) {
+            // Observe the live length and absolute cache position sent to the GPU.
+            const queue = gpu.device.queue
+            const write = queue.writeBuffer
+            const before = gpu.submissions
+            const slabSteps = []
+            if (slabs) queue.writeBuffer = function (buffer, offset, data, ...args) {
+              if (buffer.label === 'step') slabSteps.push([...data])
+              return write.call(this, buffer, offset, data, ...args)
+            }
             const initial = await prefill(ids)
+            if (slabs) {
+              queue.writeBuffer = write
+              const rows = prefillPlan.capacity
+              const expected = Array.from({ length: Math.ceil(ids.length / rows) }, (_, i) =>
+                [Math.min(rows, ids.length - i * rows), i * rows])
+              check(effective.chunk === rows && gpu.submissions - before === expected.length &&
+                JSON.stringify(slabSteps) === JSON.stringify(expected), 'Incorrect slab submissions')
+            }
             if (sampleRange && ids.length === 225) range = await sampleRange(33)
             const next = await forward(steps[0][0], ids.length, true)
             matched('prefill/' + index, initial, half, effective.attention)
@@ -327,7 +345,7 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
               if (prefillPlan.arm === 'A') prior.push({ initial, next })
               versusA = { prefill: measure(initial, prior[index].initial, true), decode: measure(next, prior[index].next, true) }
             }
-            boundaries.push({ versusA, productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
+            boundaries.push({ ...(slabs && { slabSteps }), versusA, productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
           }
           if (slabs) for (const chunk of [33, 64, 65, 128, 129, 256].filter(n => n < effective.capacity)) {
             const initial = await prefill(edge, undefined, chunk)
@@ -345,7 +363,8 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
             const controller = new AbortController()
             const submit = gpu.submit.bind(gpu)
             gpu.submit = encoder => { submit(encoder); controller.abort() }
-            check(await prefill(edge, controller.signal) === undefined, 'Expected cancellation')
+            const before = gpu.submissions
+            check(await prefill(edge, controller.signal) === undefined && gpu.submissions === before + 1, 'Expected cancellation')
             gpu.submit = submit
             check(compare(await prefill(promptIds), fresh) === 0, 'Reset mismatch')
           }
@@ -456,18 +475,34 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
           recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.subgroupFallback, bytes: gpu.bytes })
         } finally { masked.gpu.close() }
       }
-      if (epilogue || slabs) for (const plan of slabs ? [plans.find(p => p.arm === 'D')] : [plans.find(p => p.arm === 'L256Both'), undefined]) {
+      if (epilogue || slabs) for (const plan of slabs ?
+        [plans.find(p => p.arm === 'D'), undefined] :
+        plans.filter(p => ['L256Both', 'L128B1'].includes(p.arm))) {
         // Reject the last fused binding, after serial and most of batch
         // have bound the cache (half experiment and FP32 production). Verify recovery before use.
+        let allocated = 0, destroyed = 0
         const retry = await open(plan, {
           async requestAdapter(options) {
             const adapter = await api.requestAdapter(options)
             return { info: adapter.info, features: adapter.features, async requestDevice(descriptor) {
               const device = await adapter.requestDevice(descriptor)
+              const create = device.createBuffer.bind(device)
+              device.createBuffer = desc => {
+                const buffer = create(desc)
+                if (allocated || desc.label === 'blk.0.keys') {
+                  allocated++
+                  const destroy = buffer.destroy.bind(buffer)
+                  buffer.destroy = () => { destroyed++; destroy() }
+                }
+                return buffer
+              }
               const bind = device.createBindGroup.bind(device)
               let seen = 0
               device.createBindGroup = desc => {
-                if (desc.label === 'down.norm' && ++seen === 35) throw Error('Injected late failure')
+                if (desc.label === 'down.norm' && ++seen === 35) {
+                  device.createBuffer = create
+                  throw Error('Injected late failure')
+                }
                 return bind(desc)
               }
               return device
@@ -476,11 +511,12 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
         })
         try {
           const { gpu } = retry
+          check(allocated > 72 && allocated === destroyed, 'Leaked optional graph buffers')
           check(!gpu.submissions && gpu.epilogueFallback?.includes('Injected'), 'Missing transactional rollback')
           check(compare(await retry.prefill(promptIds), priorLogits[0]) === 0 && gpu.bytes === baselineBytes &&
             compare(await retry.forward(steps[0][0], promptIds.length, true), priorLogits[1]) === 0 &&
             JSON.stringify(gpu.batchPlan) === JSON.stringify(trials[0].effective), 'Incompatible rollback cache')
-          recoveries.push({ production: !plan, batchPlan: gpu.batchPlan, reason: gpu.epilogueFallback, bytes: gpu.bytes })
+          recoveries.push({ production: !plan, allocated, destroyed, batchPlan: gpu.batchPlan, reason: gpu.epilogueFallback, bytes: gpu.bytes })
         } finally { retry.gpu.close() }
       }
       // Exercise separate-projection failure independently of lookup recovery.
@@ -611,7 +647,7 @@ const selected = args.length ? args : sizes
 for (const size of selected) {
   if (slabs) {
     assert.equal(size, '3')
-    const arms = { A: slabPlan(), B: slabPlan(128), D: slabPlan(256) }
+    const arms = { A: slabPlan(), P: slabPlan(128), D: slabPlan(256) }
     for (const capacity of [64, 128, 256])
       arms['gateOnly' + capacity] = slabPlan(capacity, 'transpose', 'original')
     for (const order of ['transpose', 'group2', 'group4'])

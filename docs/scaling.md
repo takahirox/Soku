@@ -1,7 +1,7 @@
 # Qwen2.5 size comparison
 
 For the current default and refreshed comparison see the
-[prefill experiment](prefill.md#large-model-experiment-for-33) and
+[3B prefill decision](slabs.md#production-default-for-63) and
 [latest table](benchmarks.md). The original Series 3 results below
 predate the 16-token projection and 64-row chunks.
 

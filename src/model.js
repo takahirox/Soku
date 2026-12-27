@@ -1,5 +1,5 @@
 import { hashes } from './artifacts.js'
-import { context, parseGGUF, validate } from './gguf.js'
+import { context, models, parseGGUF, validate } from './gguf.js'
 import { BatchSetupError, connect } from './gpu.js'
 import { geometry, tuned } from './panels.js'
 import { prepare } from './qwen.js'
@@ -93,7 +93,21 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
     dispatches: gpu.dispatches, submissions: gpu.submissions, gpuBufferBytes: gpu.bytes,
     prefill: batch ? 'batch' : 'serial', prefillFallback,
     batchPlan: batch ? gpu.batchPlan : undefined, batchFallback: batch ? gpu.batchFallback : undefined,
+    epilogueFallback: batch ? gpu.epilogueFallback : undefined,
     tokenizationMs, prefillMs, prefillDispatches, prefillSubmissions,
+  }
+}
+
+export function defaultPrefillPlan(variant) {
+  if (variant === 'fp16') return
+  return {
+    ...tuned(models[variant].width), qkv: true, ffn: 'swiglu',
+    ...(variant === '3b' && {
+      capacity: 128, attention: 'combined', precision: { norm: true, gate: true },
+      gate: { fma: true, tail: 'adaptive' },
+      epilogue: { lanes: 128, output: true },
+      down: { shape: geometry(16, 32, 64), parts: 8, fma: true },
+    }),
   }
 }
 
@@ -118,15 +132,7 @@ export async function load(api, read, status = () => {}, { expectedVariant, onVe
   const config = validate(parsed, variant)
   const tokens = tokenizer(parsed.meta)
   status('Initializing WebGPU')
-  if (!prefillPlan && variant !== 'fp16') prefillPlan = {
-    ...tuned(config.width), qkv: true, ffn: 'swiglu',
-    ...(variant === '3b' && {
-      attention: 'combined', precision: { norm: true, gate: true },
-      gate: { fma: true, tail: 'adaptive' },
-      epilogue: { lanes: 128, output: true },
-      down: { shape: geometry(16, 32, 64), parts: 8, fma: true },
-    }),
-  }
+  prefillPlan ||= defaultPrefillPlan(variant)
   const half = variant !== 'fp16' && prefillPlan?.shapes && prefillPlan.half
   const gpu = await connect(api, half, variant === '3b' && Boolean(prefillPlan?.subgroups))
   try {
