@@ -83,6 +83,7 @@ export async function exercise({ variant, context, cases, steps, mode }, native)
     check(info.adapter.fallback === false && info.context === context, 'Hardware/context mismatch')
     const trials = []
     const rounds = [[0, cases.slice(0, 1)]]
+    if (mode === 'verify' && context === 8192) rounds.push([1, cases.slice(-1)])
     if (mode === 'benchmark') rounds.push([1, cases], [2, [...cases].reverse()])
     for (const [round, order] of rounds) {
       for (const { prompt, promptIds, budget } of order) {

@@ -76,7 +76,7 @@ for (const engine of engines.split(',')) {
       }, 'bench/long/workload.js')
     } else {
       assert.equal(engine, 'competitors')
-      assert.equal(mode, 'benchmark')
+      assert.ok(['verify', 'benchmark'].includes(mode))
       const { versions, files, artifacts } = await assets(size)
       entry.versions = versions
       entry.artifacts = artifacts
@@ -87,7 +87,9 @@ for (const engine of engines.split(',')) {
         system.chrome = browser.version()
         for (const [name, config] of Object.entries(settings)) {
           const session = await openEngine(browser, origin, name, config, paths)
-          for (const order of [cases.slice(0, 1), cases, [...cases].reverse()]) {
+          const orders = [cases.slice(0, 1)]
+          if (mode === 'benchmark') orders.push(cases, [...cases].reverse())
+          for (const order of orders) {
             for (const fixture of order)
               await session.trial(String(fixture.promptIds.length), fixture, session.result.observations.length, order.length === 1)
           }

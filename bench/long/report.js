@@ -5,8 +5,9 @@ import { checkpoints } from '../../src/artifacts.js'
 
 export function quiet(trace) {
   const samples = trace.samples.map(row => row[2])
-  return !trace.excluded && samples.length >= 4 && samples.slice(0, 3).every(ms => ms <= 150) &&
-    !samples.some((ms, i) => ms > 150 && samples[i + 1] > 150 && samples[i + 2] > 150)
+  const start = samples.findIndex((ms, i) => ms <= 150 && samples[i - 1] <= 150 && samples[i - 2] <= 150)
+  return !trace.excluded && start >= 2 && samples.length > start + 1 &&
+    !samples.some((ms, i) => i > start && ms > 150 && samples[i + 1] > 150 && samples[i + 2] > 150)
 }
 
 function mean(values) {
@@ -28,7 +29,7 @@ export function render(trace, runs) {
     assert.equal(Number(trace.command[3]), context)
     const stamp = Date.parse(run.date)
     assert.ok(Date.parse(trace.samples[0][0]) <= stamp && Date.parse(trace.samples.at(-1)[0]) >= stamp)
-    const eligible = quiet(trace) && [system.thermal, run.thermalEnd].every(s => s.includes('No thermal warning'))
+    const eligible = run.mode === 'benchmark' && quiet(trace) && [system.thermal, run.thermalEnd].every(s => s.includes('No thermal warning') && s.includes('No performance warning'))
     if (run.error) {
       rows.push(`| ${variant} | ${engine} | ${context} | N/A | ${run.error} |`)
       continue
@@ -42,7 +43,10 @@ export function render(trace, runs) {
       if (observations) {
         assert.ok(devices.some(d => d.isFallbackAdapter === false && d.submissions > 0))
         assert.equal(info.n_ctx ?? info.context_window_size, context)
-        if (name === 'wllama') assert.ok(info.logs.some(s => /offloaded .* layers to GPU/i.test(s)))
+        if (name === 'wllama') {
+          assert.ok(info.logs.some(s => s.includes(`offloaded ${info.n_layer + 1}/${info.n_layer + 1} layers to GPU`)))
+          assert.equal(info.threads, 8)
+        }
       } else {
         assert.equal(info.adapter.fallback, false)
         assert.equal(info.context, context)
