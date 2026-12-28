@@ -611,7 +611,7 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
         } finally { retry.gpu.close() }
       }
       // Exercise separate-projection failure independently of lookup recovery.
-      const retry = await open(epilogue || slabs ? { ...plans[0], epilogue: undefined, down: undefined, gate: undefined, precision: undefined } : head && !subgroups ? { ...plans.at(-1), attention: 'combined' } : head && subgroups ? plans.find(p => p.arm === 'C') : down && variant === '3b' ? previous : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
+      const retry = await open(epilogue || slabs ? { ...plans[0], prune: undefined, tiles: undefined, epilogue: undefined, down: undefined, gate: undefined, precision: undefined } : head && !subgroups ? { ...plans.at(-1), attention: 'combined' } : head && subgroups ? plans.find(p => p.arm === 'C') : down && variant === '3b' ? previous : paired ? plans.at(-1) : rope ? { ...plans[1], attention: undefined, precision: undefined, qkv: undefined, ffn: undefined } :
         precision && !products && variant === '3b' ? plans.find(p => p.arm === 'B') :
         attention ? (variant === '3b' ? plans.find(p => p.arm === 'C') : plans[1]) :
         extras ? plans.find(p => p.arm === (combined ? 'A' : 'D')) : plans.at(-1))
