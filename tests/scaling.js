@@ -588,7 +588,10 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
               let seen = 0
               device.createBindGroup = desc => {
                 if (panels ? desc.label === 'rope.q' : desc.label === 'down.norm' && ++seen === 35) {
+                  // Fail only the candidate. The same-capacity retry
+                  // also binds rope.q when it preserves pruning.
                   device.createBuffer = create
+                  device.createBindGroup = bind
                   throw Error('Injected late failure')
                 }
                 return bind(desc)
