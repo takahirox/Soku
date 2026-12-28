@@ -21,7 +21,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ panels, slabs, epilogue, previous, head, variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
+async function exercise({ panels, slabs, epilogue, previous, head, variant, fixture, steps, plans, boundaryIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
   const paired = slabs || epilogue || head || reuse || down || gate || subgroups
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
@@ -178,7 +178,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
         check(max <= 0.001, 'Logit error ' + max)
         return max
       }
-      const edge = [...longIds, ...longIds, ...longIds.slice(0, 61)]
+      const edge = boundaryIds.slice(0, -1)
       const capacity = plans.at(-1).capacity
       const lengths = new Set([33, capacity - 1, capacity, capacity + 1, 225, 480, 511])
       if (slabs) for (const n of [16, 32, 42, 63, 64, 65, 127, 128, 129, 224, 255, 256, 257]) lengths.add(n)
@@ -195,6 +195,32 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
       // Observe the actual allocations without changing production usage
       // flags or attaching test-only readback methods to the model.
       const digests = new Map()
+      const kvBytes = panels && await read('/kv')
+      const kvReference = panels && new Float32Array(kvBytes.buffer, kvBytes.byteOffset, kvBytes.length / 4)
+      const { kv, layers } = info.config
+      if (panels) check(kvReference.length === 2 * boundaryIds.length * kv, 'Incomplete llama.cpp KV')
+      function compareCache(buffers, values, length) {
+        const result = {}
+        for (const [part, name] of ['keys', 'values'].entries()) {
+          const index = buffers.findIndex(b => b.label === 'blk.' + (layers - 1) + '.' + name)
+          check(index >= 0, 'Missing final-layer ' + name)
+          let max = 0, maxRowRms = 0
+          for (let row = 0; row < length; row++) {
+            const actual = (index * length + row) * kv
+            const expected = (part * boundaryIds.length + row) * kv
+            let squares = 0
+            for (let i = 0; i < kv; i++) {
+              const error = Math.abs(values[actual + i] - kvReference[expected + i])
+              squares += error * error
+              max = Math.max(max, error)
+            }
+            maxRowRms = Math.max(maxRowRms, Math.sqrt(squares / kv))
+            check(max <= 0.5 && maxRowRms <= 0.1, JSON.stringify({ currentArm, name, length, row, max, maxRowRms }))
+          }
+          result[name] = { max, maxRowRms }
+        }
+        return result
+      }
       function observeCache(buffers) {
         return { async requestAdapter(options) {
           const adapter = await api.requestAdapter(options)
@@ -210,7 +236,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
           } }
         } }
       }
-      async function cacheDigest(gpu, buffers, length) {
+      async function verifyCache(gpu, buffers, length, chunk) {
         check(buffers.length === 2 * info.config.layers, 'Missing caches')
         const bytes = length * info.config.kv * 4
         const stage = gpu.device.createBuffer({ size: bytes * buffers.length,
@@ -222,9 +248,10 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
           const values = await gpu.read(stage)
           check(values.every(Number.isFinite), 'Nonfinite KV')
           const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', values)).toHex()
-          if (!digests.has(length)) digests.set(length, hash)
-          check(hash === digests.get(length), 'Cache mismatch at ' + length)
-          return hash
+          const key = [length, chunk].join('/')
+          if (!digests.has(key)) digests.set(key, hash)
+          check(hash === digests.get(key), 'Cache mismatch at ' + key)
+          return { cache: hash, versusLlamaKV: compareCache(buffers, values, length) }
         } finally { stage.destroy() }
       }
       const prior = [], priorLogits = []
@@ -370,7 +397,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
               check(effective.chunk === rows && gpu.submissions - before === expected.length &&
                 JSON.stringify(slabSteps) === JSON.stringify(expected), 'Incorrect slab submissions')
             }
-            const cache = panels && await cacheDigest(gpu, buffers, ids.length)
+            const cache = panels && await verifyCache(gpu, buffers, ids.length)
             if (sampleRange && ids.length === 225) range = await sampleRange(33)
             const next = await forward(steps[0][0], ids.length, true)
             matched('prefill/' + index, initial, half, effective.attention)
@@ -386,22 +413,23 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
               if (prefillPlan.arm === 'A') prior.push({ initial, next })
               versusA = { prefill: measure(initial, prior[index].initial, true), decode: measure(next, prior[index].next, true) }
             }
-            boundaries.push({ ...(slabs && { slabSteps }), ...(panels && { cache }), versusA, productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
+            boundaries.push({ ...(slabs && { slabSteps }), ...cache, versusA, productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
           }
           if (panels) {
             // No cached decode or generation budget remains after 512 IDs.
-            const ids = [...edge, 17]
+            const ids = boundaryIds
             const vector = await prefill(ids)
             matched('full', vector, true, effective.attention)
-            boundaries.push({ length: 512, cache: await cacheDigest(gpu, buffers, 512),
+            boundaries.push({ length: 512, ...await verifyCache(gpu, buffers, 512),
               prefill: measure(vector, await model.prefill(ids), true) })
           }
           if (slabs) for (const chunk of [33, 64, 65, 128, 129, 256].filter(n => n < effective.capacity)) {
             const initial = await prefill(edge, undefined, chunk)
             check(gpu.batchPlan.chunk === chunk && gpu.batchPlan.capacity === effective.capacity, 'Incorrect live chunk')
+            const cache = panels && await verifyCache(gpu, buffers, edge.length, chunk)
             const next = await forward(steps[0][0], edge.length, true)
             const ref = references[cases.findIndex(ids => ids.length === edge.length)]
-            boundaries.push({ length: edge.length, chunk, prefill: measure(initial, ref.initial, true),
+            boundaries.push({ length: edge.length, chunk, ...cache, prefill: measure(initial, ref.initial, true),
               decode: measure(next, ref.next, true) })
           }
           // Re-evaluate row 32 after changing only later rows of a slab.
@@ -765,7 +793,8 @@ for (const size of selected) {
     const arms = precisionArms(size)
     plans = Object.entries({ ...arms, P: size === '3' ? arms.B : arms.A }).map(([arm, plan]) => ({ arm, ...plan }))
   }
-  const fixture = scalingProtocol(size).fixtures.short
+  const { short: fixture, long: { promptIds: longIds } } = scalingProtocol(size).fixtures
+  const boundaryIds = [...longIds, ...longIds, ...longIds.slice(0, 61), 17]
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])
   const extras = mixed ? [] : undefined
   function reference(path, flag, route, promptText = fixture.prompt, count) {
@@ -789,6 +818,12 @@ for (const size of selected) {
   try {
     execFileSync('llama-quantize', ['--allow-requantize', '--pure', path, full, 'F32'])
     const control = reference(full, '--fp32-logits', '/expanded')
+    if (panels) {
+      // All boundary cases are causal prefixes of this single 512-ID sequence.
+      assert.equal(boundaryIds.length, 512)
+      files.set('/kv', 'artifacts/' + variant + '-kv.f32')
+      execFileSync('artifacts/reference', [full, '--fp32-kv', files.get('/kv')], { input: boundaryIds.join(' ') })
+    }
     if (mixed) {
       const prompts = [
         '日本の首都はどこですか？',
@@ -814,7 +849,7 @@ for (const size of selected) {
   // The old default keeps the narrower fallback tile on split-K failure.
   const previous = size === '3' && { ...selectedPlan(size), gate: { fma: true, tail: 'adaptive' },
     down: { ...subgroupBase(size).down, shape: subgroupBase(size).shapes.ffn_down } }
-  const input = { panels, slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  const input = { panels, slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, boundaryIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
