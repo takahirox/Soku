@@ -1,4 +1,5 @@
 import { slabPlan } from './slabs.js'
+import { subgroupBase } from './subgroups.js'
 
 function tile(rows, channels, depth, lanes) {
   return { rows, channels, depth, lanes }
@@ -32,4 +33,10 @@ export function wideArms(size, mode) {
   const base = { ...slabPlan(128), prune: true }
   if (mode === 'production') return { A: base, P: base, D: null }
   return { A: base, P: base, B: arm(ffn), C: arm({ attention }), D: arm({ ...ffn, attention }) }
+}
+
+// Slab, panel and epilogue studies also load production via a null arm.
+// Explicit arms carry their own historical plans.
+export function expectedSlabPlan(size, arms) {
+  return size === '3' && Object.values(arms).includes(null) ? wideArms(size).D : subgroupBase(size)
 }
