@@ -1,4 +1,4 @@
-import { useTile } from './tiles.js'
+import { ffnPrefix, useTile } from './tiles.js'
 import { orders } from './ordering.js'
 
 // The 3B pair uses 8 lanes along the row axis. A smaller tile would
@@ -71,20 +71,34 @@ export function gateKernel(gpu, layout, n, m, shape, plan, bindings, scratch, st
     return gpu.kernel(guarded ? 'gate.tail' : 'batch.swiglu', code,
       guarded ? [...buffers, step] : buffers, m / shape.channels)
   }
-  const full = build(32, false)
-  const { tile } = plan
-  const wide = tile && gpu.kernel('batch.swiglu', layout.combined(n, 'swiglu', tile, true, 0,
+  const large = tile => tile && gpu.kernel('batch.swiglu', layout.combined(n, 'swiglu', tile, true, 0,
     { norm: true, gate: true }, true, { lanes: tile.lanes, fma: true }), buffers, m / tile.channels)
-  const tails = new Map()
-  for (let start = 0; start < plan.capacity; start += 32) for (const length of [start + 1, start + 9, start + 17]) {
-    const { rows, offset } = gateTiles(length, tail).at(-1)
-    if (!tails.has(offset + rows)) tails.set(offset + rows, build(rows, true, offset))
+  const wide = large(plan.tile), full = large(plan.full)
+  // Specialize the row base at setup. A guarded tail may follow both a
+  // wide prefix and an unguarded 32-row block (e.g. row 96 of 97).
+  const kernels = new Map()
+  const key = ({ rows, guarded, offset }) => offset * 128 + rows * 2 + Number(guarded)
+  // Tail geometry changes at 1, 9 and 17 rows. Include complete blocks.
+  for (let start = 0; start < plan.capacity; start += 32) for (const size of [1, 9, 17, 32]) {
+    const length = start + size
+    for (const t of narrowGateTiles(length, plan)) {
+      if (!kernels.has(key(t))) kernels.set(key(t), build(t.rows, t.guarded, t.offset))
+    }
   }
   const finish = parts > 1 && gpu.kernel('gate.reduce', reduction(m, parts), [scratch, output], Math.ceil(m / 256))
   return (pass, length) => {
-    if (useTile(tile, length)) return wide(pass, length / tile.rows)
-    for (const { guarded, offset, rows, groups } of gateTiles(length, tail))
-      (guarded ? tails.get(offset + rows) : full)(pass, groups * parts)
+    if (useTile(plan.full, length)) return full(pass, length / plan.full.rows)
+    const prefix = ffnPrefix(plan, length)
+    if (prefix) wide(pass, prefix / plan.tile.rows)
+    if (prefix === length) return
+    for (const t of narrowGateTiles(length, plan)) kernels.get(key(t))(pass, t.groups * parts)
     if (finish) finish(pass, length)
   }
+}
+
+export function narrowGateTiles(length, plan) {
+  const prefix = ffnPrefix(plan, length)
+  const tiles = gateTiles(length - prefix, plan.tail)
+  for (const tile of tiles) tile.offset += prefix
+  return tiles
 }

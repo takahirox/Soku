@@ -20,12 +20,13 @@ import { scalingProtocol, metrics } from '../compare/protocol.js'
 import { combinations } from './combined.js'
 import { run } from './workload.js'
 
-const { values: { wide, panels, slabs, epilogue, policy, head, lanes, threshold, minRows, mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, down, subgroups, gate: gateStudy, 'restart-only': restartOnly } } = parseArgs({ options: {
-  wide: { type: 'boolean' }, panels: { type: 'boolean' }, slabs: { type: 'boolean' }, epilogue: { type: 'boolean' }, policy: { type: 'string' }, head: { type: 'boolean' }, lanes: { type: 'string' }, threshold: { type: 'string' }, minRows: { type: 'string' },
+const { values: { refine, wide, panels, slabs, epilogue, policy, head, lanes, threshold, minRows, mode, model, tile, chunk, tag, mixed: projections, combined, rope, products, precision: stores, attention, reuse, down, subgroups, gate: gateStudy, 'restart-only': restartOnly } } = parseArgs({ options: {
+  refine: { type: 'boolean' }, wide: { type: 'boolean' }, panels: { type: 'boolean' }, slabs: { type: 'boolean' }, epilogue: { type: 'boolean' }, policy: { type: 'string' }, head: { type: 'boolean' }, lanes: { type: 'string' }, threshold: { type: 'string' }, minRows: { type: 'string' },
   'restart-only': { type: 'boolean' },
   subgroups: { type: 'boolean' }, gate: { type: 'boolean' }, down: { type: 'boolean' }, reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
+if (refine) assert.ok(wide)
 if (wide) assert.ok(panels && ['screen', 'final', 'edges', 'production'].includes(mode))
 if (panels) assert.ok(slabs && ['screen', 'final', 'edges', 'production'].includes(mode))
 const gate = slabs || gateStudy || subgroups || head || epilogue
@@ -139,7 +140,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
     // can otherwise confound device drift with a change in stop latency.
     const stopSchedule = gate || down || reuse || precision && mode !== 'production' ? schedule : rope || ((precision || attention) && mode === 'production') ?
       Array.from({ length: 24 }, (_, i) => i % 2 ? names.toReversed() : names) : undefined
-    const options = { wide, panels, slabs, epilogue: slabs || epilogue, head, subgroups: subgroups || head, gate, down, reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse || down || gate, precision: precision || reuse || down || gate, attention, screen, expected }
+    const options = { refine, wide, panels, slabs, epilogue: slabs || epilogue, head, subgroups: subgroups || head, gate, down, reuse, products, variant, fixtures, arms, schedule, stopSchedule, mixed, rope, combined: combined || precision || reuse || down || gate, precision: precision || reuse || down || gate, attention, screen, expected }
     // Keep first use, warmups and the balanced stop schedule. Skip ordinary trials and timestamp replays.
     if (restartOnly) options.schedule = []
     async function save(runtime, data) {

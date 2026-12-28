@@ -1,4 +1,4 @@
-import { useTile } from './tiles.js'
+import { ffnPrefix, useTile } from './tiles.js'
 import { orders } from './ordering.js'
 
 // Optional FFN down schedules. Split whole panels so the inner staging
@@ -80,15 +80,24 @@ export function downKernel(gpu, layout, n, m, mode, shape, packed, plan, binding
   const [input, weight, output, ...bias] = bindings
   const code = layout.panel(n, split ? 'write' : mode, shape, true, packed, false, plan)
   const partial = gpu.kernel('matmul.q4_0', code, split ? [input, weight, scratch] : bindings, m / shape.channels)
-  const { tile } = plan
-  const wide = tile && gpu.kernel('matmul.q4_0', layout.panel(n, 'write', tile, true, packed, false,
+  const large = tile => tile && gpu.kernel('matmul.q4_0', layout.panel(n, 'write', tile, true, packed, false,
     { ...plan, lanes: tile.lanes, panels: tile.panels }), [input, weight, scratch], m / tile.channels)
+  const wide = large(plan.tile), full = large(plan.full)
+  // Both the input and [row, partition, channel] scratch index use
+  // token. Rounding up by the narrow shape stays within capacity.
+  const tails = new Map()
+  if (plan.prefix) for (let offset = plan.tile.rows; offset < plan.capacity; offset += plan.tile.rows) {
+    const code = layout.panel(n, 'write', shape, true, packed, false, { ...plan, offset })
+    tails.set(offset, gpu.kernel('matmul.q4_0', code, [input, weight, scratch], m / shape.channels))
+  }
   const finish = next ? gpu.kernel('down.norm', reduction(m, mode, plan, next.lanes),
     [scratch, output, next.weight, next.norm], 1) :
     split && gpu.kernel('down.reduce', reduction(m, mode, plan), [scratch, output, ...bias], Math.ceil(m / 256))
   return (pass, length) => {
-    if (useTile(tile, length)) wide(pass, length / tile.rows * plan.parts)
-    else partial(pass, Math.ceil(length / shape.rows) * plan.parts)
+    const prefix = ffnPrefix(plan, length)
+    if (useTile(plan.full, length)) full(pass, length / plan.full.rows * plan.parts)
+    else if (prefix) wide(pass, prefix / plan.tile.rows * plan.parts)
+    if (prefix < length) (prefix ? tails.get(prefix) : partial)(pass, Math.ceil((length - prefix) / shape.rows) * plan.parts)
     if (finish) finish(pass, length)
   }
 }

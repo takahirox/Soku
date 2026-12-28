@@ -1,4 +1,4 @@
-import { ffnTile } from './tiles.js'
+import { ffnTile, projectionKernel, projectionTile } from './tiles.js'
 import { gateKernel, gateResources } from './gate.js'
 import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
@@ -192,7 +192,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
             direct ? { guarded: true } : collectives?.output && !down ? { shuffle: true } : undefined) :
             source.matmul(n, mode, tile)
           const run = gpu.kernel('matmul.q4_0', code, bindings, count / (shape?.channels ?? (tile === tileRows ? 8 : 32)))
-          list.push((pass, length) => run(pass, Math.ceil(length / (shape?.rows ?? tile))))
+          const larger = direct && experiment.outputTile
+          const wide = larger && projectionKernel(gpu, source, n, 0, larger, bindings)
+          list.push((pass, length) => wide && length >= 64 ? wide(pass, length) :
+            run(pass, Math.ceil(length / (shape?.rows ?? tile))))
         } else {
           const code = layout ? layout.matvec(n, mode) : wgsl.matvec(format, n, mode)
           const rowsPerGroup = layout ? (layout.rows ?? 8) : 1
@@ -212,7 +215,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
         paths ? { ...precision, policy, products: policy ? 'all' : undefined } : precision,
         false, kvOnly ? { kvOnly } : collectives?.qkv && mode === 'qkv' ? { shuffle: true } : undefined)
       const run = gpu.kernel(kvOnly ? 'batch.kv' : 'batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
-      body.push((pass, length) => run(pass, Math.ceil(length / shape.rows)))
+      const larger = mode === 'qkv' && experiment.qkvTile
+      const wide = larger && projectionKernel(gpu, projectionLayout ?? gguf, width, kv,
+        larger, [norm, ...buffers], kvOnly, params)
+      body.push((pass, length) => wide && length >= 64 ? wide(pass, length) : run(pass, Math.ceil(length / shape.rows)))
     }
     for (let i = 0; i < layers; i++) {
       if (precision?.policy) paths = gpu.productRange.paths[i]
@@ -303,7 +309,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
       if (prune || schedule.panel || gateSchedule.panel)
         attempts.unshift({ capacity: capacities[0], candidate: true })
       if (tiles) attempts.unshift({ capacity: capacities[0], candidate: true, wide: true })
-      for (const { capacity, candidate, wide } of attempts) {
+      const refinements = tiles?.refine
+      if (refinements) attempts.unshift({ capacity: capacities[0], candidate: true, wide: true, refine: refinements })
+      for (const { capacity, candidate, wide, refine } of attempts) {
         const down = downResources(candidate ? schedule : controlDown, downShape, hidden, width, capacity, device.limits)
         const gate = gateResources(candidate ? gateSchedule : controlGate, plan.shapes.ffn_gate, width, hidden, capacity, device.limits)
         if (!down || !gate || selectBatch(table.format, device.limits, config, { ...plan, capacity }).capacity !== capacity) {
@@ -325,6 +333,23 @@ export async function prepare(gpu, tensors, status, options = {}) {
         }
         try {
           const choice = { ...plan, capacity, shapes: { ...plan.shapes, ffn_down: downShape }, down, gate, epilogue }
+          if (refine) {
+            for (const [name, op] of [['gate', gate], ['down', down]]) {
+              const pair = name === 'gate'
+              if (refine[name]?.prefix) op.prefix = true
+              if (refine[name]?.full) op.full = ffnTile(refine[name].full, pair,
+                pair ? width : hidden, pair ? hidden : width, capacity, device.limits)
+            }
+            if (refine.qkv) choice.qkvTile = projectionTile(refine.qkv, width, kv, capacity, device.limits)
+            if (refine.output) choice.outputTile = projectionTile(refine.output, width, 0, capacity, device.limits)
+            if (capacity !== 128 || !plan.qkv || !epilogue.lanes ||
+                (refine.gate && (gate.tile?.rows !== 64 || (refine.gate.full && gate.full?.rows !== 128))) ||
+                (refine.down && (down.tile?.rows !== 64 || (refine.down.full && down.full?.rows !== 128))) ||
+                (refine.qkv && !choice.qkvTile) || (refine.output && !choice.outputTile)) {
+              gpu.epilogueFallback = 'Unsupported refined tiles'
+              continue
+            }
+          }
           if (candidate && prune && plan.qkv && epilogue.lanes) choice.prune = true
           const pair = await gpu.setupOptional('epilogue', allocate => {
             cache = makeCache(allocate, epilogue.cache)
@@ -420,6 +445,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
       ...(finalStep && { prune: true }),
       ...(epilogue && { epilogue }),
       ...(choice.collectives && { subgroups: choice.collectives }),
+      ...(choice.qkvTile && { qkvTile: choice.qkvTile }),
+      ...(choice.outputTile && { outputTile: choice.outputTile }),
       ...(choice.gate && { gate: choice.gate }),
       ...(choice.down && { down: choice.down }),
       ...(lookup && { ropeTable: true }),
