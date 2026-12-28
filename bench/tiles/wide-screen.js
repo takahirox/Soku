@@ -111,7 +111,7 @@ export async function screenWide({ model, info, buffers }, ids) {
           tile = fit(refine && (name === 'original' || name === 'prefix') ? base : candidates[name])
           if (name !== 'original' && !tile) throw Error('Unsupported screen geometry')
           const schedule = { ...plan[label], tile }
-          if (name === 'prefix') schedule.prefix = true
+          if (name === 'prefix') Object.assign(schedule, { prefix: true, capacity: plan.capacity })
           if (tile?.rows === 128) Object.assign(schedule, { tile: fit(base), full: tile })
           runs[name] = pair ?
             gateKernel(gpu, split, n, m, plan.shapes.ffn_gate, schedule, [gate[0], gate[1], output, gate[3]], null, step) :

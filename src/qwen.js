@@ -336,7 +336,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
           if (refine) {
             for (const [name, op] of [['gate', gate], ['down', down]]) {
               const pair = name === 'gate'
-              if (refine[name]?.prefix) op.prefix = true
+              if (refine[name]?.prefix) Object.assign(op, { prefix: true, capacity })
               if (refine[name]?.full) op.full = ffnTile(refine[name].full, pair,
                 pair ? width : hidden, pair ? hidden : width, capacity, device.limits)
             }
