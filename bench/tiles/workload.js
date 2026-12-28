@@ -174,8 +174,8 @@ export async function run(api, read, { wide, panels, slabs, epilogue, head, vari
     const current = await open(api, read, variant, arms.A, 'slabs')
     try {
       if (wide) return await screenWide(current, fixtures.near.promptIds)
-      return await screenSlabs(current, fixtures.near.promptIds, panels) }
-    finally { current.model.gpu.close() }
+      return await screenSlabs(current, fixtures.near.promptIds, panels)
+    } finally { current.model.gpu.close() }
   }
   if (epilogue && screen) {
     const current = await open(api, read, variant, arms.A)

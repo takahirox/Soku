@@ -80,6 +80,8 @@ test('KV plans check storage, invocation and grid limits and preserve the one-ro
     for (const length of [1, 5, 128]) run(null, length)
     assert.deepEqual(calls, [[false, 16, 1], [true, 16, 2], [true, 16, 32]])
   }
+  assert.equal(attentionWork('original', 0, 128, 16).barriers, 8704)
+  assert.equal(attentionWork('direct64', 0, 128, 16).barriers, 1024)
   const work = attentionWork('pair32', 32, 3, 16)
   assert.equal(work.barriers, 16 * 4)
   assert.equal(work.logicalBytes.keys, (34 + 35) * 16 * 512)

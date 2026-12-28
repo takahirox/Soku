@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
+import { attentionWork } from './wide-screen.js'
 import { stats, slabPaths } from './head.js'
 
 const fmt = value => value.toFixed(3)
@@ -17,7 +18,20 @@ for (const file of process.argv.slice(2)) {
       assert.equal(result.times.length, options.wide ? sample.rotations.length : options.panels ? 12 : 8)
       assert.equal(result.median, stats(result.times).median)
       const diff = result.times.map((t, i) => t - (sample.results.A ?? sample.results.original).times[i])
-      console.log(sample.label, sample.length ?? sample.rows, name, range(result), range(stats(diff)), result.wins)
+      const control = sample.results.A ?? sample.results.original
+      const speedup = stats(result.times.map((t, i) => control.times[i] / t)).median
+      if (options.wide) {
+        assert.deepEqual(result.grids, result.work.groups)
+        if (sample.label === 'attention') {
+          const work = attentionWork(name, sample.start, sample.rows, 16)
+          assert.deepEqual(work.logicalBytes, result.work.logicalBytes)
+          // The first diagnostic serialized missing stage flags as null barriers.
+          if (result.work.barriers !== null) assert.equal(work.barriers, result.work.barriers)
+          console.log('barriers', work.barriers)
+        }
+      }
+      console.log(sample.label, sample.length ?? sample.rows, name, range(result), range(stats(diff)), result.wins,
+        'paired speedup', fmt(speedup))
     }
     continue
   }
@@ -67,7 +81,9 @@ for (const file of process.argv.slice(2)) {
         const wins = delta.filter(d => metric === 'nativeDecode' ? d > 0 : d < 0).length
         if (metric !== 'nativeDecode') assert.deepEqual(summary[name][key][metric],
           { ...stats(values), delta: stats(delta), wins })
-        console.log(key, name, metric, range(stats(values)), range(stats(delta)), wins + '/' + values.length)
+        const ratios = values.map((v, i) => metric === 'nativeDecode' ? v / control[i][metric] : control[i][metric] / v)
+        console.log(key, name, metric, range(stats(values)), range(stats(delta)), wins + '/' + values.length,
+          'paired speedup', fmt(stats(ratios).median))
       }
     }
   }

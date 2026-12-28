@@ -10,7 +10,7 @@ import { downTiles, gateTiles64 } from './wide.js'
 // Count source-level FP32 vectors, including the second row of a
 // partially live pair only when that row actually reads K or V.
 export function attentionWork(name, start, rows, heads) {
-  const { keys, stage, pair, share } = kvTiles[name] ?? { keys: 16 }
+  const { keys, stage = false, pair, share } = kvTiles[name] ?? { keys: 16 }
   const groups = Math.ceil(rows / 4)
   let barriers = 0, visits = 0
   for (let r = 0; r < rows; r += 4) {

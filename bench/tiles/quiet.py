@@ -41,6 +41,11 @@ def descendants(pid):
 
 if __name__ == '__main__':
     output, *command = sys.argv[1:]
+    # Explicit diagnostics are always excluded from selection, even if
+    # outside activity drops during the run.
+    diagnostic = command[:1] == ['--excluded']
+    if diagnostic:
+        command = command[1:]
     path = pathlib.Path(output)
     previous = counters()
     samples = []
@@ -54,8 +59,8 @@ if __name__ == '__main__':
             ms[int(pid not in tree)] += max(0, value - previous.get(pid, 0)) / 1e6
         previous = now
         samples.append([datetime.datetime.now(datetime.timezone.utc).isoformat(), *[round(t, 2) for t in ms]])
-        path.write_text(json.dumps(dict(command=command, columns=['utc', 'runnerGPUms', 'otherGPUms'],
+        path.write_text(json.dumps(dict(command=command, excluded=diagnostic, columns=['utc', 'runnerGPUms', 'otherGPUms'],
                                         samples=samples)) + '\n')
-        if runner is None and len(samples) >= 3 and max(s[2] for s in samples[-3:]) <= 150:
+        if runner is None and len(samples) >= 3 and (diagnostic or max(s[2] for s in samples[-3:]) <= 150):
             runner = subprocess.Popen(['npm', 'run', *command])
     sys.exit(runner.returncode)
