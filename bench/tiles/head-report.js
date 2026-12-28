@@ -14,10 +14,10 @@ for (const file of process.argv.slice(2)) {
   console.log(file, system.revision, runtime)
   if (samples) {
     for (const sample of samples) for (const [name, result] of Object.entries(sample.results)) {
-      assert.equal(result.times.length, 8)
+      assert.equal(result.times.length, options.panels ? 12 : 8)
       assert.equal(result.median, stats(result.times).median)
-      const diff = result.times.map((t, i) => t - sample.results.A.times[i])
-      console.log(sample.label, sample.length, name, range(result), range(stats(diff)), result.wins)
+      const diff = result.times.map((t, i) => t - (sample.results.A ?? sample.results.original).times[i])
+      console.log(sample.label, sample.length ?? sample.rows, name, range(result), range(stats(diff)), result.wins)
     }
     continue
   }
@@ -30,6 +30,19 @@ for (const file of process.argv.slice(2)) {
     assert.equal(config.sha256, configs.A.sha256)
     assert.equal(config.weightBytes, configs.A.weightBytes)
     assert.equal(config.q6Lanes, options.epilogue ? options.expected.q6Lanes : (arms[name] ?? options.expected).q6Lanes || undefined)
+    if (options.panels) {
+      const paired = (label, values, reference) => {
+        assert.equal(values.length, schedule.length)
+        assert.ok(values.every(v => Number.isFinite(v) && v > 0))
+        const delta = values.map((v, i) => v - reference[i])
+        console.log(name, label, range(stats(values)), range(stats(delta)), delta.filter(v => v < 0).length)
+      }
+      for (const key of ['long', 'near'])
+        paired(key + ' GPU ms', config.gpuPrefill[key].map(v => v.ms), configs.A.gpuPrefill[key].map(v => v.ms))
+      paired('drain ms', config.stop.stopMs, configs.A.stop.stopMs)
+      const resets = arm => records.filter(r => r.arm === arm && r.restart).map(r => r.ttftMs)
+      paired('restart TTFT', resets(name), resets('A'))
+    }
     const first = records.find(r => r.arm === name && r.round === 'first')
     console.log(name, 'load/pack/upload/setup/batch/first ms', ...[config.readyMs, config.upload.packMs,
       config.upload.uploadMs, config.setupMs, first.batchSetupMs, first.ttftMs].map(fmt),

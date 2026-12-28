@@ -47,7 +47,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
-  const { down: schedule, gate: gateSchedule, subgroups, epilogue, ...base } = options.prefillPlan ?? {}
+  const { down: schedule, gate: gateSchedule, subgroups, epilogue, prune, ...base } = options.prefillPlan ?? {}
   // Build the ordinary recovery ladder at 64. The larger fused graph is
   // transactional and can retry this same graph without re-uploading weights.
   const large = epilogue && [128, 256].includes(base.capacity)
@@ -62,11 +62,13 @@ export async function prepare(gpu, tensors, status, options = {}) {
   // Keep the previous narrow geometry for unsupported devices and
   // transactional retry, even if a wider tile fits the workgroup.
   const downShape = schedule?.shape ?? request?.shapes?.ffn_down
+  const controlDown = schedule && { ...schedule, panel: undefined }
+  const controlGate = gateSchedule && { ...gateSchedule, panel: undefined }
   const downPlan = schedule && combine && request.half && !request.precision?.products &&
-    downResources(schedule, downShape, hidden, width, request.capacity, gpu.device.limits)
+    downResources(controlDown, downShape, hidden, width, request.capacity, gpu.device.limits)
   const gatePlan = gateSchedule && downPlan && request.ffn === 'swiglu' &&
     request.precision?.norm && request.precision.gate &&
-    gateResources(gateSchedule, request.shapes.ffn_gate, width, hidden, request.capacity, gpu.device.limits)
+    gateResources(controlGate, request.shapes.ffn_gate, width, hidden, request.capacity, gpu.device.limits)
   if (combine && request.precision?.policy)
     gpu.productRange = analyzeProducts(tensors, layers, request.precision.policy)
   // Keep embedding and output untouched. Every transformer projection
@@ -155,7 +157,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
     const up = (batch ? ffn !== 'swiglu' : !fused) ? activation('up', hidden) : undefined
     const scratch = experiment?.down?.scratchBytes && allocate('down partials', experiment.down.scratchBytes)
     const partials = experiment?.gate?.scratchBytes && allocate('gate partials', experiment.gate.scratchBytes)
-    const body = [], head = []
+    const allRows = [], last = [], head = []
+    let body = allRows, params = step
+    const finalStep = experiment?.prune && allocate('last step', 8, null,
+      GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
     function normalize(list, name) {
       const code = collectives?.rms ? wgsl.subgroupRmsHalf : precision?.norm ? wgsl.rmsHalf : wgsl.rms
       list.push(gpu.kernel('rms', code, [x, single(name + '.weight'), norm], 1))
@@ -174,7 +179,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
           const source = layout ?? gguf
           const down = input === gate
           const direct = directAttention && input === attn
-          if (direct) bindings.push(step)
+          if (direct) bindings.push(params)
           const halfInput = packed || direct || (down && precision?.gate)
           if (down && experiment?.down) {
             const schedule = collectives?.down ? { ...experiment.down, shuffle: true } : experiment.down
@@ -194,18 +199,18 @@ export async function prepare(gpu, tensors, status, options = {}) {
         }
       }
     }
-    function combined(mode, shape, buffers, channels) {
+    function combined(mode, shape, buffers, channels, kvOnly = false) {
       if (mode === 'swiglu' && experiment.gate) {
         body.push(gateKernel(gpu, projectionLayout ?? gguf, width, channels, shape,
           collectives?.gate ? { ...experiment.gate, shuffle: true } : experiment.gate,
-          [norm, ...buffers], partials, step))
+          [norm, ...buffers], partials, params))
         return
       }
       const policy = paths?.[mode === 'qkv' ? 'qkv' : 'ffn']
       const code = (projectionLayout ?? gguf).combined(width, mode, shape, experiment.half, kv,
         paths ? { ...precision, policy, products: policy ? 'all' : undefined } : precision,
-        false, collectives?.qkv && mode === 'qkv' ? { shuffle: true } : undefined)
-      const run = gpu.kernel('batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
+        false, kvOnly ? { kvOnly } : collectives?.qkv && mode === 'qkv' ? { shuffle: true } : undefined)
+      const run = gpu.kernel(kvOnly ? 'batch.kv' : 'batch.' + mode, code, [norm, ...buffers], channels / shape.channels)
       body.push((pass, length) => run(pass, Math.ceil(length / shape.rows)))
     }
     for (let i = 0; i < layers; i++) {
@@ -213,21 +218,39 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const prefix = 'blk.' + i + '.'
       const [keys, values] = cache[i]
       if (!fuse || i === 0) normalize(body, prefix + 'attn_norm')
+      const finalLayer = finalStep && i === layers - 1
       if (qkv) {
         const projection = suffix => single(prefix + 'attn_' + suffix)
         combined('qkv', experiment.shapes.attn_q, [
           projection('q.weight'), q, projection('k.weight'), projection('v.weight'), k, v,
           projection('q.bias'), projection('k.bias'), projection('v.bias'),
-        ], width + 2 * kv)
+        ], (finalLayer ? 0 : width) + 2 * kv, Boolean(finalLayer))
       } else {
         project(body, prefix + 'attn_q', norm, q, 'bias')
         project(body, prefix + 'attn_k', norm, k, 'bias')
         project(body, prefix + 'attn_v', norm, v, 'bias')
       }
-      const bindings = [step, q, k, v, keys, values]
-      if (coefficients) bindings.push(coefficients)
-      body.push(gpu.kernel(coefficients ? 'rope.lookup' : 'rope', rotation, bindings, heads))
-      body.push(bindAttention(gpu, [step, q, keys, values, attn], heads, kernel ?? { code: attention }, kernel?.alternate))
+      if (finalLayer) {
+        // Skip the query channel range above, but publish every live K/V
+        // at its absolute position before any query can observe the cache.
+        const kvCode = wgsl.attentionKernels(config, false, storage.cache, 'kv')
+        body.push(gpu.kernel('rope.kv', kvCode.rotate, [step, k, v, keys, values], config.kvHeads))
+        body = last
+        params = finalStep
+        body.push(gpu.kernel('last.row', wgsl.lastRow, [step, x, norm], width / 256))
+        const shape = { ...experiment.shapes.attn_q, rows: 1 }
+        const code = (projectionLayout ?? gguf).panel(width, 'bias', shape, true, true, false,
+          { lanes: shape.channels / 4 })
+        body.push(gpu.kernel('batch.q', code,
+          [norm, single(prefix + 'attn_q.weight'), q, single(prefix + 'attn_q.bias')], width / shape.channels))
+        const qCode = wgsl.attentionKernels(config, false, false, 'q')
+        body.push(gpu.kernel('rope.q', qCode.rotate, [params, q], heads))
+      } else {
+        const bindings = [step, q, k, v, keys, values]
+        if (coefficients) bindings.push(coefficients)
+        body.push(gpu.kernel(coefficients ? 'rope.lookup' : 'rope', rotation, bindings, heads))
+      }
+      body.push(bindAttention(gpu, [params, q, keys, values, attn], heads, kernel ?? { code: attention }, kernel?.alternate))
       project(body, prefix + 'attn_output', attn, x, 'add')
       normalize(body, prefix + 'ffn_norm')
       if (!batch && fused) body.push(fused[i])
@@ -253,7 +276,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       project(runs, 'output', norm, logits, 'write', layout)
       return runs
     }
-    return { x, body, head, buildOutput }
+    return { x, body: allRows, last, finalStep, head, buildOutput }
   }
   // A failed precision graph first retries the original fused graph
   // (including its attention plan), then the existing fallback ladder.
@@ -273,15 +296,21 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (kernel) {
       const start = performance.now()
       const capacities = large ? [base.capacity, plan.capacity] : [plan.capacity]
-      for (const capacity of capacities) {
-        const down = downResources(schedule, downShape, hidden, width, capacity, device.limits)
-        const gate = gateResources(gateSchedule, plan.shapes.ffn_gate, width, hidden, capacity, device.limits)
+      // Keep the experiment inside the transaction. Retry the selected
+      // graph at the same capacity before reducing the slab size.
+      const attempts = capacities.map(capacity => ({ capacity }))
+      if (prune || schedule.panel || gateSchedule.panel)
+        attempts.unshift({ capacity: capacities[0], candidate: true })
+      for (const { capacity, candidate } of attempts) {
+        const down = downResources(candidate ? schedule : controlDown, downShape, hidden, width, capacity, device.limits)
+        const gate = gateResources(candidate ? gateSchedule : controlGate, plan.shapes.ffn_gate, width, hidden, capacity, device.limits)
         if (!down || !gate || selectBatch(table.format, device.limits, config, { ...plan, capacity }).capacity !== capacity) {
           gpu.epilogueFallback = 'Insufficient slab limits'
           continue
         }
         try {
           const choice = { ...plan, capacity, shapes: { ...plan.shapes, ffn_down: downShape }, down, gate, epilogue }
+          if (candidate && prune && plan.qkv && epilogue.lanes) choice.prune = true
           const pair = await gpu.setupOptional('epilogue', allocate => {
             cache = makeCache(allocate, epilogue.cache)
             return {
@@ -368,11 +397,12 @@ export async function prepare(gpu, tensors, status, options = {}) {
     const { capacity, tile, shapes, half, reuse, qkv, ffn, precision, epilogue } = choice
     const coefficients = lookup && allocate('RoPE coefficients', context * headSize * 4)
     const initialize = lookup && gpu.kernel('rope.init', wgsl.ropeTable(config), [coefficients], context)
-    const { x, body } = graph(capacity, allocate, { tile, experiment: shapes && choice, kernel, coefficients, storage: epilogue })
+    const { x, body, last, finalStep } = graph(capacity, allocate, { tile, experiment: shapes && choice, kernel, coefficients, storage: epilogue })
     const ids = allocate('prompt', capacity * 4, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     const gather = table.parts.map(({ buffer, first, count }) => gpu.kernel('gather.q4_0',
       (table.layout ?? gguf).gather(width, first, count), [ids, buffer, x], width / 64))
-    return { x, body, ids, gather, capacity, tile, initialize, details: {
+    return { x, body, last, finalStep, ids, gather, capacity, tile, initialize, details: {
+      ...(finalStep && { prune: true }),
       ...(epilogue && { epilogue }),
       ...(choice.collectives && { subgroups: choice.collectives }),
       ...(choice.gate && { gate: choice.gate }),
@@ -480,6 +510,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
       for (let i = 0; i < length; i++) upload[i] = ids[start + i]
       device.queue.writeBuffer(batch.ids, 0, upload, 0, length)
       device.queue.writeBuffer(step, 0, new Uint32Array([length, start]))
+      const final = start + length === ids.length
+      if (final && batch.finalStep)
+        device.queue.writeBuffer(batch.finalStep, 0, new Uint32Array([1, ids.length - 1]))
       const encoder = device.createCommandEncoder()
       const pass = encoder.beginComputePass(gpu.prefillPass?.())
       if (batch.initialize) batch.initialize(pass)
@@ -487,10 +520,10 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const policy = batch.details.subgroups?.adaptive
       const enabled = policy && useSubgroup(policy, start, length)
       for (const run of batch.body) run(pass, length, enabled)
+      if (final && batch.finalStep) for (const run of batch.last) run(pass, 1)
       pass.end()
-      const final = start + length === ids.length
       if (final) {
-        encoder.copyBufferToBuffer(batch.x, (length - 1) * x.size, x, 0, x.size)
+        encoder.copyBufferToBuffer(batch.x, batch.finalStep ? 0 : (length - 1) * x.size, x, 0, x.size)
         const predict = encoder.beginComputePass()
         predictOutput(predict, output)
         predict.end()

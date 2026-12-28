@@ -1,0 +1,42 @@
+start repeat Mon Dec 28 02:01:10 UTC 2026
+exit 0 repeat Mon Dec 28 02:04:52 UTC 2026
+start smoke Mon Dec 28 02:04:52 UTC 2026
+exit 0 smoke Mon Dec 28 02:04:56 UTC 2026
+start epilogue-ops Mon Dec 28 02:04:56 UTC 2026
+exit 0 epilogue-ops Mon Dec 28 02:04:59 UTC 2026
+start entry Mon Dec 28 02:04:59 UTC 2026
+exit 0 entry Mon Dec 28 02:05:09 UTC 2026
+start panels Mon Dec 28 02:05:09 UTC 2026
+exit 0 panels Mon Dec 28 02:07:59 UTC 2026
+start gpu Mon Dec 28 02:07:59 UTC 2026
+exit 0 gpu Mon Dec 28 02:08:16 UTC 2026
+start real Mon Dec 28 02:08:16 UTC 2026
+exit 0 real Mon Dec 28 02:08:25 UTC 2026
+start prefill Mon Dec 28 02:08:25 UTC 2026
+exit 0 prefill Mon Dec 28 02:09:20 UTC 2026
+start scaling Mon Dec 28 02:09:20 UTC 2026
+exit 0 scaling Mon Dec 28 02:10:01 UTC 2026
+start mixed Mon Dec 28 02:10:01 UTC 2026
+exit 0 mixed Mon Dec 28 02:16:26 UTC 2026
+start combined Mon Dec 28 02:16:26 UTC 2026
+exit 0 combined Mon Dec 28 02:26:05 UTC 2026
+start attention Mon Dec 28 02:26:05 UTC 2026
+exit 0 attention Mon Dec 28 02:31:07 UTC 2026
+start precision Mon Dec 28 02:31:07 UTC 2026
+exit 0 precision Mon Dec 28 02:35:20 UTC 2026
+start reuse Mon Dec 28 02:35:20 UTC 2026
+exit 0 reuse Mon Dec 28 02:37:31 UTC 2026
+start down Mon Dec 28 02:37:31 UTC 2026
+exit 0 down Mon Dec 28 02:40:45 UTC 2026
+start gate Mon Dec 28 02:40:45 UTC 2026
+exit 0 gate Mon Dec 28 02:44:23 UTC 2026
+start subgroups Mon Dec 28 02:44:23 UTC 2026
+exit 0 subgroups Mon Dec 28 02:46:23 UTC 2026
+start epilogue Mon Dec 28 02:46:23 UTC 2026
+exit 0 epilogue Mon Dec 28 02:55:36 UTC 2026
+start slabs Mon Dec 28 02:55:36 UTC 2026
+exit 0 slabs Mon Dec 28 03:06:55 UTC 2026
+start head3 Mon Dec 28 03:06:55 UTC 2026
+exit 0 head3 Mon Dec 28 03:23:18 UTC 2026
+start head15 Mon Dec 28 03:23:18 UTC 2026
+exit 0 head15 Mon Dec 28 03:29:45 UTC 2026

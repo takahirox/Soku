@@ -5,6 +5,11 @@ in both the CLI and web demo. A 225-ID prompt runs 128 + 97 rows, a
 480-ID prompt runs 128 + 128 + 128 + 96, and a 42-ID prompt uses just
 42 rows. Smaller Q4 models retain 64. FP16 remains serial.
 
+On the [optimized 3B path](panels.md), the final layer caches every
+prompt row but computes only the last query and its remaining projections.
+Earlier layers still process all live rows. The shared FFN weight panel
+experiments remain opt-in. See [production checks](panels.md#decision-and-verification).
+
 The [production decision](slabs.md#production-default-for-63) accepts
 7,307,520 extra requested GPU bytes per model and about 42–61 ms
 additional cancellation drain in the [three qualifying sessions](slabs.md#independent-validation)

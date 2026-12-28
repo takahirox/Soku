@@ -226,7 +226,15 @@ test('default and optional epilogues share cache across graphs and stop at the l
       assert.equal(groups, 1)
       assert.equal(bindings[0], by('down.reduce')[0].bindings[0])
       assert.equal(bindings[2].label, 'blk.' + (i + 1) + '.attn_norm.weight')
-      assert.equal(bindings[3], by('batch.qkv')[i + 1].bindings[0])
+      const final = fault === 'default' && i === 34
+      const projection = final ? by('batch.kv')[0] : by('batch.qkv')[i + 1]
+      assert.equal(bindings[3], projection.bindings[0])
+      if (final) {
+        assert.equal(by('batch.qkv').length, 35)
+        assert.equal(by('batch.q')[0].bindings[0], bindings[3])
+        assert.equal(by('rope.kv')[0].bindings[3], attention.at(-1).bindings[2])
+        assert.equal(by('rope.q')[0].bindings[0], attention.at(-1).bindings[0])
+      }
     }
     for (const { code } of by('matmul.q4_0').filter(c => c.bindings[1].label.endsWith('attn_output.weight'))) {
       assert.match(code, /x: array<vec4h>/)

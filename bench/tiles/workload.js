@@ -168,10 +168,10 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+export async function run(api, read, { panels, slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
   if (slabs && screen) {
     const current = await open(api, read, variant, arms.A, 'slabs')
-    try { return await screenSlabs(current, fixtures.near.promptIds) }
+    try { return await screenSlabs(current, fixtures.near.promptIds, panels) }
     finally { current.model.gpu.close() }
   }
   if (epilogue && screen) {
@@ -271,6 +271,12 @@ export async function run(api, read, { slabs, epilogue, head, variant, fixtures,
     }
     const masked = subgroups && arm === 'F'
     const plan = masked ? expected : arms[arm] ?? expected
+    const pruned = Boolean(plan?.prune)
+    const skipped = pruned ? prefillSubmissions - 1 : 0
+    if (panels) check(Boolean(batchPlan.prune) === pruned &&
+      (dispatches['batch.kv'] ?? 0) === (pruned ? prefillSubmissions : 0) &&
+      (dispatches['rope.kv'] ?? 0) === (pruned ? prefillSubmissions : 0) &&
+      ['last.row', 'batch.q', 'rope.q'].every(k => (dispatches[k] ?? 0) === Number(pruned)), 'Unexpected pruning')
     if (subgroups) {
       check(JSON.stringify(batchPlan.subgroups) === JSON.stringify(plan.subgroups) &&
         (masked ? model.gpu.subgroupFallback === 'Unsupported subgroups' : !model.gpu.subgroupFallback),
@@ -298,30 +304,32 @@ export async function run(api, read, { slabs, epilogue, head, variant, fixtures,
       if (precision || rope) check(JSON.stringify(batchPlan.precision) === JSON.stringify(plan.precision) &&
         !dispatches.convert && model.gpu.device.features.has('shader-f16'), 'Unexpected precision path')
       if (attention || precision || rope) check(batchPlan.attention === (plan.subgroups?.attention && !plan.subgroups.adaptive ? 'subgroup' : plan.attention) &&
-        dispatches.attention === model.info.config.layers * (prefillSubmissions + budget - 1), 'Unexpected attention path')
+        dispatches.attention === model.info.config.layers * (prefillSubmissions + budget - 1) - skipped, 'Unexpected attention path')
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')
     }
-    const blocks = prefillSubmissions * model.info.config.layers
+    const blocks = prefillSubmissions * model.info.config.layers - skipped
     let gateSlabs, fullGates = blocks
     if (gate && variant === '3b') {
       const { layers, width, hidden } = model.info.config
       gateSlabs = Array.from({ length: prefillSubmissions }, (_, i) =>
         gateWork(Math.min(batchPlan.chunk, promptIds.length - i * batchPlan.chunk), width, hidden, batchPlan.gate))
       if (plan.subgroups?.gate) for (const slab of gateSlabs) slab.workgroupBytes = slab.tiles.map(() => 4096)
-      const tiles = gateSlabs.flatMap(s => s.tiles)
+      const fullLayers = layers - Number(pruned)
+      if (pruned) gateSlabs.push(gateWork(1, width, hidden, batchPlan.gate))
+      const tiles = gateSlabs.slice(0, prefillSubmissions).flatMap(s => s.tiles)
       const guarded = plan.gate ? tiles.filter(t => t.guarded).length : 0
-      if (plan.gate) fullGates = (tiles.length - guarded) * layers
+      if (plan.gate) fullGates = (tiles.length - guarded) * fullLayers
       check(Boolean(plan.gate) === Boolean(batchPlan.gate) &&
         Object.entries(plan.gate ?? {}).every(([k, v]) => batchPlan.gate[k] === v) &&
-        (dispatches['gate.tail'] ?? 0) === guarded * layers &&
+        (dispatches['gate.tail'] ?? 0) === guarded * fullLayers + Number(pruned) &&
         (dispatches['gate.reduce'] ?? 0) === (plan.gate?.parts > 1 ? blocks : 0), 'Wrong gate path')
     }
     const fused = plan?.epilogue?.lanes ? prefillSubmissions * (model.info.config.layers - 1) : 0
     if (epilogue) {
       check(JSON.stringify(batchPlan.epilogue) === JSON.stringify(plan.epilogue) &&
         !model.gpu.epilogueFallback && (dispatches['down.norm'] ?? 0) === fused &&
-        dispatches.rms === 2 * (blocks + (budget - 1) * model.info.config.layers) + budget - fused,
+        dispatches.rms === 2 * (blocks + (budget - 1) * model.info.config.layers) + budget - fused + skipped,
         'Unexpected epilogue path')
     }
     if (down || gate) {
@@ -332,7 +340,7 @@ export async function run(api, read, { slabs, epilogue, head, variant, fixtures,
     }
     if (combined || attention || rope) {
       check(batchPlan.qkv === plan.qkv && batchPlan.ffn === plan.ffn &&
-        (dispatches['batch.qkv'] ?? 0) === (plan.qkv ? blocks : 0) &&
+        (dispatches['batch.qkv'] ?? 0) === (plan.qkv ? blocks - Number(pruned) : 0) &&
         (dispatches['batch.' + plan.ffn] ?? 0) === (plan.ffn ? fullGates : 0) &&
         (dispatches.swiglu ?? 0) === (plan.ffn === 'swiglu' ? 0 : blocks) &&
         (dispatches['ffn.swiglu'] ?? 0) === (budget - 1) * model.info.config.layers, 'Unexpected fusion path')

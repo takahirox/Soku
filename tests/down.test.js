@@ -49,3 +49,16 @@ test('down screen dispatches whole partial tiles, then reduces only live rows', 
     }
   }
 })
+
+test('K-major split down accounts for pitch independently of split scratch', () => {
+  const shape = geometry(16, 32, 64)
+  const options = { fma: true, parts: 8, panel: 'padded' }
+  const fit = bytes => plan(options, { maxComputeWorkgroupStorageSize: bytes }, shape)
+  assert.equal(fit(6655), undefined)
+  assert.equal(fit(6656).scratchBytes, 4194304)
+  assert.equal(plan({ ...options, fma: false }), undefined)
+  const code = split.panel(11008, 'write', shape, true, true, false, fit(6656))
+  assert.match(code, /weights: array<vec4h, 576>/)
+  assert.match(code, /let wx = vec4f\(weights\[base/)
+  assert.equal(code.match(/workgroupBarrier/g).length, 2)
+})

@@ -44,7 +44,7 @@ test('only optimized 3B defaults to 128 and production measures it against froze
   const { defaultPrefillPlan } = await import('../src/model.js')
   const { down: { shape, ...down }, shapes, ...base } = defaultPrefillPlan('3b')
   assert.equal(shapes.ffn_down.channels, 16) // narrow fallback
-  assert.deepEqual({ ...base, down, shapes: { ...shapes, ffn_down: shape } }, slabPlan(128))
+  assert.deepEqual({ ...base, down, shapes: { ...shapes, ffn_down: shape } }, { ...slabPlan(128), prune: true })
   assert.equal(defaultPrefillPlan('fp16'), undefined)
   for (const mode of ['production', 'edges']) {
     assert.deepEqual(slabArms('3', mode), { A: slabPlan(64), P: null })

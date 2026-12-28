@@ -2,21 +2,23 @@ import { orders } from './ordering.js'
 
 // The 3B pair uses 8 lanes along the row axis. A smaller tile would
 // change the channel mapping or leave lanes idle even for a full tile.
-export function gateResources({ order, parts = 1, fma = false, tail = 'fixed' }, shape, n, m, capacity, limits) {
+export function gateResources({ panel, order, parts = 1, fma = false, tail = 'fixed' }, shape, n, m, capacity, limits) {
   const { rows, channels, depth } = shape
   if (order !== undefined && !orders.includes(order)) return
+  if (panel !== undefined && (!fma || !['major', 'padded'].includes(panel))) return
+  const padding = panel === 'padded' ? 4 : 0
   const panels = n / depth
   const scratchBytes = parts > 1 ? 8 * capacity * parts * m : 0
   if (rows !== 32 || channels !== 32 || depth !== 32 || ![64, 128, 256].includes(capacity) ||
       ![1, 2, 4].includes(parts) || !Number.isInteger(panels) || panels < parts || m % channels ||
       typeof fma !== 'boolean' || !['fixed', 'mask', 'prefix', 'adaptive'].includes(tail) ||
       !(limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
-        limits.maxComputeWorkgroupStorageSize >= (rows + 2 * channels) * depth * 2 &&
+        limits.maxComputeWorkgroupStorageSize >= (rows + 2 * (channels + padding)) * depth * 2 &&
         limits.maxComputeWorkgroupsPerDimension >= Math.max(m / channels, capacity) &&
         limits.maxStorageBufferBindingSize >= scratchBytes && limits.maxBufferSize >= scratchBytes &&
         limits.maxBindingsPerBindGroup >= 5 && limits.maxStorageBuffersPerShaderStage >= 4 &&
         limits.maxUniformBuffersPerShaderStage >= 1 && limits.maxUniformBufferBindingSize >= 8)) return
-  return { ...(order && { order }), capacity, parts, fma, tail, panels, scratchBytes }
+  return { ...(panel && { panel }), ...(order && { order }), capacity, parts, fma, tail, panels, scratchBytes }
 }
 
 // One offset per shader. The step uniform is constant for the entire

@@ -7,13 +7,56 @@
 #include <string>
 #include <vector>
 
+// Qwen2.5-3B in bb4caa754. Observe the cache inputs after bias and
+// reshape for V and after RoPE for K. Both are [128, 2, tokens] on CPU.
+struct FinalKV {
+    std::vector<float> keys, values;
+
+    static bool observe(ggml_tensor *t, bool ask, void *data) {
+        const bool key = t->op == GGML_OP_ROPE && std::string(t->name) == "Kcur-35";
+        const bool value = t->op == GGML_OP_RESHAPE && std::string(t->name) == "Vcur-35";
+        if (ask) return key || value;
+        auto &kv = *static_cast<FinalKV *>(data);
+        auto &out = key ? kv.keys : kv.values;
+        if (t->type != GGML_TYPE_F32 || t->ne[0] != 128 || t->ne[1] != 2 || t->ne[2] != 512 ||
+            t->ne[3] != 1 || t->nb[0] != 4 || t->nb[1] != 512 || t->nb[2] != 1024 || !out.empty()) return false;
+        auto *start = static_cast<const float *>(t->data);
+        out.assign(start, start + 512 * 256);
+        return true;
+    }
+};
+
+static bool save_kv(llama_model *model, const char *path) {
+    std::vector<llama_token> ids(512);
+    for (auto &id : ids) if (!(std::cin >> id)) return false;
+    FinalKV kv;
+    auto options = llama_context_default_params();
+    options.n_ctx = options.n_batch = options.n_ubatch = ids.size();
+    options.type_k = options.type_v = GGML_TYPE_F32;
+    options.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    options.offload_kqv = options.op_offload = false;
+    options.cb_eval = FinalKV::observe;
+    options.cb_eval_user_data = &kv;
+    auto *ctx = llama_init_from_model(model, options);
+    if (!ctx) return false;
+    const int result = llama_decode(ctx, llama_batch_get_one(ids.data(), ids.size()));
+    llama_free(ctx);
+    if (result || kv.keys.empty() || kv.values.empty()) return false;
+    std::ofstream output(path, std::ios::binary);
+    for (const auto *part : {&kv.keys, &kv.values})
+        output.write(reinterpret_cast<const char *>(part->data()), part->size() * sizeof(float));
+    output.close();
+    return output.good();
+}
+
 int main(int argc, char **argv) {
+    const bool kv = argc == 4 && std::string(argv[2]) == "--fp32-kv";
     const bool tokenize_only = argc == 4 && std::string(argv[3]) == "--tokenize-only";
     const bool fp32 = (argc == 5 || argc == 6) && std::string(argv[3]) == "--fp32-logits";
     const int steps = fp32 && argc == 6 ? std::stoi(argv[5]) : 16;
     if (steps < 1 || steps > 16) return 1;
     const bool save = fp32 || (argc == 5 && std::string(argv[3]) == "--logits");
-    if (argc != 3 && !tokenize_only && !save) return 1;
+    if (argc != 3 && !tokenize_only && !save && !kv) return 1;
     std::ofstream output;
     if (save) output.open(argv[4], std::ios::binary);
     llama_backend_init();
@@ -22,6 +65,12 @@ int main(int argc, char **argv) {
     params.n_gpu_layers = 0;
     auto *model = llama_model_load_from_file(argv[1], params);
     if (!model) return 2;
+    if (kv) {
+        const bool ok = save_kv(model, argv[3]);
+        llama_model_free(model);
+        llama_backend_free();
+        return ok ? 0 : 9;
+    }
     const auto *vocab = llama_model_get_vocab(model);
     llama_chat_message messages[] = {
         {"system", "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."},

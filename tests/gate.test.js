@@ -56,3 +56,15 @@ test('gate dispatch covers every live row once per partition then reduces once',
     }
   }
 })
+
+test('FMA-ready gate pads both panels without adding a barrier', () => {
+  const options = { fma: true, panel: 'padded' }
+  assert.equal(resources(options), undefined)
+  assert.equal(resources({ panel: 'major' }), undefined)
+  assert.equal(resources({ fma: true, panel: 'unknown' }), undefined)
+  const plan = resources(options, { maxComputeWorkgroupStorageSize: 6656 })
+  const code = split.combined(2048, 'swiglu', shape, true, 0, { norm: true, gate: true }, true, plan)
+  assert.equal(code.match(/array<vec4h, 288>/g).length, 2)
+  assert.equal(code.match(/workgroupBarrier/g).length, 2)
+  assert.match(code, /let uwx = vec4f\(upWeights\[base/)
+})
