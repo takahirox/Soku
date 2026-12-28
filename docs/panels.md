@@ -135,6 +135,26 @@ There were no greedy disagreements. The maximum FP32 difference against
 expanded llama.cpp was 0.000332. Retain the [documented direct GGUF
 exceptions](scaling.md#correctness-criteria).
 
+### Independent final-layer cache check
+
+Rebuild [the CPU oracle](scaling.md#run-the-checks) from d732250 and run
+`npm run test:panels`. The [recorded run](evidence/panels/cache-scaling-3.json.gz)
+uses the same inference sources as aa878ca. With the expanded FP32
+weights, llama.cpp bb4caa754 evaluates the 512 boundary IDs in one causal
+batch. Its final-layer keys after RoPE and values after bias supply the
+reference for every prefix. Before decode, compare all 256 components
+of each live key and value, including preceding slabs. Apply the
+[mixed bounds](mixed.md#acceptance-fixed-before-screening) separately
+to each row (RMS ≤ 0.1, maximum absolute error ≤ 0.5).
+
+Chrome WebGPU and native Dawn both passed 110 comparisons each across
+five arms, 19 lengths and three additional 511-ID runs with chunks of
+33, 64 and 65. Worst row RMS and absolute errors were 0.00418 and
+0.01139 for keys, 0.00610 and 0.01986 for values on both backends.
+All 22 full-cache digests matched across arms on each backend. The 19
+original cases also matched the [production archive](evidence/panels/production-scaling-3.json.gz)
+in every arm.
+
 ## Decision and verification
 
 **Adopt C alone for optimized 3B last-logit prefill**. Keep the existing
