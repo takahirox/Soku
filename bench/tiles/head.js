@@ -30,7 +30,8 @@ export function slabPaths(plan, length) {
     const start = chunk * i, rows = Math.min(chunk, length - start)
     const enabled = plan.subgroups?.adaptive ? useSubgroup(plan.subgroups.adaptive, start, rows) :
       plan.attention === 'subgroup'
-    return { start, rows, kernel: enabled ? 'subgroup' : plan.attention,
+    const attention = rows < plan.attentionMinRows ? plan.shortAttention : plan.attention
+    return { start, rows, kernel: enabled ? 'subgroup' : attention,
       groupsY: enabled ? rows : Math.ceil(rows / plan.attentionRows) }
   })
 }

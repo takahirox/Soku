@@ -330,7 +330,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
             cache = makeCache(allocate, epilogue.cache)
             return {
               serial: graph(1, allocate, { storage: epilogue }),
-              batch: buildBatch(allocate, choice, selected === kernel ? kernel : { ...selected, single: kernel }),
+              batch: buildBatch(allocate, choice, selected === kernel ? kernel : { ...selected, short: kernel, minRows: 64 }),
             }
           })
           serial = pair.serial
@@ -425,6 +425,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       ...(lookup && { ropeTable: true }),
       ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
       ...(precision && { precision }),
+      ...(kernel?.short && { attentionMinRows: kernel.minRows, shortAttention: kernel.short.name }),
       ...(kernel?.alternate && { subgroupLanes: kernel.alternate.lanes }),
       ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes, attentionRows: kernel.rows, headTile: kernel.span }),
     } }

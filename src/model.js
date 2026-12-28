@@ -104,6 +104,11 @@ export function defaultPrefillPlan(variant) {
     ...tuned(models[variant].width), qkv: true, ffn: 'swiglu',
     ...(variant === '3b' && {
       capacity: 128, prune: true, attention: 'combined', precision: { norm: true, gate: true },
+      tiles: {
+        gate: { rows: 64, channels: 32, depth: 32, lanes: 128 },
+        down: { rows: 64, channels: 32, depth: 64, lanes: 128 },
+        attention: 'pair32',
+      },
       gate: { fma: true, tail: 'adaptive' },
       epilogue: { lanes: 128, output: true },
       down: { shape: geometry(16, 32, 64), parts: 8, fma: true },

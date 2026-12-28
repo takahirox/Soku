@@ -22,11 +22,14 @@ export const downTiles = {
   parallel: tile(64, 32, 64, 256),
 }
 
-// Control and repeat are independently loaded production graphs.
-export function wideArms(size) {
+// Freeze the two pre-adoption controls. Production verifies the actual
+// unforced D against these independent loads.
+export function wideArms(size, mode) {
   if (size !== '3') return { A: null, P: null }
   const arm = tiles => ({ ...slabPlan(128), prune: true, tiles })
   const ffn = { gate: gateTiles64.balanced, down: downTiles.tall }
   const attention = 'pair32'
-  return { A: null, P: null, B: arm(ffn), C: arm({ attention }), D: arm({ ...ffn, attention }) }
+  const base = { ...slabPlan(128), prune: true }
+  if (mode === 'production') return { A: base, P: base, D: null }
+  return { A: base, P: base, B: arm(ffn), C: arm({ attention }), D: arm({ ...ffn, attention }) }
 }

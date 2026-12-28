@@ -26,7 +26,7 @@ const { values: { wide, panels, slabs, epilogue, policy, head, lanes, threshold,
   subgroups: { type: 'boolean' }, gate: { type: 'boolean' }, down: { type: 'boolean' }, reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
-if (wide) assert.ok(panels && ['screen', 'final', 'edges'].includes(mode))
+if (wide) assert.ok(panels && ['screen', 'final', 'edges', 'production'].includes(mode))
 if (panels) assert.ok(slabs && ['screen', 'final', 'edges', 'production'].includes(mode))
 const gate = slabs || gateStudy || subgroups || head || epilogue
 if (head && !['screen', 'production'].includes(mode)) {
@@ -113,7 +113,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
     const baseline = selectedPlan(size)
-    const arms = wide ? (mode === 'screen' ? { A: slabPlan(128) } : wideArms(size)) :
+    const arms = wide ? (mode === 'screen' ? { A: slabPlan(128) } : wideArms(size, mode)) :
       panels && mode !== 'screen' ? panelArms(size, mode) : slabs ? slabArms(size, mode, +chunk, policy) : epilogue ? epilogueArms(size, mode, +lanes, policy) : head ? headArms(size, mode, +lanes, +threshold, +minRows) : subgroups ? subgroupArms(size, mode) : gate ? gateArms(size, mode) : down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
@@ -136,6 +136,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
         expected.epilogue = { lanes: 128, output: true }
         expected.capacity = 128
         expected.prune = true
+        if (wide) expected.tiles = wideArms(size).D.tiles
       }
       if (!slabs && !epilogue && gate) for (const key in arms)
         arms[key] ??= { ...subgroupBase(size), q6Lanes: 16 }

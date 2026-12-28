@@ -263,7 +263,7 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = wide ? !prefillPlan.tiles : panels ? prefillPlan.arm === 'C' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
+        const production = wide ? prefillPlan.arm === 'D' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const buffers = []
@@ -307,6 +307,8 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
             if (arm === 'A') baselineBytes = gpu.bytes
             if (wide) {
               check(effective.prune && gpu.bytes === baselineBytes, 'Unexpected memory or final layer')
+              if (prefillPlan.tiles?.attention) check(effective.attentionMinRows === 64 &&
+                effective.shortAttention === 'combined', 'Missing short attention')
               for (const op of ['gate', 'down']) {
                 const tile = prefillPlan.tiles?.[op]
                 check(Boolean(tile) === Boolean(effective[op].tile) &&
@@ -740,8 +742,7 @@ const selected = args.length ? args : sizes
 for (const size of selected) {
   if (wide) {
     assert.equal(size, '3')
-    plans = Object.entries(wideArms(size)).map(([arm, plan]) =>
-      ({ arm, ...plan ?? { ...slabPlan(128), prune: true } }))
+    plans = Object.entries(wideArms(size)).map(([arm, plan]) => ({ arm, ...plan }))
   } else if (panels) {
     assert.equal(size, '3')
     const { B, C, D } = panelArms(size)

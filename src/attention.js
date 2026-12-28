@@ -315,9 +315,9 @@ export function bindAttention(gpu, bindings, heads, kernel, alternate) {
     return plan.rows > 1 ? (pass, length) => run(pass, Math.ceil(length / plan.rows)) : run
   }
   const tiled = bind(kernel)
-  if (kernel.single) {
-    const single = bind(kernel.single)
-    return (pass, length) => (length === 1 ? single : tiled)(pass, length)
+  if (kernel.short) {
+    const short = bind(kernel.short)
+    return (pass, length) => (length < kernel.minRows ? short : tiled)(pass, length)
   }
   if (!alternate) return tiled
   const subgroup = bind(alternate)

@@ -16,8 +16,9 @@ const limits = { maxComputeWorkgroupStorageSize: 16384, maxComputeInvocationsPer
 
 test('wide arms isolate each switch and leave production and small controls unforced', () => {
   const { A, P, B, C, D } = wideArms('3')
-  assert.equal(A, null)
-  assert.equal(P, null)
+  assert.equal(A.tiles, undefined)
+  assert.deepEqual(A, P)
+  assert.equal(wideArms('3', 'production').D, null)
   assert.deepEqual(D.tiles, { ...B.tiles, ...C.tiles })
   assert.deepEqual(Object.keys(C.tiles), ['attention'])
   assert.equal(B.tiles.attention, undefined)
@@ -25,8 +26,8 @@ test('wide arms isolate each switch and leave production and small controls unfo
     assert.equal(plan.capacity, 128)
     assert.equal(plan.prune, true)
   }
-  assert.equal(defaultPrefillPlan('3b').tiles, undefined)
-  for (const size of ['0.5', '1.5']) assert.deepEqual(wideArms(size), { A, P })
+  assert.deepEqual(defaultPrefillPlan('3b').tiles, D.tiles)
+  for (const size of ['0.5', '1.5']) assert.deepEqual(wideArms(size), { A: null, P: null })
 })
 
 test('large FFN tiles respect exact limits, FP32 FMA, split coverage and tail dispatches', () => {
@@ -76,9 +77,9 @@ test('KV plans check storage, invocation and grid limits and preserve the one-ro
       assert.equal(fit({ [k]: plan.lanes - 1 }), undefined)
     const calls = []
     const gpu = { kernel: (label, code, bindings, x) => (_, y) => calls.push([code === plan.code, x, y]) }
-    const run = bindAttention(gpu, [], 16, { ...plan, single: attentionPlan('combined', models['3b'], limits) })
-    for (const length of [1, 5, 128]) run(null, length)
-    assert.deepEqual(calls, [[false, 16, 1], [true, 16, 2], [true, 16, 32]])
+    const run = bindAttention(gpu, [], 16, { ...plan, minRows: 64, short: attentionPlan('combined', models['3b'], limits) })
+    for (const length of [1, 5, 63, 64, 128]) run(null, length)
+    assert.deepEqual(calls, [[false, 16, 1], [false, 16, 2], [false, 16, 16], [true, 16, 16], [true, 16, 32]])
   }
   assert.equal(attentionWork('original', 0, 128, 16).barriers, 8704)
   assert.equal(attentionWork('direct64', 0, 128, 16).barriers, 1024)
