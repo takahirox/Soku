@@ -2,7 +2,7 @@ import { connect } from '../src/gpu.js'
 import { models } from '../src/gguf.js'
 import { reduction } from '../src/down.js'
 import { attentionKernels } from '../src/kernels.js'
-import { attentionPlan } from '../src/attention.js'
+import { attentionPlan, kvTiles } from '../src/attention.js'
 
 const config = models['3b']
 const { width, heads, headSize, kv } = config
@@ -66,8 +66,8 @@ export async function verify(api) {
       }
     }
     for (const cache of [false, true]) for (const output of [false, true]) {
-      for (const start of [0, 17, 507]) {
-        const rows = 5
+      for (const name of output && !cache ? ['combined', ...Object.keys(kvTiles)] : ['combined'])
+      for (const [start, rows] of [[0, 5], [17, 5], [507, 5], [31, 2], [63, 7], [511, 1]]) {
         const KV = cache ? Float16Array : Float32Array, Out = output ? Float16Array : Float32Array
         const step = gpu.buffer('step', 8, new Uint8Array(new Uint32Array([rows, start]).buffer), GPUBufferUsage.UNIFORM)
         const q = Float32Array.from({ length: 8 * width }, (_, i) => i < rows * width ? Math.sin(i) : NaN)
@@ -83,7 +83,7 @@ export async function verify(api) {
         const code = attentionKernels(config, false, cache)
         const rotate = gpu.kernel('rope', code.rotate, [step, query, buffer(k), buffer(v), keys, values], heads)
         const bindings = [step, query, keys, values]
-        const tiled = attentionPlan('combined', config, device.limits, { output, cache })
+        const tiled = attentionPlan(name, config, device.limits, { output, cache })
         const attend = gpu.kernel('attention', tiled.code, [...bindings, out], heads)
         const decode = gpu.kernel('attention', code.attention, [...bindings, serial], heads)
         const [K, V, Q, T, S] = await run(pass => {
@@ -134,9 +134,9 @@ export async function verify(api) {
               Math.abs(S[base+c] - y) / (1 + Math.abs(y)))
           }
         }
-        check(max <= 0.001 && T.subarray(rows * width).every(v => v === -13), 'Causal attention ' + max)
+        check(max <= 0.001 && T.subarray(rows * width).every(v => v === -13), 'Causal attention ' + name + ' ' + max)
         if (!start && output) check(T[0] === 65504 && T[1] === -65504, 'Saturation')
-        records.push({ cache, output, start, max })
+        records.push({ name, cache, output, start, rows, max })
       }
     }
     return { info: gpu.info, records }

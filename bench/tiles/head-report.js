@@ -14,7 +14,7 @@ for (const file of process.argv.slice(2)) {
   console.log(file, system.revision, runtime)
   if (samples) {
     for (const sample of samples) for (const [name, result] of Object.entries(sample.results)) {
-      assert.equal(result.times.length, options.panels ? 12 : 8)
+      assert.equal(result.times.length, options.wide ? sample.rotations.length : options.panels ? 12 : 8)
       assert.equal(result.median, stats(result.times).median)
       const diff = result.times.map((t, i) => t - (sample.results.A ?? sample.results.original).times[i])
       console.log(sample.label, sample.length ?? sample.rows, name, range(result), range(stats(diff)), result.wins)

@@ -135,6 +135,88 @@ ${combine ? `var<workgroup> weights: array<f32, ${lanes}>;` : ''}
 }`
 }
 
+// The 3B head alone needs 16 KiB for 32 FP32 keys. Stream K and V
+// from the cache instead. Each stripe computes one or two query rows,
+// reusing each register vector for both dot products and both PV updates.
+export const kvTiles = {
+  stage16: { keys: 16, stage: true },
+  direct32: { keys: 32 }, direct64: { keys: 64 },
+  stage32: { keys: 32, stage: true }, stage64: { keys: 64, stage: true },
+  pair32: { keys: 32, stage: true, pair: true },
+  pair64: { keys: 64, stage: true, pair: true },
+  shared32: { keys: 32, stage: true, pair: true, share: true },
+  shared64: { keys: 64, stage: true, pair: true, share: true },
+}
+
+function streamed({ heads, kvHeads, kv }, { keys, stage, pair, share }, storage) {
+  const rows = pair ? 2 : 1
+  const each = fn => Array.from({ length: rows }, (_, i) => fn(i)).join('\n    ')
+  const query = i => stage ? `queries[(stripe + ${i}u) * 32u + j]` : `q[head${i}+j]`
+  const value = i => `result${i} / total${i}`
+  return `${bindings('vec4f', storage)}
+${stage ? 'var<workgroup> queries: array<vec4f, 128>;' : ''}
+var<workgroup> scores: array<f32, ${4 * keys}>;
+${share ? 'var<workgroup> state: array<vec2f, 4>;' : ''}
+@compute @workgroup_size(${128 / rows}) fn main(@builtin(workgroup_id) group: vec3u,
+    @builtin(local_invocation_index) lane: u32) {
+  let stripe = lane / 32u * ${rows}u;
+  let col = lane % 32u;
+  let row = group.y * 4u + stripe;
+  let end = step.y + min(step.x, group.y * 4u + 4u);
+  let kv = group.x / ${heads / kvHeads}u * 32u;
+  ${each(i => `let head${i} = ((row + ${i}u) * ${heads}u + group.x) * 32u;
+    let limit${i} = select(0u, step.y + row + ${i+1}u, row + ${i}u < step.x);
+    let offset${i} = (stripe + ${i}u) * ${keys}u;
+    var peak${i} = -3.402823466e38f;
+    var total${i} = 0.0;
+    var result${i} = vec4f(0);
+    ${stage ? `if (limit${i} > 0u) { queries[(stripe + ${i}u) * 32u + col] = q[head${i}+col]; }` : ''}`)}
+  ${stage ? 'workgroupBarrier();' : ''}
+  for (var base = 0u; base < end; base += ${keys}u) {
+    ${each(i => `let count${i} = min(${keys}u, max(limit${i}, base) - base);`)}
+    let count = ${pair ? 'max(count0, count1)' : 'count0'};
+    for (var t = col; t < count; t += 32u) {
+      ${each(i => `var dot${i} = 0.0;`)}
+      for (var j = 0u; j < 32u; j++) {
+        let key = keys[(base+t)*${kv / 4}u + kv + j];
+        ${each(i => `dot${i} += dot(${query(i)}, key);`)}
+      }
+      ${each(i => `scores[offset${i}+t] = dot${i} * ${1 / Math.sqrt(128)};`)}
+    }
+    workgroupBarrier();
+    ${each(i => `${share ? 'if (col == 0u) {' : ''}
+      let old${i} = peak${i};
+      for (var t = 0u; t < count${i}; t++) {
+        peak${i} = max(peak${i}, scores[offset${i}+t]);
+      }
+      let scale${i} = exp(old${i} - peak${i});
+      total${i} *= scale${i};
+      ${share ? `for (var t = 0u; t < count${i}; t++) {
+        let p = exp(scores[offset${i}+t] - peak${i});
+        scores[offset${i}+t] = p;
+        total${i} += p;
+      }
+      state[stripe + ${i}u] = vec2f(scale${i}, total${i});
+    }` : `result${i} *= scale${i};`}`)}
+    ${share ? `workgroupBarrier();
+    ${each(i => `result${i} *= state[stripe + ${i}u].x;
+    total${i} = state[stripe + ${i}u].y;`)}` : ''}
+    for (var t = 0u; t < count; t++) {
+      let v = values[(base+t)*${kv / 4}u + kv + col];
+      ${each(i => `if (t < count${i}) {
+        ${share ? `let p = scores[offset${i}+t];` : `let p = exp(scores[offset${i}+t] - peak${i});
+        total${i} += p;`}
+        result${i} += p * v;
+      }`)}
+    }
+    if (base + ${keys}u < end) { workgroupBarrier(); }
+  }
+  ${each(i => `if (limit${i} > 0u) {
+    outVec[head${i}+col] = ${storage?.output ? `vec4h(clamp(${value(i)}, vec4f(-65504), vec4f(65504)))` : value(i)};
+  }`)}
+}`
+}
+
 // Experimental alternatives keep the 16-key softmax traversal identical.
 export const headTiles = {
   h2: [2, 2], h4: [4, 2], h8: [8, 2], h2r4: [2, 4], h4q: [4, 2, true],
@@ -143,6 +225,18 @@ export const headTiles = {
 export function attentionPlan(name, config, limits, storage) {
   // Only tiled batch kernels can participate in the optional transaction.
   if (storage && name === 'shared') return
+  if (Object.hasOwn(kvTiles, name)) {
+    const tile = kvTiles[name]
+    const { keys, stage = false, pair, share } = tile
+    const lanes = keys === 16 || pair ? 64 : 128
+    const bytes = (stage ? 2048 : 0) + (keys === 16 ? 8704 : keys * 16 + (share ? 32 : 0))
+    if (storage?.cache || config.headSize !== 128 || !Number.isInteger(config.heads / config.kvHeads) ||
+        !(limits.maxComputeWorkgroupStorageSize >= bytes && limits.maxComputeWorkgroupSizeX >= lanes &&
+          limits.maxComputeInvocationsPerWorkgroup >= lanes &&
+          limits.maxComputeWorkgroupsPerDimension >= Math.max(config.heads, context / 4))) return
+    return { name, bytes, rows: 4, span: 1, lanes, stage,
+      code: keys === 16 ? blocked(config, true, 4, 1, true, storage) : streamed(config, tile, storage) }
+  }
   const cross = Object.hasOwn(headTiles, name)
   if (!cross && !['shared', 'blocked', 'combined'].includes(name)) throw Error('Unknown attention plan')
   const { headSize, heads, kvHeads } = config
@@ -221,6 +315,10 @@ export function bindAttention(gpu, bindings, heads, kernel, alternate) {
     return plan.rows > 1 ? (pass, length) => run(pass, Math.ceil(length / plan.rows)) : run
   }
   const tiled = bind(kernel)
+  if (kernel.single) {
+    const single = bind(kernel.single)
+    return (pass, length) => (length === 1 ? single : tiled)(pass, length)
+  }
   if (!alternate) return tiled
   const subgroup = bind(alternate)
   return (pass, length, enabled) => (enabled ? subgroup : tiled)(pass, length)

@@ -1,3 +1,4 @@
+import { screenWide } from './wide-screen.js'
 import { captureFFN, liveChunk, screenSlabs, traceGrids } from './slabs.js'
 import { screenEpilogue } from './epilogue.js'
 import { screenHead, slabPaths } from './head.js'
@@ -168,10 +169,12 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { panels, slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+export async function run(api, read, { wide, panels, slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
   if (slabs && screen) {
     const current = await open(api, read, variant, arms.A, 'slabs')
-    try { return await screenSlabs(current, fixtures.near.promptIds, panels) }
+    try {
+      if (wide) return await screenWide(current, fixtures.near.promptIds)
+      return await screenSlabs(current, fixtures.near.promptIds, panels) }
     finally { current.model.gpu.close() }
   }
   if (epilogue && screen) {
@@ -273,6 +276,11 @@ export async function run(api, read, { panels, slabs, epilogue, head, variant, f
     const plan = masked ? expected : arms[arm] ?? expected
     const pruned = Boolean(plan?.prune)
     const skipped = pruned ? prefillSubmissions - 1 : 0
+    if (wide) for (const op of ['gate', 'down']) {
+      const tile = plan.tiles?.[op]
+      check(Boolean(tile) === Boolean(batchPlan[op]?.tile) &&
+        Object.entries(tile ?? {}).every(([k, v]) => batchPlan[op].tile[k] === v), 'Unexpected ' + op + ' tile')
+    }
     if (panels) check(Boolean(batchPlan.prune) === pruned &&
       (dispatches['batch.kv'] ?? 0) === (pruned ? prefillSubmissions : 0) &&
       (dispatches['rope.kv'] ?? 0) === (pruned ? prefillSubmissions : 0) &&
@@ -303,7 +311,7 @@ export async function run(api, read, { panels, slabs, epilogue, head, variant, f
     if (mixed) {
       if (precision || rope) check(JSON.stringify(batchPlan.precision) === JSON.stringify(plan.precision) &&
         !dispatches.convert && model.gpu.device.features.has('shader-f16'), 'Unexpected precision path')
-      if (attention || precision || rope) check(batchPlan.attention === (plan.subgroups?.attention && !plan.subgroups.adaptive ? 'subgroup' : plan.attention) &&
+      if (attention || precision || rope) check(batchPlan.attention === (plan.subgroups?.attention && !plan.subgroups.adaptive ? 'subgroup' : plan.tiles?.attention ?? plan.attention) &&
         dispatches.attention === model.info.config.layers * (prefillSubmissions + budget - 1) - skipped, 'Unexpected attention path')
       check(JSON.stringify(batchPlan.shapes) === JSON.stringify(plan?.shapes) &&
         batchPlan.half === plan?.half && batchPlan.reuse === plan?.reuse, 'Unexpected mixed path')

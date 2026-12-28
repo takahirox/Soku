@@ -1,3 +1,4 @@
+import { wideArms } from '../bench/tiles/wide.js'
 import { panelArms, slabPlan } from '../bench/tiles/slabs.js'
 import { epilogueArms } from '../bench/tiles/epilogue.js'
 import { headArms, thresholds } from '../bench/tiles/head.js'
@@ -21,7 +22,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ panels, slabs, epilogue, previous, head, variant, fixture, steps, plans, boundaryIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
+async function exercise({ wide, panels, slabs, epilogue, previous, head, variant, fixture, steps, plans, boundaryIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
   const paired = slabs || epilogue || head || reuse || down || gate || subgroups
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
@@ -248,7 +249,10 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
           const values = await gpu.read(stage)
           check(values.every(Number.isFinite), 'Nonfinite KV')
           const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', values)).toHex()
-          const key = [length, chunk].join('/')
+          // Regrouping the softmax changes rounding. Require identical cache
+          // bytes within each attention schedule and compare both to llama.cpp.
+          const family = wide && plans.find(p => p.arm === currentArm).tiles?.attention
+          const key = [family, length, chunk].join('/')
           if (!digests.has(key)) digests.set(key, hash)
           check(hash === digests.get(key), 'Cache mismatch at ' + key)
           return { cache: hash, versusLlamaKV: compareCache(buffers, values, length) }
@@ -259,7 +263,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = panels ? prefillPlan.arm === 'C' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
+        const production = wide ? !prefillPlan.tiles : panels ? prefillPlan.arm === 'C' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const buffers = []
@@ -301,7 +305,14 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
           }
           if (slabs) {
             if (arm === 'A') baselineBytes = gpu.bytes
-            if (panels) check(effective.prune === prefillPlan.prune &&
+            if (wide) {
+              check(effective.prune && gpu.bytes === baselineBytes, 'Unexpected memory or final layer')
+              for (const op of ['gate', 'down']) {
+                const tile = prefillPlan.tiles?.[op]
+                check(Boolean(tile) === Boolean(effective[op].tile) &&
+                  Object.entries(tile ?? {}).every(([k, v]) => effective[op].tile[k] === v), 'Wrong ' + op + ' tile')
+              }
+            } else if (panels) check(effective.prune === prefillPlan.prune &&
               effective.down.panel === prefillPlan.down.panel && effective.gate.panel === prefillPlan.gate.panel &&
               gpu.bytes === baselineBytes + (effective.prune ? 8 : 0), 'Panel/pruning mismatch')
             else if (arm === 'P') check(gpu.bytes === baselineBytes + 7307520, 'Unexpected 128-row allocation')
@@ -352,7 +363,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
           const half = Boolean(prefillPlan.half)
           if (precision || rope || paired) check(JSON.stringify(effective.precision) === JSON.stringify(prefillPlan.precision) &&
             !gpu.dispatches.convert, 'Wrong precision')
-          if (attention || combined || precision || rope) check(effective.attention === (prefillPlan.subgroups?.attention && !prefillPlan.subgroups.adaptive ? 'subgroup' : prefillPlan.attention), 'Wrong attention')
+          if (attention || combined || precision || rope) check(effective.attention === (prefillPlan.subgroups?.attention && !prefillPlan.subgroups.adaptive ? 'subgroup' : prefillPlan.tiles?.attention ?? prefillPlan.attention), 'Wrong attention')
           if (extras) check(JSON.stringify(effective.shapes) === JSON.stringify(prefillPlan.shapes) &&
             effective.half === prefillPlan.half && effective.reuse === prefillPlan.reuse, 'Wrong geometry')
           if (combined || attention || precision || rope) check(effective.qkv === prefillPlan.qkv && effective.ffn === prefillPlan.ffn,
@@ -696,7 +707,8 @@ const alternate = args[0] === '--alternate'
 const reuse = alternate || args[0] === '--reuse'
 const down = args[0] === '--down'
 const gate = args[0] === '--gate'
-const panels = args[0] === '--panels'
+const wide = args[0] === '--wide'
+const panels = wide || args[0] === '--panels'
 const slabs = panels || args[0] === '--slabs'
 const epilogue = args[0] === '--epilogue'
 const head = args[0] === '--head' && { thresholds }
@@ -723,7 +735,11 @@ if (args[0] === '--tiles') {
 }
 const selected = args.length ? args : sizes
 for (const size of selected) {
-  if (panels) {
+  if (wide) {
+    assert.equal(size, '3')
+    plans = Object.entries(wideArms(size)).map(([arm, plan]) =>
+      ({ arm, ...plan ?? { ...slabPlan(128), prune: true } }))
+  } else if (panels) {
     assert.equal(size, '3')
     const { B, C, D } = panelArms(size)
     const A = slabPlan(128)
@@ -849,7 +865,7 @@ for (const size of selected) {
   // The old default keeps the narrower fallback tile on split-K failure.
   const previous = size === '3' && { ...selectedPlan(size), gate: { fma: true, tail: 'adaptive' },
     down: { ...subgroupBase(size).down, shape: subgroupBase(size).shapes.ffn_down } }
-  const input = { panels, slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, boundaryIds }
+  const input = { wide, panels, slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, boundaryIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -858,7 +874,7 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((panels ? 'artifacts/panels-scaling-' : slabs ? 'artifacts/slabs-scaling-' : epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((wide ? 'artifacts/wide-scaling-' : panels ? 'artifacts/panels-scaling-' : slabs ? 'artifacts/slabs-scaling-' : epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
       if (combined || attention || precision) {
         const control = backend.trials.find(t => t.arm === (attention || trial.effective.half ? 'A' : 'A32'))

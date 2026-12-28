@@ -1,3 +1,5 @@
+import { ffnTile } from '../src/tiles.js'
+import { gateTiles64 } from '../bench/tiles/wide.js'
 import { orders } from '../src/ordering.js'
 import { gateKernel, gateResources } from '../src/gate.js'
 import { geometry } from '../src/panels.js'
@@ -68,9 +70,15 @@ export async function verify(api, shuffle = false) {
           })
           for (const fma of [false, true]) for (const tail of ['fixed', 'mask', 'prefix', 'adaptive'])
           for (const order of !shuffle && fma && tail === 'adaptive' ? orders : [undefined])
-          for (const panel of !shuffle && parts === 1 && order === 'original' ? [undefined, 'major', 'padded'] : [undefined]) {
+          for (const panel of !shuffle && parts === 1 && order === 'original' ? [undefined, 'major', 'padded'] : [undefined])
+          for (const tile of !panel && parts === 1 && order === 'original' && blocks === 64 ?
+            [undefined, ...Object.values(gateTiles64)] : [undefined]) {
             if (shuffle && (!fma || tail !== 'adaptive')) continue
             const plan = gateResources({ parts, fma, tail, order, panel }, shape, n, m, capacity, device.limits)
+            if (tile) {
+              plan.tile = ffnTile(tile, true, n, m, capacity, device.limits)
+              check(plan.tile, 'Unsupported test tile')
+            }
             if (shuffle) plan.shuffle = true
             const run = gateKernel(gpu, layout, n, m, shape, plan, [input, gate, output, up], scratch, step)
             const lengths = [1, 2, 4, 8, 9, 16, 17, 31, 32, 33, 42, 49, 63, 64]
@@ -96,7 +104,7 @@ export async function verify(api, shuffle = false) {
                 maxError = Math.max(maxError, Math.abs(result[i] - actual[i]) / (1 + Math.abs(result[i])))
               check(maxError <= 0.001, 'Incorrect gate result ' + maxError)
             }
-            records.push({ n, m, parts, layout: layout.pack ? 'split' : 'gguf', fma, tail, order, panel, lengths, maxError })
+            records.push({ n, m, parts, layout: layout.pack ? 'split' : 'gguf', fma, tail, order, panel, tile, lengths, maxError })
           }
           gate.destroy()
           up.destroy()
