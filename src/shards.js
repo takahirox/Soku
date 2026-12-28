@@ -59,12 +59,15 @@ export async function readFiles(files, status, signal, invalid) {
     return { parsed: part, variant: part.variant, sha256: part.digest, verifyMs: [part.verifyMs] }
   }
   if (!split || files.length !== split.files.length) throw new IntegrityError('Select all GGUF shards of one model')
-  const parts = []
-  for (const pin of split.files) {
+  const ordered = split.files.map(pin => {
     const matches = files.filter(file => file.size === pin.bytes)
     if (matches.length !== 1) throw new IntegrityError('Missing, truncated or duplicate shard ' + pin.name)
+    return { file: matches[0], pin }
+  })
+  const parts = []
+  for (const { file, pin } of ordered) {
     try {
-      parts.push(await inspect(matches[0], { ...pin, variant: split.variant }, status, signal))
+      parts.push(await inspect(file, { ...pin, variant: split.variant }, status, signal))
     } catch (error) {
       if (error instanceof IntegrityError) await invalid?.(pin)
       throw error
