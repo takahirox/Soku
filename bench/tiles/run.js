@@ -1,4 +1,4 @@
-import { slabArms } from './slabs.js'
+import { panelArms, slabArms } from './slabs.js'
 import { epilogueArms } from './epilogue.js'
 import { headArms, thresholds } from './head.js'
 import { subgroupArms, subgroupBase } from './subgroups.js'
@@ -25,6 +25,7 @@ const { values: { panels, slabs, epilogue, policy, head, lanes, threshold, minRo
   subgroups: { type: 'boolean' }, gate: { type: 'boolean' }, down: { type: 'boolean' }, reuse: { type: 'boolean' }, products: { type: 'boolean' }, rope: { type: 'boolean' }, precision: { type: 'boolean' }, combined: { type: 'boolean' }, attention: { type: 'boolean' }, mixed: { type: 'boolean' }, mode: { type: 'string', default: 'screen' }, model: { type: 'string' },
   tile: { type: 'string' }, chunk: { type: 'string' }, tag: { type: 'string', default: 'run' },
 } })
+if (panels) assert.ok(slabs && ['screen', 'final', 'edges'].includes(mode))
 const gate = slabs || gateStudy || subgroups || head || epilogue
 if (head && !['screen', 'production'].includes(mode)) {
   assert.ok([8, 16, 32].includes(+lanes) && [1, 16, 32].includes(+minRows))
@@ -110,7 +111,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
     const baseline = selectedPlan(size)
-    const arms = slabs ? slabArms(size, mode, +chunk, policy) : epilogue ? epilogueArms(size, mode, +lanes, policy) : head ? headArms(size, mode, +lanes, +threshold, +minRows) : subgroups ? subgroupArms(size, mode) : gate ? gateArms(size, mode) : down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
+    const arms = panels && mode !== 'screen' ? panelArms(size) : slabs ? slabArms(size, mode, +chunk, policy) : epilogue ? epilogueArms(size, mode, +lanes, policy) : head ? headArms(size, mode, +lanes, +threshold, +minRows) : subgroups ? subgroupArms(size, mode) : gate ? gateArms(size, mode) : down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)
     // Freeze earlier studies on their respective 3B graphs.

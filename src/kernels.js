@@ -128,39 +128,56 @@ ${coefficients(half)}
 }`
 }
 
-export function attentionKernels({ heads, kvHeads, headSize, kv }, lookup = false, cache = false) {
+// After all K/V reads, move the final live row to slot zero for the
+// one-row suffix. Each invocation owns both ends of its copy.
+export const lastRow = `
+enable f16;
+${step}
+@group(0) @binding(1) var<storage, read_write> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> norm: array<vec4h>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u,
+                                     @builtin(num_workgroups) groups: vec3u) {
+  let src = (step.x - 1u) * groups.x * 64u + id.x;
+  x[id.x] = x[src];
+  norm[id.x] = norm[src];
+}`
+
+export function attentionKernels({ heads, kvHeads, headSize, kv }, lookup = false, cache = false, only) {
   const type = cache ? 'f16' : 'f32'
   const enable = cache ? 'enable f16;' : ''
   const store = x => cache ? `f16(clamp(${x}, -65504.0, 65504.0))` : x
   const load = x => cache ? `f32(${x})` : x
   const half = headSize / 2
   // Rotate split halves (NeoX layout). Only the two KV heads write to cache.
+  const query = only !== 'kv'
+  const write = only !== 'q'
   const rotate = `${enable}
 ${step}
-@group(0) @binding(1) var<storage, read_write> q: array<f32>;
-@group(0) @binding(2) var<storage, read> k: array<f32>;
-@group(0) @binding(3) var<storage, read> v: array<f32>;
-@group(0) @binding(4) var<storage, read_write> keys: array<${type}>;
-@group(0) @binding(5) var<storage, read_write> values: array<${type}>;${lookup ? '\n@group(0) @binding(6) var<storage, read> coefficients: array<vec2f>;' : ''}
+${query ? '@group(0) @binding(1) var<storage, read_write> q: array<f32>;' : ''}
+${write ? `@group(0) @binding(${query ? 2 : 1}) var<storage, read> k: array<f32>;
+@group(0) @binding(${query ? 3 : 2}) var<storage, read> v: array<f32>;
+@group(0) @binding(${query ? 4 : 3}) var<storage, read_write> keys: array<${type}>;
+@group(0) @binding(${query ? 5 : 4}) var<storage, read_write> values: array<${type}>;` : ''}${lookup ? '\n@group(0) @binding(6) var<storage, read> coefficients: array<vec2f>;' : ''}
 @compute @workgroup_size(${half}) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
   let position = step.y + group.y;
 ${lookup ? `  let pair = coefficients[position * ${half}u + lane];
   let c = pair.x;
   let s = pair.y;` : coefficients(half)}
-  let i = (group.y * ${heads}u + group.x) * ${headSize}u + lane;
+  ${query ? `let i = (group.y * ${heads}u + group.x) * ${headSize}u + lane;
   let a = q[i];
   let b = q[i+${half}u];
   q[i] = c*a - s*b;
   q[i+${half}u] = s*a + c*b;
-  if (group.x < ${kvHeads}u) {
+  ` : ''}
+  ${write ? `if (group.x < ${kvHeads}u) {
     let j = position * ${kv}u + group.x * ${headSize}u + lane;
     let source = group.y * ${kv}u + group.x * ${headSize}u + lane;
     keys[j] = ${store(`c*k[source] - s*k[source+${half}u]`)};
     keys[j+${half}u] = ${store(`s*k[source] + c*k[source+${half}u]`)};
     values[j] = ${store(`v[source]`)};
     values[j+${half}u] = ${store(`v[source+${half}u]`)};
-  }
+  }` : ''}
 }`
 
   const attention = `${enable}

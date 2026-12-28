@@ -13,6 +13,15 @@ export function slabPlan(capacity = 64, gate, down) {
     down: { ...base.down, ...(down && { order: down }) } }
 }
 
+// Freeze the two independent trial switches after the resident screen.
+// Null requests the actual default, including on the smaller controls.
+export function panelArms(size) {
+  if (size !== '3') return { A: null, P: null }
+  const base = slabPlan(128)
+  const B = { ...base, down: { ...base.down, panel: 'major' } }
+  return { A: null, P: null, B, C: { ...base, prune: true }, D: { ...B, prune: true } }
+}
+
 export function slabArms(size, mode, chunk, policy) {
   if (size !== '3') return { A: subgroupBase(size), P: null }
   if (mode === 'production' || (mode === 'edges' && !policy)) return { A: slabPlan(), P: null }

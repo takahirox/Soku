@@ -191,6 +191,7 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
   if (!half && (packed || products || narrow)) throw Error('Mixed panels require shader-f16')
   const ordered = schedule?.order && schedule.order !== 'original'
   const { parts = 1, lanes = 64, fma, unroll = 1, panels, guarded, mask, offset } = schedule ?? {}
+  const kvOnly = schedule?.kvOnly
   const shuffle = schedule?.shuffle
   const pair = mode === 'joint' || mode === 'swiglu'
   const grouped = mode === 'qkv'
@@ -330,7 +331,7 @@ ${products ? halfDot(products) : ''}
 ${shuffle ? '' : `var<workgroup> inputs: array<${type}, ${rows * vectors}>;`}
 var<workgroup> weights: array<${type}, ${weightVectors}>;
 @compute @workgroup_size(${lanes}) fn main(@builtin(num_workgroups) groups: vec3u,
-                                      @builtin(workgroup_id) ${ordered ? 'physical' : 'group'}: vec3u,
+                                      @builtin(workgroup_id) ${ordered || kvOnly ? 'physical' : 'group'}: vec3u,
                                       ${shuffle ? `@builtin(local_invocation_index) local: u32,
                                       @builtin(subgroup_invocation_id) sub: u32,
                                       @builtin(subgroup_size) size: u32,
@@ -338,6 +339,7 @@ var<workgroup> weights: array<${type}, ${weightVectors}>;
                                       @builtin(num_subgroups) count: u32) {
   let full = size >= ${cols}u && size * count == ${lanes}u;
   let lane = select(local, id * size + sub, full);` : '@builtin(local_invocation_index) lane: u32) {'}${ordered ? remap(schedule.order, parts) : ''}
+  ${kvOnly ? `let group = physical + vec3u(${n / channels}u, 0u, 0u);` : ''}
   ${parts > 1 ? `let part = group.y % ${parts}u;` : ''}
   let token = ${offset ? offset + 'u + ' : ''}group.y ${parts > 1 ? `/ ${parts}u ` : ''}* ${rows}u;
   let channel = lane % ${cols}u;
