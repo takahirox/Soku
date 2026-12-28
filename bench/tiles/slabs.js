@@ -49,6 +49,7 @@ export function captureFFN(device, buffers) {
   const bind = device.createBindGroup.bind(device)
   device.createBindGroup = desc => {
     const args = desc.entries.map(e => e.resource.buffer)
+    if (desc.label === 'attention') buffers.attention = args
     if (desc.label === 'batch.swiglu') buffers.gate = args
     if (desc.label === 'gate.tail') buffers.step = args[4]
     if (desc.label === 'matmul.q4_0' && args[1].label.endsWith('ffn_down.weight')) buffers.down = args

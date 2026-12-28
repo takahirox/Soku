@@ -1,5 +1,10 @@
 # Inference design
 
+The [3B tile study](wide.md) selects 64-row FFN tiles for full multiples
+of 64, and paired 32-key attention for slabs with at least 64 live rows.
+Shorter slabs retain 16-key attention. The last-layer suffix still
+computes one query.
+
 The [subgroup experiments](subgroups.md) use the same browser and native
 device setup and batch graph. They leave the serial decoder unchanged.
 

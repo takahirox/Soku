@@ -209,14 +209,16 @@ test('default and optional epilogues share cache across graphs and stop at the l
     }
     const actual = fault === 'wide' ? 256 : fault === 'default' ? 128 : 64
     assert.equal(by('down.reduce')[0].bindings[0].size, actual * 8 * 2048 * 4)
-    assert.equal(attention.length, 72)
-    for (let i = 0; i < 36; i++) {
+    const variants = fault === 'default' ? 2 : 1
+    assert.equal(attention.length, 36 * (1 + variants))
+    for (let i = 0; i < 36; i++) for (let v = 0; v < variants; v++) {
+      const batch = attention[36 + i * variants + v]
       for (const j of [2, 3]) {
-        assert.equal(attention[i].bindings[j], attention[i + 36].bindings[j])
+        assert.equal(attention[i].bindings[j], batch.bindings[j])
         assert.equal(attention[i].bindings[j].size, production ? 524288 : 262144)
       }
-      assert.equal(attention[i + 36].bindings[4].size, actual * 4096)
-      if (!production) assert.match(attention[i + 36].code, /panel\[i\] = vec4f/)
+      assert.equal(batch.bindings[4].size, actual * 4096)
+      if (!production) assert.match(batch.code, /panel\[i\] = vec4f/)
     }
     const norms = by('down.norm')
     assert.equal(norms.length, 35)

@@ -1,3 +1,4 @@
+import { useTile } from './tiles.js'
 import { orders } from './ordering.js'
 
 // Optional FFN down schedules. Split whole panels so the inner staging
@@ -79,11 +80,15 @@ export function downKernel(gpu, layout, n, m, mode, shape, packed, plan, binding
   const [input, weight, output, ...bias] = bindings
   const code = layout.panel(n, split ? 'write' : mode, shape, true, packed, false, plan)
   const partial = gpu.kernel('matmul.q4_0', code, split ? [input, weight, scratch] : bindings, m / shape.channels)
+  const { tile } = plan
+  const wide = tile && gpu.kernel('matmul.q4_0', layout.panel(n, 'write', tile, true, packed, false,
+    { ...plan, lanes: tile.lanes, panels: tile.panels }), [input, weight, scratch], m / tile.channels)
   const finish = next ? gpu.kernel('down.norm', reduction(m, mode, plan, next.lanes),
     [scratch, output, next.weight, next.norm], 1) :
     split && gpu.kernel('down.reduce', reduction(m, mode, plan), [scratch, output, ...bias], Math.ceil(m / 256))
   return (pass, length) => {
-    partial(pass, Math.ceil(length / shape.rows) * plan.parts)
+    if (useTile(tile, length)) wide(pass, length / tile.rows * plan.parts)
+    else partial(pass, Math.ceil(length / shape.rows) * plan.parts)
     if (finish) finish(pass, length)
   }
 }

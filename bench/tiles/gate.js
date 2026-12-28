@@ -1,3 +1,4 @@
+import { useTile } from '../../src/tiles.js'
 import { gateKernel, gateResources, gateTiles } from '../../src/gate.js'
 import { split } from '../../src/q4.js'
 import { downArms } from './down.js'
@@ -20,18 +21,21 @@ export function gateArms(size, mode) {
 
 export function gateWork(rows, n, m, plan) {
   const { tail = 'fixed', parts = 1 } = plan ?? {}
-  const tiles = gateTiles(rows, tail)
+  const large = useTile(plan?.tile, rows)
+  const { channels, depth } = large ? plan.tile : { channels: 32, depth: 32 }
+  const tiles = large ? [{ rows: plan.tile.rows, groups: rows / plan.tile.rows, live: rows, offset: 0, guarded: false }] :
+    gateTiles(rows, tail)
   const dispatched = tiles.reduce((total, t) => total + t.rows * t.groups, 0)
   const computed = tail === 'fixed' || (tail === 'adaptive' && rows % 32 > 16) ? dispatched : rows
   const accessed = plan ? rows : dispatched
   const partialBytes = parts > 1 ? rows * parts * m * 8 : 0
   return {
     rows, dispatched, computed, tiles,
-    groups: [...tiles.map(t => [m / 32, t.groups * parts]), ...(parts > 1 ? [[Math.ceil(m / 256), rows]] : [])],
+    groups: [...tiles.map(t => [m / channels, t.groups * parts]), ...(parts > 1 ? [[Math.ceil(m / 256), rows]] : [])],
     k: Array.from({ length: parts + 1 }, (_, p) => 32 * Math.floor(p * n / 32 / parts)),
-    workgroupBytes: tiles.map(t => (t.rows + 64) * 32 * 2),
+    workgroupBytes: tiles.map(t => (t.rows + channels * 2) * depth * 2),
     logicalBytes: { weights: tiles.reduce((total, t) => total + t.groups, 0) * n * m / 32 * 36,
-      inputs: accessed * n * 2 * m / 32, partialWrite: partialBytes, partialRead: partialBytes, output: accessed * m * 2 },
+      inputs: accessed * n * 2 * m / channels, partialWrite: partialBytes, partialRead: partialBytes, output: accessed * m * 2 },
   }
 }
 

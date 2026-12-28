@@ -1,9 +1,10 @@
+import { ffnTile } from './tiles.js'
 import { gateKernel, gateResources } from './gate.js'
 import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
 import { subgroupWidth } from './subgroups.js'
 import { q6Output, selectedLanes } from './q6.js'
-import { attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
+import { kvTiles, attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
 import { models, vocab, context } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tiledQ4, tileRows } from './q4.js'
@@ -47,7 +48,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
-  const { down: schedule, gate: gateSchedule, subgroups, epilogue, prune, ...base } = options.prefillPlan ?? {}
+  const { down: schedule, gate: gateSchedule, subgroups, epilogue, prune, tiles, ...base } = options.prefillPlan ?? {}
   // Build the ordinary recovery ladder at 64. The larger fused graph is
   // transactional and can retry this same graph without re-uploading weights.
   const large = epilogue && [128, 256].includes(base.capacity)
@@ -301,12 +302,26 @@ export async function prepare(gpu, tensors, status, options = {}) {
       const attempts = capacities.map(capacity => ({ capacity }))
       if (prune || schedule.panel || gateSchedule.panel)
         attempts.unshift({ capacity: capacities[0], candidate: true })
-      for (const { capacity, candidate } of attempts) {
+      if (tiles) attempts.unshift({ capacity: capacities[0], candidate: true, wide: true })
+      for (const { capacity, candidate, wide } of attempts) {
         const down = downResources(candidate ? schedule : controlDown, downShape, hidden, width, capacity, device.limits)
         const gate = gateResources(candidate ? gateSchedule : controlGate, plan.shapes.ffn_gate, width, hidden, capacity, device.limits)
         if (!down || !gate || selectBatch(table.format, device.limits, config, { ...plan, capacity }).capacity !== capacity) {
           gpu.epilogueFallback = 'Insufficient slab limits'
           continue
+        }
+        let selected = kernel
+        if (wide) {
+          if (tiles.gate) gate.tile = ffnTile(tiles.gate, true, width, hidden, capacity, device.limits)
+          if (tiles.down) down.tile = ffnTile(tiles.down, false, hidden, width, capacity, device.limits)
+          if (tiles.attention) selected = Object.hasOwn(kvTiles, tiles.attention) &&
+            attentionPlan(tiles.attention, config, device.limits, epilogue)
+          if (!selected || !prune || epilogue.cache || !epilogue.output ||
+              (tiles.gate && (!gate.tile || gate.parts !== 1 || !gate.fma || gate.panel || gate.order)) ||
+              (tiles.down && (!down.tile || !down.fma || down.panel || down.order))) {
+            gpu.epilogueFallback = 'Unsupported operator tiles'
+            continue
+          }
         }
         try {
           const choice = { ...plan, capacity, shapes: { ...plan.shapes, ffn_down: downShape }, down, gate, epilogue }
@@ -315,7 +330,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
             cache = makeCache(allocate, epilogue.cache)
             return {
               serial: graph(1, allocate, { storage: epilogue }),
-              batch: buildBatch(allocate, choice, kernel),
+              batch: buildBatch(allocate, choice, selected === kernel ? kernel : { ...selected, short: kernel, minRows: 64 }),
             }
           })
           serial = pair.serial
@@ -410,6 +425,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
       ...(lookup && { ropeTable: true }),
       ...(shapes && { shapes, half, reuse, ...(qkv && { qkv }), ...(ffn && { ffn }) }),
       ...(precision && { precision }),
+      ...(kernel?.short && { attentionMinRows: kernel.minRows, shortAttention: kernel.short.name }),
       ...(kernel?.alternate && { subgroupLanes: kernel.alternate.lanes }),
       ...(kernel && { attention: kernel.name, attentionBytes: kernel.bytes, attentionRows: kernel.rows, headTile: kernel.span }),
     } }

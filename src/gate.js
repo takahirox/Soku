@@ -1,3 +1,4 @@
+import { useTile } from './tiles.js'
 import { orders } from './ordering.js'
 
 // The 3B pair uses 8 lanes along the row axis. A smaller tile would
@@ -71,6 +72,9 @@ export function gateKernel(gpu, layout, n, m, shape, plan, bindings, scratch, st
       guarded ? [...buffers, step] : buffers, m / shape.channels)
   }
   const full = build(32, false)
+  const { tile } = plan
+  const wide = tile && gpu.kernel('batch.swiglu', layout.combined(n, 'swiglu', tile, true, 0,
+    { norm: true, gate: true }, true, { lanes: tile.lanes, fma: true }), buffers, m / tile.channels)
   const tails = new Map()
   for (let start = 0; start < plan.capacity; start += 32) for (const length of [start + 1, start + 9, start + 17]) {
     const { rows, offset } = gateTiles(length, tail).at(-1)
@@ -78,6 +82,7 @@ export function gateKernel(gpu, layout, n, m, shape, plan, bindings, scratch, st
   }
   const finish = parts > 1 && gpu.kernel('gate.reduce', reduction(m, parts), [scratch, output], Math.ceil(m / 256))
   return (pass, length) => {
+    if (useTile(tile, length)) return wide(pass, length / tile.rows)
     for (const { guarded, offset, rows, groups } of gateTiles(length, tail))
       (guarded ? tails.get(offset + rows) : full)(pass, groups * parts)
     if (finish) finish(pass, length)
