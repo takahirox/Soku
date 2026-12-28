@@ -1,5 +1,10 @@
 # Q4 prompt prefill on WebGPU
 
+The [3B tile study](wide.md) selects 64-row FFN tiles for full multiples
+of 64, and paired 32-key attention for slabs with at least 64 live rows.
+Shorter slabs retain 16-key attention. The last-layer suffix still
+computes one query.
+
 Optimized mixed 3B Q4_0 prefill defaults to **128 IDs per submission**
 in both the CLI and web demo. A 225-ID prompt runs 128 + 97 rows, a
 480-ID prompt runs 128 + 128 + 128 + 96, and a 42-ID prompt uses just
