@@ -168,10 +168,10 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+export async function run(api, read, { panels, slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
   if (slabs && screen) {
     const current = await open(api, read, variant, arms.A, 'slabs')
-    try { return await screenSlabs(current, fixtures.near.promptIds) }
+    try { return await screenSlabs(current, fixtures.near.promptIds, panels) }
     finally { current.model.gpu.close() }
   }
   if (epilogue && screen) {

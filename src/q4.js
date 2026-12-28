@@ -258,7 +258,49 @@ function blocked(n, mode, unpack, rows, channels = 32, depth = 32, interleave = 
       if (full) { v${i} = vec4f(subgroupShuffle(owned${i}, sub - channel + k % ${cols}u)); }
       ${guard(mask && live, math)}`
   }
-  const step = `
+  // One loader owns the same packed word in four adjacent channels.
+  // Transpose both nibbles before publishing whole vectors. No two lanes
+  // write components of the same workgroup vector.
+  const panel = schedule?.panel
+  const pitch = cols + Number(panel === 'padded')
+  const weightVectors = panel ? pitch * depth : channels * vectors
+  function publish(name, fn) {
+    const fetch = inputs.map((v, i) =>
+      `let ${v} = ${fn}(index + ${i * n / 32}u, word % 4u);`).join('\n        ')
+    const stores = ['lo', 'hi'].flatMap((side, h) => swizzles.map((c, i) =>
+      `${name}[dst + ${(16 * h + i) * pitch}u] = vec4h(${inputs.map(v => v + '.' + side + '.' + c).join(', ')});`))
+    return `{
+        ${fetch}
+        ${stores.join('\n        ')}
+      }`
+  }
+  const stage = panel ? `
+    for (var j = lane; j < ${cols * words}u; j += ${lanes}u) {
+      let row = j % ${cols}u;
+      let word = j / ${cols}u;
+      let index = (group.x * ${channels}u + row * 4u) * ${n / 32}u + b + word / 4u;
+      let dst = (word / 4u * 32u + word % 4u * 4u) * ${pitch}u + row;
+      ${publish('weights', 'terms')}
+      ${pair ? publish('upWeights', 'upTerms') : ''}
+    }` : `for (var j = lane; j < ${channels * words}u; j += ${lanes}u) {
+      let row = j ${interleave ? '%' : '/'} ${interleave ? channels : words}u;
+      let word = j ${interleave ? '/' : '%'} ${interleave ? channels : words}u;
+      let index = (group.x * ${channels}u + row) * ${n / 32}u + b + word / 4u;
+      let t = terms(index, word % 4u);
+      let dst = row * ${vectors}u + word / 4u * 8u + word % 4u;
+      weights[dst] = t.lo;
+      weights[dst + 4u] = t.hi;
+      ${pair ? `let u = upTerms(index, word % 4u);
+      upWeights[dst] = u.lo;
+      upWeights[dst + 4u] = u.hi;` : ''}
+    }`
+  const direct = (name, prefix) => swizzles.map((c, i) =>
+    `let ${prefix}w${c} = vec4f(${name}[base + ${i * pitch}u]);`).join('\n      ')
+  const step = panel ? `
+      let base = k * ${4 * pitch}u + channel;
+      ${direct('weights', '')}
+      ${pair ? direct('upWeights', 'u') : ''}
+      ${each(activation)}` : `
       let base = channel * ${4 * vectors}u + k;
       ${inputs.map((v, i) => `let ${v} = ${widen(`weights[base + ${i * vectors}u]`)};`).join('\n      ')}
       ${pair ? inputs.map((v, i) => `let u${v} = ${widen(`upWeights[base + ${i * vectors}u]`)};`).join('\n      ') : ''}
@@ -283,10 +325,10 @@ ${grouped ? `
 @group(0) @binding(8) var<uniform> kb: array<vec4f, ${kv / 4}>;
 @group(0) @binding(9) var<uniform> vb: array<vec4f, ${kv / 4}>;` : ''}
 ${mode === 'joint' ? '@group(0) @binding(4) var<storage, read_write> second: array<vec4f>;' : ''}
-${pair ? `var<workgroup> upWeights: array<${type}, ${channels * vectors}>;` : ''}
+${pair ? `var<workgroup> upWeights: array<${type}, ${weightVectors}>;` : ''}
 ${products ? halfDot(products) : ''}
 ${shuffle ? '' : `var<workgroup> inputs: array<${type}, ${rows * vectors}>;`}
-var<workgroup> weights: array<${type}, ${channels * vectors}>;
+var<workgroup> weights: array<${type}, ${weightVectors}>;
 @compute @workgroup_size(${lanes}) fn main(@builtin(num_workgroups) groups: vec3u,
                                       @builtin(workgroup_id) ${ordered ? 'physical' : 'group'}: vec3u,
                                       ${shuffle ? `@builtin(local_invocation_index) local: u32,
@@ -305,18 +347,7 @@ var<workgroup> weights: array<${type}, ${channels * vectors}>;
     ${shuffle ? each(i => `var owned${i} = vec4h(0);`) : `for (var j = lane; j < ${rows * vectors}u; j += ${lanes}u) {
       ${guard(guarded && `token + j / ${vectors}u < step.x`, `inputs[j] = ${load(src)};`)}
     }`}
-    for (var j = lane; j < ${channels * words}u; j += ${lanes}u) {
-      let row = j ${interleave ? '%' : '/'} ${interleave ? channels : words}u;
-      let word = j ${interleave ? '/' : '%'} ${interleave ? channels : words}u;
-      let index = (group.x * ${channels}u + row) * ${n / 32}u + b + word / 4u;
-      let t = terms(index, word % 4u);
-      let dst = row * ${vectors}u + word / 4u * 8u + word % 4u;
-      weights[dst] = t.lo;
-      weights[dst + 4u] = t.hi;
-      ${pair ? `let u = upTerms(index, word % 4u);
-      upWeights[dst] = u.lo;
-      upWeights[dst + 4u] = u.hi;` : ''}
-    }
+    ${stage}
     workgroupBarrier();
     for (${unroll === 1 ? `var k = 0u; k < ${vectors}u; k++` : `var startK = 0u; startK < ${vectors}u; startK += ${unroll}u`}) {
       ${steps}

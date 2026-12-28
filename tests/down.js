@@ -55,6 +55,8 @@ async function exercise(gpu, records, n, m, packed) {
   ].map(entry => JSON.stringify(entry)) : new Set(Object.values(screens).flat().map(v => JSON.stringify(v)))
   if (!gpu.info.subgroups) for (const order of orders)
     cases.add(JSON.stringify({ shape: geometry(16, 32, 64), parts: 8, fma: true, order }))
+  if (!gpu.info.subgroups) for (const panel of ['major', 'padded'])
+    cases.add(JSON.stringify({ shape: geometry(16, 32, 64), parts: 8, fma: true, panel }))
   for (const layout of [gguf, split]) {
     const bytes = new Uint8Array(data.buffer)
     const weight = buffer(layout.pack ? layout.pack(bytes) : bytes)

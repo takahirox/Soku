@@ -67,9 +67,10 @@ export async function verify(api, shuffle = false) {
             return buffer(layout.pack ? layout.pack(bytes) : bytes)
           })
           for (const fma of [false, true]) for (const tail of ['fixed', 'mask', 'prefix', 'adaptive'])
-          for (const order of !shuffle && fma && tail === 'adaptive' ? orders : [undefined]) {
+          for (const order of !shuffle && fma && tail === 'adaptive' ? orders : [undefined])
+          for (const panel of !shuffle && parts === 1 && order === 'original' ? [undefined, 'major', 'padded'] : [undefined]) {
             if (shuffle && (!fma || tail !== 'adaptive')) continue
-            const plan = gateResources({ parts, fma, tail, order }, shape, n, m, capacity, device.limits)
+            const plan = gateResources({ parts, fma, tail, order, panel }, shape, n, m, capacity, device.limits)
             if (shuffle) plan.shuffle = true
             const run = gateKernel(gpu, layout, n, m, shape, plan, [input, gate, output, up], scratch, step)
             const lengths = [1, 2, 4, 8, 9, 16, 17, 31, 32, 33, 42, 49, 63, 64]
@@ -95,7 +96,7 @@ export async function verify(api, shuffle = false) {
                 maxError = Math.max(maxError, Math.abs(result[i] - actual[i]) / (1 + Math.abs(result[i])))
               check(maxError <= 0.001, 'Incorrect gate result ' + maxError)
             }
-            records.push({ n, m, parts, layout: layout.pack ? 'split' : 'gguf', fma, tail, order, lengths, maxError })
+            records.push({ n, m, parts, layout: layout.pack ? 'split' : 'gguf', fma, tail, order, panel, lengths, maxError })
           }
           gate.destroy()
           up.destroy()

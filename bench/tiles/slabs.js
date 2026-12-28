@@ -46,7 +46,9 @@ export function captureFFN(device, buffers) {
   }
 }
 
-export async function screenSlabs({ model, info, buffers }, ids) {
+export async function screenSlabs({ model, info, buffers }, ids, panels = false) {
+  const variants = panels ? ['original', 'major', 'padded'] : orders
+  const tuning = order => panels ? { panel: order === 'original' ? undefined : order } : { order }
   const { gpu } = model
   const { device } = gpu
   const { width, hidden } = info.config
@@ -75,20 +77,20 @@ export async function screenSlabs({ model, info, buffers }, ids) {
       const output = pair ? activation : residual
       const read = gpu.staging(output.size)
       const results = {}, runs = {}
-      const rotations = schedule(orders, 8)
+      const rotations = schedule(variants, panels ? 12 : 8)
       const work = pair ? gateWork(rows, width, hidden, plan.gate) : {
         computed: Math.ceil(rows / 16) * 16, groups: [[width / 32, Math.ceil(rows / 16) * 8], [1, rows]] }
-      for (const order of orders) {
+      for (const order of variants) {
         const start = performance.now()
         runs[order] = pair ?
-          gateKernel(gpu, split, width, hidden, plan.shapes.ffn_gate, { ...plan.gate, order },
+          gateKernel(gpu, split, width, hidden, plan.shapes.ffn_gate, { ...plan.gate, ...tuning(order) },
             [gate[0], gate[1], output, gate[3]], null, step) :
-          downKernel(gpu, split, hidden, width, 'add', plan.shapes.ffn_down, true, { ...plan.down, order },
+          downKernel(gpu, split, hidden, width, 'add', plan.shapes.ffn_down, true, { ...plan.down, ...tuning(order) },
             [down[0], down[1], output], scratch, { lanes: 128, weight, norm })
         results[order] = { setupMs: performance.now() - start, times: [] }
       }
       let reference
-      for (const [i, rotation] of [orders, ...rotations].entries()) for (const order of rotation) {
+      for (const [i, rotation] of [variants, ...rotations].entries()) for (const order of rotation) {
         const result = results[order]
         const encoder = device.createCommandEncoder()
         encoder.clearBuffer(output)
@@ -114,7 +116,7 @@ export async function screenSlabs({ model, info, buffers }, ids) {
           const values = (await gpu.read(read, pair ? Float16Array : Float32Array)).slice(0, rows * (pair ? hidden : width))
           reference ??= values
           if (!values.some(v => v !== 0) || !values.every((v, j) => Number.isFinite(v) && v === reference[j]))
-            throw Error('Remap changed output ' + label + ' ' + rows + ' ' + order)
+            throw Error('Schedule changed output ' + label + ' ' + rows + ' ' + order)
         }
       }
       for (const result of Object.values(results)) {
