@@ -103,7 +103,7 @@ export function defaultPrefillPlan(variant) {
   return {
     ...tuned(models[variant].width), qkv: true, ffn: 'swiglu',
     ...(variant === '3b' && {
-      capacity: 128, attention: 'combined', precision: { norm: true, gate: true },
+      capacity: 128, prune: true, attention: 'combined', precision: { norm: true, gate: true },
       gate: { fma: true, tail: 'adaptive' },
       epilogue: { lanes: 128, output: true },
       down: { shape: geometry(16, 32, 64), parts: 8, fma: true },

@@ -232,7 +232,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = panels ? prefillPlan.arm === 'A' : slabs ? prefillPlan.arm === 'P' : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
+        const production = panels ? prefillPlan.arm === 'C' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const buffers = []
@@ -277,7 +277,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
             if (panels) check(effective.prune === prefillPlan.prune &&
               effective.down.panel === prefillPlan.down.panel && effective.gate.panel === prefillPlan.gate.panel &&
               gpu.bytes === baselineBytes + (effective.prune ? 8 : 0), 'Panel/pruning mismatch')
-            else if (production) check(gpu.bytes === baselineBytes + 7307520, 'Unexpected 128-row allocation')
+            else if (arm === 'P') check(gpu.bytes === baselineBytes + 7307520, 'Unexpected 128-row allocation')
             check(gpu.q6Lanes === 16 && !gpu.q6Fallback && !gpu.epilogueFallback &&
               effective.epilogue?.lanes === 128 && effective.epilogue.output && !effective.epilogue.cache &&
               gpu.dispatches['down.norm'] === 35 && gpu.dispatches['down.reduce'] === 1 &&
@@ -525,7 +525,7 @@ async function exercise({ panels, slabs, epilogue, previous, head, variant, fixt
         } finally { masked.gpu.close() }
       }
       if (epilogue || slabs) for (const plan of panels ? [plans.find(p => p.arm === 'D')] : slabs ?
-        [plans.find(p => p.arm === 'D'), undefined] :
+        [plans.find(p => p.arm === 'D'), plans.find(p => p.arm === 'P')] :
         plans.filter(p => ['L256Both', 'L128B1'].includes(p.arm))) {
         // Reject the last fused binding, after serial and most of batch
         // have bound the cache (half experiment and FP32 production). Verify recovery before use.
