@@ -1,4 +1,4 @@
-import { slabPlan } from '../bench/tiles/slabs.js'
+import { panelArms, slabPlan } from '../bench/tiles/slabs.js'
 import { epilogueArms } from '../bench/tiles/epilogue.js'
 import { headArms, thresholds } from '../bench/tiles/head.js'
 import { subgroupArms, subgroupBase } from '../bench/tiles/subgroups.js'
@@ -21,7 +21,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ slabs, epilogue, previous, head, variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
+async function exercise({ panels, slabs, epilogue, previous, head, variant, fixture, steps, plans, longIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
   const paired = slabs || epilogue || head || reuse || down || gate || subgroups
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
@@ -184,6 +184,7 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
       if (slabs) for (const n of [16, 32, 42, 63, 64, 65, 127, 128, 129, 224, 255, 256, 257]) lengths.add(n)
       if (gate || head || epilogue) lengths.add(224)
       if (head) for (const t of head.thresholds) for (const offset of [-1, 0, 1]) lengths.add(t + offset)
+      if (panels) lengths.add(1)
       const cases = [...lengths].filter(n => n <= 511).map(n => edge.slice(0, n))
       const references = []
       for (const ids of cases) {
@@ -191,15 +192,51 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
         const next = await forward(steps[0][0], ids.length, true)
         references.push({ initial, next })
       }
+      // Observe the actual allocations without changing production usage
+      // flags or attaching test-only readback methods to the model.
+      const digests = new Map()
+      function observeCache(buffers) {
+        return { async requestAdapter(options) {
+          const adapter = await api.requestAdapter(options)
+          return { info: adapter.info, features: adapter.features, async requestDevice(descriptor) {
+            const device = await adapter.requestDevice(descriptor)
+            const create = device.createBuffer.bind(device)
+            device.createBuffer = desc => {
+              const buffer = create(desc)
+              if (/^blk\.\d+\.(keys|values)$/.test(desc.label)) buffers.push(buffer)
+              return buffer
+            }
+            return device
+          } }
+        } }
+      }
+      async function cacheDigest(gpu, buffers, length) {
+        check(buffers.length === 2 * info.config.layers, 'Missing caches')
+        const bytes = length * info.config.kv * 4
+        const stage = gpu.device.createBuffer({ size: bytes * buffers.length,
+          usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
+        try {
+          const encoder = gpu.device.createCommandEncoder()
+          buffers.forEach((b, i) => encoder.copyBufferToBuffer(b, 0, stage, i * bytes, bytes))
+          gpu.submit(encoder)
+          const values = await gpu.read(stage)
+          check(values.every(Number.isFinite), 'Nonfinite KV')
+          const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', values)).toHex()
+          if (!digests.has(length)) digests.set(length, hash)
+          check(hash === digests.get(length), 'Cache mismatch at ' + length)
+          return hash
+        } finally { stage.destroy() }
+      }
       const prior = [], priorLogits = []
       let baselineBytes
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = slabs ? prefillPlan.arm === 'P' : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
+        const production = panels ? prefillPlan.arm === 'A' : slabs ? prefillPlan.arm === 'P' : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
-        const candidate = await open(production ? undefined : prefillPlan)
+        const buffers = []
+        const candidate = await open(production ? undefined : prefillPlan, panels ? observeCache(buffers) : api)
         try {
           const { gpu, prefill, forward } = candidate
           currentArm = prefillPlan.arm
@@ -237,7 +274,10 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
           }
           if (slabs) {
             if (arm === 'A') baselineBytes = gpu.bytes
-            if (production) check(gpu.bytes === baselineBytes + 7307520, 'Unexpected 128-row allocation')
+            if (panels) check(effective.prune === prefillPlan.prune &&
+              effective.down.panel === prefillPlan.down.panel && effective.gate.panel === prefillPlan.gate.panel &&
+              gpu.bytes === baselineBytes + (effective.prune ? 8 : 0), 'Panel/pruning mismatch')
+            else if (production) check(gpu.bytes === baselineBytes + 7307520, 'Unexpected 128-row allocation')
             check(gpu.q6Lanes === 16 && !gpu.q6Fallback && !gpu.epilogueFallback &&
               effective.epilogue?.lanes === 128 && effective.epilogue.output && !effective.epilogue.cache &&
               gpu.dispatches['down.norm'] === 35 && gpu.dispatches['down.reduce'] === 1 &&
@@ -330,6 +370,7 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
               check(effective.chunk === rows && gpu.submissions - before === expected.length &&
                 JSON.stringify(slabSteps) === JSON.stringify(expected), 'Incorrect slab submissions')
             }
+            const cache = panels && await cacheDigest(gpu, buffers, ids.length)
             if (sampleRange && ids.length === 225) range = await sampleRange(33)
             const next = await forward(steps[0][0], ids.length, true)
             matched('prefill/' + index, initial, half, effective.attention)
@@ -345,7 +386,15 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
               if (prefillPlan.arm === 'A') prior.push({ initial, next })
               versusA = { prefill: measure(initial, prior[index].initial, true), decode: measure(next, prior[index].next, true) }
             }
-            boundaries.push({ ...(slabs && { slabSteps }), versusA, productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
+            boundaries.push({ ...(slabs && { slabSteps }), ...(panels && { cache }), versusA, productionDelta, length: ids.length, prefill: delta(initial, ref.initial), decode: delta(next, ref.next) })
+          }
+          if (panels) {
+            // No cached decode or generation budget remains after 512 IDs.
+            const ids = [...edge, 17]
+            const vector = await prefill(ids)
+            matched('full', vector, true, effective.attention)
+            boundaries.push({ length: 512, cache: await cacheDigest(gpu, buffers, 512),
+              prefill: measure(vector, await model.prefill(ids), true) })
           }
           if (slabs) for (const chunk of [33, 64, 65, 128, 129, 256].filter(n => n < effective.capacity)) {
             const initial = await prefill(edge, undefined, chunk)
@@ -475,7 +524,7 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
           recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.subgroupFallback, bytes: gpu.bytes })
         } finally { masked.gpu.close() }
       }
-      if (epilogue || slabs) for (const plan of slabs ?
+      if (epilogue || slabs) for (const plan of panels ? [plans.find(p => p.arm === 'D')] : slabs ?
         [plans.find(p => p.arm === 'D'), undefined] :
         plans.filter(p => ['L256Both', 'L128B1'].includes(p.arm))) {
         // Reject the last fused binding, after serial and most of batch
@@ -499,7 +548,7 @@ async function exercise({ slabs, epilogue, previous, head, variant, fixture, ste
               const bind = device.createBindGroup.bind(device)
               let seen = 0
               device.createBindGroup = desc => {
-                if (desc.label === 'down.norm' && ++seen === 35) {
+                if (panels ? desc.label === 'rope.q' : desc.label === 'down.norm' && ++seen === 35) {
                   device.createBuffer = create
                   throw Error('Injected late failure')
                 }
@@ -619,7 +668,8 @@ const alternate = args[0] === '--alternate'
 const reuse = alternate || args[0] === '--reuse'
 const down = args[0] === '--down'
 const gate = args[0] === '--gate'
-const slabs = args[0] === '--slabs'
+const panels = args[0] === '--panels'
+const slabs = panels || args[0] === '--slabs'
 const epilogue = args[0] === '--epilogue'
 const head = args[0] === '--head' && { thresholds }
 if (head) {
@@ -645,7 +695,13 @@ if (args[0] === '--tiles') {
 }
 const selected = args.length ? args : sizes
 for (const size of selected) {
-  if (slabs) {
+  if (panels) {
+    assert.equal(size, '3')
+    const { B, C, D } = panelArms(size)
+    const A = slabPlan(128)
+    const G = { ...A, gate: { ...A.gate, panel: 'major' } }
+    plans = Object.entries({ A, B, C, D, G }).map(([arm, plan]) => ({ arm, ...plan }))
+  } else if (slabs) {
     assert.equal(size, '3')
     const arms = { A: slabPlan(), P: slabPlan(128), D: slabPlan(256) }
     for (const capacity of [64, 128, 256])
@@ -758,7 +814,7 @@ for (const size of selected) {
   // The old default keeps the narrower fallback tile on split-K failure.
   const previous = size === '3' && { ...selectedPlan(size), gate: { fma: true, tail: 'adaptive' },
     down: { ...subgroupBase(size).down, shape: subgroupBase(size).shapes.ffn_down } }
-  const input = { slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
+  const input = { panels, slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, longIds: scalingProtocol(size).fixtures.long.promptIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -767,7 +823,7 @@ for (const size of selected) {
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((slabs ? 'artifacts/slabs-scaling-' : epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+    await writeFile((panels ? 'artifacts/panels-scaling-' : slabs ? 'artifacts/slabs-scaling-' : epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
       if (combined || attention || precision) {
         const control = backend.trials.find(t => t.arm === (attention || trial.effective.half ? 'A' : 'A32'))
@@ -779,7 +835,7 @@ for (const size of selected) {
       }
       const results = [...(trial.serialDeltas ?? []), ...trial.errors, ...trial.quality.flatMap(q => q.comparisons),
         ...trial.boundaries.flatMap(b => [b.prefill, b.decode, ...Object.values(b.versusA ?? {})])]
-      const failed = results.filter(r => r.pass === false)
+      const failed = results.filter(r => r?.pass === false)
       if (failed.length) {
         console.error('Rejected', size, trial.effective, failed.length, failed[0])
         process.exitCode = 1

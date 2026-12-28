@@ -91,6 +91,20 @@ export async function verify(api) {
           attend(pass, Math.ceil(rows / tiled.rows))
           decode(pass, rows)
         }, [[keys, KV], [values, KV], [query], [out, Out], [serial]])
+        // Check the separated last-layer dispatches against both the full
+        // graph and the independent trigonometric/cache reference below.
+        const final = buffer(q.slice((rows - 1) * width, rows * width))
+        const last = gpu.buffer('last', 8, new Uint8Array(new Uint32Array([1, start + rows - 1]).buffer), GPUBufferUsage.UNIFORM)
+        const kk = buffer(prefix), vv = buffer(prefix)
+        const write = gpu.kernel('rope.kv', attentionKernels(config, false, cache, 'kv').rotate,
+          [step, buffer(k), buffer(v), kk, vv], config.kvHeads)
+        const rotateQ = gpu.kernel('rope.q', attentionKernels(config, false, false, 'q').rotate, [last, final], heads)
+        const [kOnly, vOnly, qOnly] = await run(pass => {
+          write(pass, rows)
+          rotateQ(pass)
+        }, [[kk, KV], [vv, KV], [final]])
+        check(kOnly.every((v, i) => Object.is(v, K[i])) && vOnly.every((v, i) => Object.is(v, V[i])) &&
+          qOnly.every((v, i) => v === Q[(rows - 1) * width + i]), 'Separated rotation')
         let max = 0
         for (let i = 0; i < K.length; i++) {
           const j = i - start * kv
