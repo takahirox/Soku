@@ -1,3 +1,4 @@
+import { expandedFixture } from './expanded.js'
 import { refineArms, matchesRefinements } from '../bench/tiles/refine.js'
 import { wideArms } from '../bench/tiles/wide.js'
 import { panelArms, slabPlan } from '../bench/tiles/slabs.js'
@@ -450,6 +451,9 @@ async function exercise({ refine, wide, panels, slabs, epilogue, previous, head,
               decode: measure(next, ref.next, true) })
           }
           // Re-evaluate row 32 after changing only later rows of a slab.
+          // A 97-row custom chunk and a full slab can use different K
+          // partitions. Hold the geometry fixed for the causality check.
+          if (refine) await prefill(edge)
           const prefix = await forward(edge[32], 32, true)
           await prefill(edge.map((id, i) => i > 32 ? 17 : id))
           check(compare(prefix, await forward(edge[32], 32, true)) === 0, 'Future-token leak')
@@ -824,15 +828,21 @@ for (const size of selected) {
   const boundaryIds = [...longIds, ...longIds, ...longIds.slice(0, 61), 17]
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])
   const extras = mixed ? [] : undefined
+  const digest = variant === '3b' && process.env.SOKU_3B_FP32
+  const replay = digest && await expandedFixture(digest)
   function reference(path, flag, route, promptText = fixture.prompt, count) {
-    const output = execFileSync('artifacts/reference', [path, promptText, flag, files.get(route), ...count ? [String(count)] : []],
+    const saved = replay && flag === '--fp32-logits'
+    const args = saved ? [files.get('/model.gguf'), promptText, '--tokenize-only'] :
+      [path, promptText, flag, files.get(route), ...count ? [String(count)] : []]
+    const output = execFileSync('artifacts/reference', args,
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     const [prompt, ...rows] = output.split('IDS ')[1].trim().split('\n')
     const numbers = line => line.split(' ').map(Number)
+    const decisions = saved ? replay(route) : rows.map(numbers)
     if (count) extras.push({ prompt: promptText, ids: numbers(prompt), route,
-      continuation: rows.map(row => numbers(row)[0]) })
+      continuation: decisions.map(row => row[0]) })
     else assert.deepEqual(numbers(prompt), fixture.promptIds)
-    return rows.map(numbers)
+    return decisions
   }
   const path = files.get('/model.gguf')
   execFileSync(process.execPath, ['scripts/models.js', variant], { stdio: 'inherit' })
@@ -840,16 +850,16 @@ for (const size of selected) {
   // The direct GGUF CPU path may quantize activations. Independently
   // expand the same file with llama.cpp for a precision-matched control.
   files.set('/expanded', 'artifacts/' + variant + '-expanded.f32')
-  const directory = await mkdtemp('artifacts/oracle-')
-  const full = directory + '/model.gguf'
+  const directory = !replay && await mkdtemp('artifacts/oracle-')
+  const full = directory ? directory + '/model.gguf' : path
   try {
-    execFileSync('llama-quantize', ['--allow-requantize', '--pure', path, full, 'F32'])
+    if (!replay) execFileSync('llama-quantize', ['--allow-requantize', '--pure', path, full, 'F32'])
     const control = reference(full, '--fp32-logits', '/expanded')
     if (panels) {
       // All boundary cases are causal prefixes of this single 512-ID sequence.
       assert.equal(boundaryIds.length, 512)
       files.set('/kv', 'artifacts/' + variant + '-kv.f32')
-      execFileSync('artifacts/reference', [full, '--fp32-kv', files.get('/kv')], { input: boundaryIds.join(' ') })
+      if (!replay) execFileSync('artifacts/reference', [full, '--fp32-kv', files.get('/kv')], { input: boundaryIds.join(' ') })
     }
     if (mixed) {
       const prompts = [
@@ -867,8 +877,10 @@ for (const size of selected) {
     }
     assert.deepEqual(control.map(s => s[0]), steps.map(s => s[0]), 'Different oracle prefixes')
   } finally {
-    await unlink(full).catch(error => { if (error.code !== 'ENOENT') throw error })
-    await rmdir(directory)
+    if (directory) {
+      await unlink(full).catch(error => { if (error.code !== 'ENOENT') throw error })
+      await rmdir(directory)
+    }
   }
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
@@ -884,7 +896,7 @@ for (const size of selected) {
     const chrome = await page.evaluate(exercise, input)
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-      browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
+      browser: browser.version(), ...(digest && { fp32Digest: digest }), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
     await writeFile((refine ? 'artifacts/refine-scaling-' : wide ? 'artifacts/wide-scaling-' : panels ? 'artifacts/panels-scaling-' : slabs ? 'artifacts/slabs-scaling-' : epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
       if (refine) assert.ok(matchesRefinements(trial.effective, plans.find(p => p.arm === trial.arm).tiles.refine))
