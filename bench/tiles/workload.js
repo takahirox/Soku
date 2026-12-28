@@ -1,3 +1,4 @@
+import { matchesRefinements } from './refine.js'
 import { screenWide } from './wide-screen.js'
 import { captureFFN, liveChunk, screenSlabs, traceGrids } from './slabs.js'
 import { screenEpilogue } from './epilogue.js'
@@ -277,6 +278,7 @@ export async function run(api, read, { refine, wide, panels, slabs, epilogue, he
     const plan = masked ? expected : arms[arm] ?? expected
     const pruned = Boolean(plan?.prune)
     const skipped = pruned ? prefillSubmissions - 1 : 0
+    if (refine) check(matchesRefinements(batchPlan, plan.tiles?.refine), 'Unexpected tile refinement')
     if (wide) for (const op of ['gate', 'down']) {
       const tile = plan.tiles?.[op]
       check(Boolean(tile) === Boolean(batchPlan[op]?.tile) &&

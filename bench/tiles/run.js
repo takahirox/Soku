@@ -1,3 +1,4 @@
+import { refineArms } from './refine.js'
 import { expectedSlabPlan, wideArms } from './wide.js'
 import { panelArms, slabArms, slabPlan } from './slabs.js'
 import { epilogueArms } from './epilogue.js'
@@ -102,7 +103,7 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   } else if (slabs || epilogue ? mode === 'edges' : !head && gate && size === '3' && ['final', 'production'].includes(mode)) {
     if (slabs || epilogue) delete fixtures.extended
     fixtures.edge33 = { prompt: 'Count from 1', promptIds: [...short.promptIds.slice(0, 28), ...short.promptIds.slice(-5)], budget: 1 }
-    for (const count of slabs ? [63, 64, 65, 127, 128, 129, 224, 255, 256, 257, 511] : [63, 64, 65, 224, 511]) {
+    for (const count of slabs ? [63, 64, 65, ...(refine ? [95, 96, 97] : []), 127, 128, 129, 224, 255, 256, 257, 511] : [63, 64, 65, 224, 511]) {
       const apples = count - 47
       fixtures['edge' + count] = {
         prompt: long.prompt.replace(' apple'.repeat(178), ' apple'.repeat(apples)),
@@ -114,7 +115,8 @@ for (const size of selection === 'all' ? [...sizes].reverse() : [selection]) {
   for (const [name, controls] of Object.entries(sets)) {
     const { A, B, C, D, J } = combinations(variant)
     const baseline = selectedPlan(size)
-    const arms = wide ? (mode === 'screen' ? { A: slabPlan(128) } : wideArms(size, mode)) :
+    const arms = refine && mode !== 'screen' ? refineArms(size, wideArms(size).D, mode) :
+      wide ? (mode === 'screen' ? { A: slabPlan(128) } : wideArms(size, mode)) :
       panels && mode !== 'screen' ? panelArms(size, mode) : slabs ? slabArms(size, mode, +chunk, policy) : epilogue ? epilogueArms(size, mode, +lanes, policy) : head ? headArms(size, mode, +lanes, +threshold, +minRows) : subgroups ? subgroupArms(size, mode) : gate ? gateArms(size, mode) : down ? downArms(size, mode) : reuse ? reuseArms(size, mode) : products ? productArms(size, mode) : rope ? (mode === 'production' ? { A: baseline, P: null } :
       { A: baseline, B: { ...baseline, ropeTable: true } }) : precision ? precisionArms(size, mode) : attention ? attentionArms(size, mode === 'production') : combined ? (mode === 'production' ? { A, P: null } :
       mode === 'screen' ? { A, B, J, C } : { A, B, C, D }) : controls ?? finalists(size)

@@ -52,6 +52,7 @@
     "test:attention": "node bench/attention/run.js && node tests/scaling.js --attention",
     "bench:refine": "node bench/tiles/run.js --slabs --panels --wide --refine",
     "bench:wide": "node bench/tiles/run.js --slabs --panels --wide",
+    "test:refine": "node tests/scaling.js --refine 3",
     "test:wide": "node tests/scaling.js --wide 3",
     "bench:slabs": "node bench/tiles/run.js --slabs",
     "test:panels": "node tests/scaling.js --panels 3",

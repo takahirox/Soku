@@ -34,3 +34,29 @@ export function downWork(rows, n, m, plan, shape) {
       inputs: sum(t => t.groups * t.rows * n * 2 * m / t.channels),
       partialWrite: sum(t => t.groups * t.rows) * m * 32, partialRead: rows * m * 32 } }
 }
+
+// Separate the full-slab down candidate from projection arithmetic.
+// A and P always load independently through the real default path.
+export function refineArms(size, base, mode) {
+  const controls = { A: null, P: null }
+  if (size !== '3') return controls
+  const arm = refine => ({ ...base, tiles: { ...base.tiles, refine } })
+  const ffn = { down: { full: fullTiles.balanced } }
+  const projections = { qkv: projectionTiles.squareFma, output: projectionTiles.squareFma }
+  const arms = { ...controls, B: arm(ffn), C: arm(projections), D: arm({ ...ffn, ...projections }) }
+  if (mode === 'verify') {
+    arms.prefix = arm({ gate: { prefix: true }, down: { prefix: true } })
+    arms.all = arm({ gate: { prefix: true, full: fullTiles.parallel },
+      down: { prefix: true, ...ffn.down }, ...projections })
+  }
+  return arms
+}
+
+export function matchesRefinements(plan, expected = {}) {
+  function matches(tile, actual) {
+    return Boolean(tile) === Boolean(actual) && Object.entries(tile ?? {}).every(([k, v]) => actual[k] === v)
+  }
+  return ['gate', 'down'].every(op => Boolean(plan[op]?.prefix) === Boolean(expected[op]?.prefix) &&
+    matches(expected[op]?.full, plan[op]?.full)) &&
+    matches(expected.qkv, plan.qkvTile) && matches(expected.output, plan.outputTile)
+}
