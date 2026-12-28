@@ -7,7 +7,9 @@ import { ffnTile, useTile } from '../src/tiles.js'
 import { gateKernel } from '../src/gate.js'
 import { downKernel } from '../src/down.js'
 import { split } from '../src/q4.js'
-import { gateTiles64, downTiles, wideArms } from '../bench/tiles/wide.js'
+import { expectedSlabPlan, gateTiles64, downTiles, wideArms } from '../bench/tiles/wide.js'
+import { panelArms, slabArms } from '../bench/tiles/slabs.js'
+import { epilogueArms } from '../bench/tiles/epilogue.js'
 import { gateWork } from '../bench/tiles/gate.js'
 import { attentionWork } from '../bench/tiles/wide-screen.js'
 
@@ -28,6 +30,22 @@ test('wide arms isolate each switch and leave production and small controls unfo
   }
   assert.deepEqual(defaultPrefillPlan('3b').tiles, D.tiles)
   for (const size of ['0.5', '1.5']) assert.deepEqual(wideArms(size), { A: null, P: null })
+})
+
+test('only unforced 3B arms expect the adopted FFN and attention tiles', () => {
+  for (const [study, unforced] of [[slabArms, 'P'], [panelArms, 'C'], [epilogueArms, 'P'], [wideArms, 'D']]) {
+    const arms = study('3', 'production')
+    const expected = expectedSlabPlan('3', arms)
+    assert.equal(arms[unforced], null)
+    assert.deepEqual(expected.tiles, defaultPrefillPlan('3b').tiles)
+    for (const [name, arm] of Object.entries(arms)) {
+      const plan = arm ?? expected
+      assert.equal(plan.tiles?.attention ?? plan.attention, name === unforced ? 'pair32' : 'combined')
+      if (name !== unforced) assert.equal(plan.tiles, undefined)
+    }
+    for (const size of ['0.5', '1.5'])
+      assert.equal(expectedSlabPlan(size, study(size, 'production')).tiles, undefined)
+  }
 })
 
 test('large FFN tiles respect exact limits, FP32 FMA, split coverage and tail dispatches', () => {
