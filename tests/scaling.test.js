@@ -9,15 +9,15 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 import { checkpoints, hashes, filename, variantFor, controls as sizes } from '../src/artifacts.js'
 
 // Model directories with byte ranges only. No weights or WebGPU needed.
-function directory({ layers, heads, width, hidden, kv, output }) {
+function directory({ layers, heads, width, hidden, kv, kvHeads, output, trainedContext, vocab: count = vocab }) {
   const meta = {
     'general.architecture': 'qwen2', 'general.file_type': 2,
-    'qwen2.block_count': layers, 'qwen2.context_length': 32768,
+    'qwen2.block_count': layers, 'qwen2.context_length': trainedContext ?? 32768,
     'qwen2.embedding_length': width, 'qwen2.feed_forward_length': hidden,
-    'qwen2.attention.head_count': heads, 'qwen2.attention.head_count_kv': 2,
+    'qwen2.attention.head_count': heads, 'qwen2.attention.head_count_kv': kvHeads,
     'qwen2.rope.freq_base': 1000000, 'qwen2.attention.layer_norm_rms_epsilon': Math.fround(1e-6),
     'tokenizer.ggml.model': 'gpt2', 'tokenizer.ggml.pre': 'qwen2', 'tokenizer.ggml.eos_token_id': 151645,
-    'tokenizer.ggml.tokens': { length: vocab }, 'tokenizer.ggml.token_type': { length: vocab },
+    'tokenizer.ggml.tokens': { length: count }, 'tokenizer.ggml.token_type': { length: count },
     'tokenizer.ggml.merges': { length: 151387 },
   }
   const tensors = new Map()
@@ -27,8 +27,8 @@ function directory({ layers, heads, width, hidden, kv, output }) {
     const data = { length, subarray: (start, end) => ({ length: end - start, start, end }) }
     tensors.set(name, { name, shape, format, data })
   }
-  add('token_embd.weight', [width, vocab], 'q4_0')
-  add('output.weight', [width, vocab], output)
+  add('token_embd.weight', [width, count], 'q4_0')
+  add('output.weight', [width, count], output)
   add('output_norm.weight', [width])
   for (let i = 0; i < layers; i++) {
     const prefix = 'blk.' + i + '.'
@@ -244,3 +244,46 @@ test('default and optional epilogues share cache across graphs and stop at the l
     }
   }
 })
+
+
+for (const [variant, group, kvHeads] of [['7b', 7, 4], ['14b', 5, 8]]) {
+  test(variant + ' validates GQA, full vocabulary and aligned 8192-token bindings', async t => {
+    const config = models[variant]
+    assert.equal(config.heads / kvHeads, group)
+    assert.equal(config.kv, kvHeads * 128)
+    const parsed = directory(config)
+    assert.equal(validate(parsed, variant), config)
+    parsed.meta['qwen2.attention.head_count_kv'] = 2
+    assert.throws(() => validate(parsed, variant), /head_count_kv/)
+    const limits = { maxComputeWorkgroupStorageSize: 16384, maxBufferSize: 2 ** 28,
+      maxStorageBufferBindingSize: 2 ** 27, maxStorageBuffersPerShaderStage: 8, maxComputeWorkgroupSizeX: 256,
+      maxComputeInvocationsPerWorkgroup: 256, maxComputeWorkgroupsPerDimension: 65535 }
+    let rows = 0, heads = 0
+    const gpu = {
+      device: { limits, pushErrorScope() {}, popErrorScope() {} }, check() {}, info: {},
+      buffer(label, size) {
+        assert.ok(size <= limits.maxStorageBufferBindingSize)
+        return { label, size }
+      },
+      staging() {}, kernel(label, code, bindings, groups) {
+        if (label === 'matvec.q6_k') {
+          assert.equal(bindings[2].offset, rows * 4)
+          assert.equal(bindings[2].offset % 256, 0)
+          assert.equal(bindings[2].size, groups * 4)
+          rows += groups
+        }
+        if (label === 'attention') {
+          assert.ok(code.includes('group.x / ' + group + 'u'))
+          assert.match(code, /base \+= 512u/)
+          assert.equal(bindings[2].size, 8192 * config.kv * 4)
+          heads += groups
+        }
+      },
+    }
+    globalThis.GPUBufferUsage = { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 }
+    t.after(() => { delete globalThis.GPUBufferUsage })
+    await prepare(gpu, parsed.tensors, () => {}, { config, context: 8192, fusion: false })
+    assert.equal(rows, 152064)
+    assert.equal(heads, config.heads * config.layers)
+  })
+}

@@ -4,7 +4,7 @@ import { clearCache, loadQ4 } from './checkpoint.js'
 
 const $ = id => document.getElementById(id)
 let model, controller, currentNotice
-let supported = false, busy = false
+let supported = false, busy = false, explicitContext = false
 
 const capacity = $('context')
 const selector = $('model')
@@ -96,6 +96,7 @@ function unload() {
 }
 
 selector.onchange = () => {
+  explicitContext = false
   unload()
   showSelection()
   if (supported) status('Load a model to begin.')
@@ -103,6 +104,7 @@ selector.onchange = () => {
 }
 
 capacity.onchange = () => {
+  explicitContext = true
   unload()
   $('max').max = Number(capacity.value) - 1
   if (supported) status('Load a model to use the new capacity.')
@@ -141,7 +143,8 @@ async function initialize(file) {
     if (update === currentNotice) notice(text)
   }
   try {
-    const context = Number(capacity.value)
+    const context = file && !explicitContext
+      ? undefined : Number(capacity.value)
     const signal = controller.signal
     const split = file?.length > 1 || !file && checkpoint.files.length > 1
     if (split) $('cancel').hidden = false

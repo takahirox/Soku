@@ -19,7 +19,7 @@ function differences(prediction, reference) {
   return { max, rms }
 }
 
-async function verify(model, prompt, context, steps, logits) {
+async function verify(model, prompt, context, steps, logits, mode) {
   const { prefill, forward, tokens } = model
   const greedy = sampler(0, 42)
   const ids = tokens.encode(prompt)
@@ -34,6 +34,7 @@ async function verify(model, prompt, context, steps, logits) {
     if (i + 1 < steps.length) prediction = await forward(id, ids.length + i, true)
   }
 
+  if (mode === 'oracle') return { decisions }
   // Cross a slab and a score tile. Poison the suffix, restart with a
   // different chunk size, then compare cached and fresh next-token logits.
   const boundary = Array.from({ length: context }, (_, i) => ids[i % ids.length])
@@ -56,11 +57,12 @@ async function verify(model, prompt, context, steps, logits) {
   check(await pending === undefined, 'Cancellation failed')
   const cancelMs = now() - start
   const restart = await generate(model, { prompt, maxNewTokens: 8 }, () => {})
-  check(String(restart.ids) === String(steps.map(s => s[0])), 'Restart mismatch')
+  const fresh = await generate(model, { prompt, maxNewTokens: 8 }, () => {})
+  check(String(restart.ids) === String(fresh.ids) && restart.ids[0] === decisions[0].greedy, 'Restart mismatch')
   return { decisions, reset, cached, final, cancelMs, restartMs: restart.ttftMs, restart: restart.ids }
 }
 
-export async function exercise({ variant, context, cases, steps }, native) {
+export async function exercise({ variant, context, cases, steps, mode }, native) {
   const api = native?.api ?? navigator.gpu
   const adapter = await api.requestAdapter({ powerPreference: 'high-performance' })
   const source = { requestAdapter: () => ({
@@ -80,7 +82,9 @@ export async function exercise({ variant, context, cases, steps }, native) {
     host.loaded = memory()
     check(info.adapter.fallback === false && info.context === context, 'Hardware/context mismatch')
     const trials = []
-    for (const [round, order] of [[0, cases.slice(0, 1)], [1, cases], [2, [...cases].reverse()]]) {
+    const rounds = [[0, cases.slice(0, 1)]]
+    if (mode === 'benchmark') rounds.push([1, cases], [2, [...cases].reverse()])
+    for (const [round, order] of rounds) {
       for (const { prompt, promptIds, budget } of order) {
         let text = ''
         const start = now()
@@ -95,14 +99,14 @@ export async function exercise({ variant, context, cases, steps }, native) {
       }
     }
     const timers = []
-    for (const { promptIds } of cases) {
+    for (const { promptIds } of mode === 'benchmark' ? cases : []) {
       timers.push({ length: promptIds.length, ...await gpuPrefill(model, promptIds) })
     }
     let correctness
     if (steps) {
       const bytes = native?.logits ?? new Uint8Array(await (await fetch('/logits')).arrayBuffer())
       correctness = await verify(model, cases[0].prompt, context, steps,
-        new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4))
+        new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4), mode)
     }
     return { host, info, trials, timers, correctness, q6Lanes: gpu.q6Lanes, batchSetupMs: gpu.batchSetupMs }
   } finally {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, openAsBlob, readFileSync, writeFileSync } from 'node:fs'
 import { checkpoints, variantFor } from '../../src/artifacts.js'
@@ -11,11 +11,15 @@ import { fixtures } from './fixtures.js'
 import { exercise } from './workload.js'
 
 const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
-const [size, capacity = '4096', engines = 'dawn,chrome'] = process.argv.slice(2)
+const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark'] = process.argv.slice(2)
+assert.ok(['benchmark', 'verify', 'oracle'].includes(mode))
 const context = Number(capacity)
 const variant = variantFor(size)
 const checkpoint = checkpoints[variant]
 const paths = checkpoint.files.map(f => 'models/' + f.name)
+// Check every pin before using the directory for independent tokenization
+// or supplying weights to the offline reference.
+const verified = command('node', 'scripts/models.js', variant).split('\n').map(line => JSON.parse(line))
 const blobs = await Promise.all(paths.map(path => openAsBlob(path)))
 const meta = parseGGUF(new Uint8Array(await blobs[0].slice(0, 8 << 20).arrayBuffer()), blobs[0]).meta
 const cases = fixtures(tokenizer(meta, context), context).filter(c => context !== 8192 || [42, 7936].includes(c.promptIds.length))
@@ -32,11 +36,12 @@ assert.equal(system.chip, 'Apple M4 Max')
 assert.equal(system.memory, '68719476736')
 mkdirSync('artifacts', { recursive: true })
 const routes = new Map()
-const options = { variant, context, cases }
+const options = { variant, context, cases, mode }
 const oracle = 'artifacts/' + size + '.f32'
 if (checkpoint.files.length > 1 && !engines.startsWith('competitors')) {
-  const version = execFileSync('llama-cli', ['--version'], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' })
-  if (version.trim()) assert.match(version, /bb4caa754/)
+  const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
+  assert.equal(version.status, 0)
+  assert.match(version.stdout + version.stderr, /bb4caa754/)
   const raw = execFileSync('artifacts/reference', [paths[0], cases[0].prompt, '--fp32-logits', oracle, '8'],
     { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
   const [ids, ...steps] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
@@ -49,7 +54,7 @@ if (checkpoint.files.length > 1 && !engines.startsWith('competitors')) {
 const inputs = cases.map(({ promptIds, budget }) => ({ length: promptIds.length, budget, sha256: digest(promptIds) }))
 for (const engine of engines.split(',')) {
   const date = new Date().toISOString()
-  const entry = { revision, date, system, variant, context, inputs, engine }
+  const entry = { revision, date, system, variant, context, inputs, engine, mode, verified }
   console.log(date, variant, context, engine)
   try {
     if (engine === 'dawn') {
@@ -71,7 +76,7 @@ for (const engine of engines.split(',')) {
       }, 'bench/long/workload.js')
     } else {
       assert.equal(engine, 'competitors')
-      execFileSync('node', ['scripts/models.js', variant])
+      assert.equal(mode, 'benchmark')
       const { versions, files, artifacts } = await assets(size)
       entry.versions = versions
       entry.artifacts = artifacts
@@ -90,6 +95,14 @@ for (const engine of engines.split(',')) {
           entry.result.push(session.result)
         }
       })
+    }
+    const check = entry.result.correctness
+    if (check) {
+      for (const d of check.decisions) {
+        assert.ok(d.rms <= 0.5 && d.max <= 3, 'Oracle logit bounds exceeded')
+        if (d.margin > 1) assert.equal(d.greedy, d.id)
+      }
+      if (check.reset) assert.ok(check.reset.rms <= 0.1 && check.cached.rms <= 0.1, 'Reset/cache drift')
     }
   } catch (error) {
     entry.error = error.message.split('\n')[0].slice(0, 250)

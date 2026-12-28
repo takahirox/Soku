@@ -22,14 +22,20 @@ def process(job):
   const question = '\nWrite a detailed postmortem of at least 500 words. Cite the log, discuss duplicate writes and retry storms, and propose corrected Python code and a rollout plan.'
   for (const length of [512, 1024, 2048, 3840, 7936]) {
     if (length + 128 > context) continue
-    let body = intro
-    for (let i = 0;; i++) {
+    const records = []
+    for (let i = 0; i < length / 10; i++) {
       const event = i % 7 === 0 ? 'commit timed out, requeued' : 'committed and acknowledged'
       const line = `Minute ${i}: worker ${i % 4}, document ${7000 + i - (i % 7 === 1 ? 1 : 0)}, ${event}, backlog ${170 + i * 3}.\n`
-      if (tokens.encode(body + line + question).length > length - 5) break
-      body += line
+      records.push(line)
     }
-    const template = body + 'Trace ID: 1'
+    const body = count => intro + records.slice(0, count).join('')
+    let low = 0, high = records.length
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (tokens.encode(body(mid) + question).length > length - 5) high = mid
+      else low = mid
+    }
+    const template = body(low) + 'Trace ID: 1'
     const padding = length - tokens.encode(template + question).length
     const prompt = template + '0'.repeat(padding) + question
     const promptIds = tokens.encode(prompt)

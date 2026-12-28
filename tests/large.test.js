@@ -79,3 +79,12 @@ test('a failed split download aborts its writer and removes staging', async t =>
   assert.equal(removed.length, 2)
   assert.ok(removed.every(n => n.endsWith('.part')))
 })
+
+test('only quiet, monitored runs may contribute timings', async () => {
+  const { quiet } = await import('../bench/long/report.js')
+  const trace = (...samples) => ({ samples: samples.map(n => ['', 0, n]) })
+  assert.equal(quiet(trace(12, 150, 60, 300, 300, 120)), true)
+  assert.equal(quiet(trace(12, 151, 60, 20)), false)
+  assert.equal(quiet(trace(12, 50, 60, 300, 300, 220)), false)
+  assert.equal(quiet({ ...trace(0, 0, 0, 0), excluded: true }), false)
+})
