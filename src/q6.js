@@ -38,7 +38,7 @@ export function q6Layout(lanes) {
   if (![8, 16, 32].includes(lanes)) throw Error('Invalid Q6_K lane count')
   const rows = 64 / lanes
   return { rows, matvec(n) {
-    if (![1536, 2048].includes(n)) throw Error('Invalid Q6_K width')
+    if (![1536, 2048, 3584, 5120].includes(n)) throw Error('Invalid Q6_K width')
     return `
 ${unpack}
 @group(0) @binding(0) var<storage, read> x: array<vec4f>;
@@ -71,12 +71,12 @@ var<workgroup> part: array<f32, 64>;
 // A zero override freezes the scalar control in the matched experiments.
 export function selectedLanes(info, width) {
   if (info.fallback !== false) return 0
-  return width === 2048 ? 16 : width === 1536 ? 8 : 0
+  return [2048, 3584, 5120].includes(width) ? 16 : width === 1536 ? 8 : 0
 }
 
 export async function q6Output(gpu, tensor, lanes, build) {
   const layout = q6Layout(lanes)
-  if ([1536, 2048].includes(tensor.n) && tensor.parts.every(p => p.count % layout.rows === 0)) {
+  if ([1536, 2048, 3584, 5120].includes(tensor.n) && tensor.parts.every(p => p.count % layout.rows === 0)) {
     try {
       const runs = await gpu.setupOptional('Q6_K projection', () => build(layout))
       // Confirm the actual module, not just the requested layout. A null

@@ -11,7 +11,7 @@ import { productArms, precisionArms, selectedPlan } from '../bench/tiles/precisi
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile, writeFile, mkdtemp, unlink, rmdir } from 'node:fs/promises'
-import { filename, sizes, variantFor } from '../src/artifacts.js'
+import { filename, controls as sizes, variantFor } from '../src/artifacts.js'
 import { api } from '../src/native.js'
 import * as runtime from '../src/model.js'
 import { withChrome } from '../bench/compare/session.js'

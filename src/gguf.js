@@ -7,7 +7,7 @@ export const formats = {
   14: ['q6_k', 256, 210],
 }
 
-export function parseGGUF(bytes) {
+export function parseGGUF(bytes, file) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let offset = 0
   function take(n) {
@@ -80,8 +80,13 @@ export function parseGGUF(bytes) {
     const start = base + tensor.start
     if (start < end) throw Error('Overlapping tensor ' + tensor.name)
     end = start + tensor.length
-    if (end > bytes.length) throw Error('Truncated tensor ' + tensor.name)
-    tensor.data = bytes.subarray(start, end)
+    if (!Number.isSafeInteger(end) || end > (file?.size ?? bytes.length)) throw Error('Truncated tensor ' + tensor.name)
+    if (file) tensor.read = async (from, to) => {
+      const data = new Uint8Array(await file.slice(start + from, start + to).arrayBuffer())
+      if (data.length !== to - from) throw Error('Truncated tensor ' + tensor.name)
+      return data
+    }
+    else tensor.data = bytes.subarray(start, end)
   }
   return { meta, tensors }
 }
@@ -89,11 +94,14 @@ export function parseGGUF(bytes) {
 export const context = 512
 export const vocab = 151936
 
-function shape(layers, width, hidden, heads, output) {
-  const headSize = width / heads, kvHeads = 2
-  return Object.freeze({ layers, width, hidden, heads, headSize, kvHeads, kv: kvHeads * headSize, output })
+function shape(layers, width, hidden, heads, output, kvHeads = 2) {
+  const headSize = width / heads
+  return Object.freeze({ layers, width, hidden, heads, headSize, kvHeads, kv: kvHeads * headSize, output,
+    ...(kvHeads > 2 && { vocab: 152064, trainedContext: 131072 }) })
 }
 export const models = Object.freeze({
+  '7b': shape(28, 3584, 18944, 28, 'q6_k', 4),
+  '14b': shape(48, 5120, 13824, 40, 'q6_k', 8),
   q4_0: shape(24, 896, 4864, 14, 'q8_0'),
   fp16: shape(24, 896, 4864, 14, 'f16'),
   '1.5b': shape(28, 1536, 8960, 12, 'q6_k'),
@@ -102,10 +110,15 @@ export const models = Object.freeze({
 // The original operator and layout benchmarks target the default model.
 export const { width, hidden, kv, layers } = models.q4_0
 
+export function vocabulary(config) {
+  return config.vocab ?? vocab
+}
+
 export function validate({ meta, tensors }, variant) {
   if (!Object.hasOwn(models, variant)) throw Error('Unknown checkpoint variant')
   const config = models[variant]
   const { width, hidden, kv, layers, heads, kvHeads, output } = config
+  const vocab = vocabulary(config)
   const required = {
     'general.architecture': 'qwen2',
     'qwen2.block_count': layers,
@@ -115,7 +128,7 @@ export function validate({ meta, tensors }, variant) {
     'qwen2.attention.head_count_kv': kvHeads,
     'qwen2.rope.freq_base': 1000000,
     'qwen2.attention.layer_norm_rms_epsilon': Math.fround(1e-6),
-    'qwen2.context_length': variant === 'fp16' ? 8192 : 32768,
+    'qwen2.context_length': variant === 'fp16' ? 8192 : config.trainedContext ?? 32768,
     'general.file_type': variant === 'fp16' ? 1 : 2,
     'tokenizer.ggml.model': 'gpt2',
     'tokenizer.ggml.pre': 'qwen2',

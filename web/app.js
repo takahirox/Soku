@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id)
 let model, controller, currentNotice
 let supported = false, busy = false
 
+const capacity = $('context')
 const selector = $('model')
 for (const { size, variant, bytes } of Object.values(checkpoints)) {
   const amount = bytes < 1e9 ? Math.round(bytes / 1e6) + ' MB' : (bytes / 1e9).toFixed(2) + ' GB'
@@ -17,7 +18,9 @@ function selection() {
 }
 
 function showSelection() {
-  const { size, url } = selection()
+  const { size, url, context } = selection()
+  capacity.value = model?.info.context ?? context
+  $('max').max = Number(capacity.value) - 1
   $('clear').textContent = `Clear cached ${size}B model`
   $('source').href = url.replace('/resolve/', '/blob/')
 }
@@ -33,7 +36,7 @@ function canGenerate() {
 function setBusy(value) {
   busy = value
   $('load').disabled = $('file').disabled = busy || !supported
-  selector.disabled = $('clear').disabled = busy
+  capacity.disabled = selector.disabled = $('clear').disabled = busy
   $('run').disabled = busy || !canGenerate()
 }
 
@@ -42,7 +45,7 @@ function notice(message) {
 }
 
 let lastUpdate
-function progress({ size, bytes: modelSize }, received) {
+function progress({ size, bytes: modelSize }, received, shard = '') {
   if (received === 0 || received === null) {
     $('load').hidden = received === 0
     $('cancel').hidden = $('progress').hidden = received === null
@@ -54,7 +57,7 @@ function progress({ size, bytes: modelSize }, received) {
   if (received && received < modelSize && now - lastUpdate < 150) return
   lastUpdate = now
   $('progress').value = received
-  status(`Downloading ${size}B · ${received.toLocaleString()} bytes (${Math.floor(100 * received / modelSize)}%)`)
+  status(`Downloading ${size}B${shard} · ${received.toLocaleString()} bytes (${Math.floor(100 * received / modelSize)}%)`)
 }
 
 function status(message, error = false) {
@@ -99,6 +102,13 @@ selector.onchange = () => {
   setBusy(false)
 }
 
+capacity.onchange = () => {
+  unload()
+  $('max').max = Number(capacity.value) - 1
+  if (supported) status('Load a model to use the new capacity.')
+  setBusy(false)
+}
+
 $('clear').onclick = async () => {
   if (busy) return
   setBusy(true)
@@ -114,9 +124,9 @@ $('clear').onclick = async () => {
 
 $('load').onclick = () => initialize()
 $('file').onchange = () => {
-  const file = $('file').files[0]
+  const file = [...$('file').files]
   $('file').value = ''
-  if (file) initialize(file)
+  if (file.length) initialize(file)
 }
 $('cancel').onclick = () => controller?.abort()
 
@@ -131,10 +141,19 @@ async function initialize(file) {
     if (update === currentNotice) notice(text)
   }
   try {
+    const context = Number(capacity.value)
+    const signal = controller.signal
+    const split = file?.length > 1 || !file && checkpoint.files.length > 1
+    if (split) $('cancel').hidden = false
     model = file
-      ? await load(navigator.gpu, async () => new Uint8Array(await file.arrayBuffer()), status)
+      ? await load(navigator.gpu, () => file, status, { signal, context })
       : await loadQ4(navigator.gpu, checkpoint, {
-        signal: controller.signal, progress: received => progress(checkpoint, received), status, notice: update,
+        signal, context, status, notice: update,
+        progress: (received, pin, i) => {
+          progress(pin ? { ...pin, size: checkpoint.size } : checkpoint, received,
+            pin ? ` · shard ${i + 1}/${checkpoint.files.length}` : '')
+          if (split) $('cancel').hidden = false
+        },
       })
     selector.value = loadedSize()
     showSelection()
@@ -150,6 +169,7 @@ async function initialize(file) {
       status(prefix + explain(error) + (file ? '' : ' Retry with Load model or choose a local GGUF.'), true)
     }
   } finally {
+    $('cancel').hidden = true
     controller = null
     setBusy(false)
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { sizes as modelSizes } from '../../src/artifacts.js'
+import { controls as modelSizes } from '../../src/artifacts.js'
 import { summarize, validate, workloads } from './protocol.js'
 
 export const history = 'docs/evidence/compare'

@@ -5,7 +5,7 @@ import { analyzeProducts } from './products.js'
 import { subgroupWidth } from './subgroups.js'
 import { q6Output, selectedLanes } from './q6.js'
 import { kvTiles, attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
-import { models, vocab, context } from './gguf.js'
+import { models, vocabulary, context as defaultContext } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tiledQ4, tileRows } from './q4.js'
 import { outputKernels } from './q8.js'
@@ -13,7 +13,7 @@ import { supportsCompute, SetupError } from './gpu.js'
 import { greedyOutput } from './greedy.js'
 import * as wgsl from './kernels.js'
 
-// Even the largest FP16 shard fits in 56 MiB. Shards also keep each
+// Limit vocabulary shards to whole, aligned rows. This keeps each
 // one-workgroup-per-row dispatch within WebGPU's 65535 group limit.
 export const rowsPerShard = 32768
 
@@ -31,7 +31,7 @@ export async function setupFusion(gpu, format, build) {
   }
 }
 
-export function supportsRopeTable(limits, { headSize }) {
+export function supportsRopeTable(limits, { headSize }, context = defaultContext) {
   const bytes = context * headSize * 4
   return [64, 128].includes(headSize) && supportsCompute(limits, headSize) &&
     limits.maxStorageBuffersPerShaderStage >= 6 && limits.maxBindingsPerBindGroup >= 7 &&
@@ -47,6 +47,13 @@ export function supportsEpilogue({ lanes, output, cache }, { features, limits })
 export async function prepare(gpu, tensors, status, options = {}) {
   const { config = models.q4_0, q4 = selectQ4(gpu.info), q8, fusion = true } = options
   const { layers, width, hidden, kv, heads, headSize } = config
+  const { context = defaultContext, signal } = options
+  const vocab = vocabulary(config)
+  const validToken = id => Number.isInteger(id) && id >= 0 && id < vocab
+  const { maxStorageBufferBindingSize, maxBufferSize } = gpu.device.limits
+  const limit = Math.min(maxStorageBufferBindingSize, maxBufferSize)
+  if (!Number.isInteger(context) || context < 512 || context > 8192 || kv * context * 4 > limit)
+    throw Error('Context exceeds WebGPU KV buffer limit or supported range')
   if (!supportsCompute(gpu.device.limits, headSize)) throw Error('Insufficient WebGPU limits for attention')
   const { down: schedule, gate: gateSchedule, subgroups, epilogue, prune, tiles, ...base } = options.prefillPlan ?? {}
   // Build the ordinary recovery ladder at 64. The larger fused graph is
@@ -83,15 +90,26 @@ export async function prepare(gpu, tensors, status, options = {}) {
   device.pushErrorScope('validation')
   const weights = new Map()
   let uploaded = 0, scratch, packMs = 0, uploadMs = 0
-  for (const { name, shape, data, format } of tensors.values()) {
-    const rows = shape[1] ?? 1, stride = data.length / rows
+  for (const { name, shape, data, read, length, format } of tensors.values()) {
+    const rows = shape[1] ?? 1, stride = (length ?? data.length) / rows
+    // Only the vocabulary is row-sharded. Preserve the contiguous layer
+    // matrices used by combined projections and fused decode.
+    let block = rowsPerShard
+    if (rows === vocab && (read || config.vocab)) {
+      while (block > 64 && block * stride > limit) block /= 2
+    }
+    if ((read || config.vocab) && Math.min(block, rows) * stride > limit)
+      throw Error('Insufficient WebGPU binding limit for ' + name)
     const layout = format === 'q4_0' ?
       (name.startsWith('blk.') ? (name.endsWith('ffn_down.weight') ? downLayout : projectionLayout) : q4) :
       format === 'q8_0' && name === 'output.weight' ? q8 : null
     const parts = []
-    for (let first = 0; first < rows; first += rowsPerShard) {
-      const count = Math.min(rowsPerShard, rows - first)
-      let bytes = data.subarray(first * stride, (first + count) * stride)
+    for (let first = 0; first < rows; first += block) {
+      const count = Math.min(block, rows - first)
+      signal?.throwIfAborted()
+      const from = first * stride, to = (first + count) * stride
+      let bytes = read ? await read(from, to) : data.subarray(from, to)
+      signal?.throwIfAborted()
       if (layout?.pack) {
         // Reuse one shard across both formats. buffer() copies synchronously.
         scratch ??= new Uint8Array(rowsPerShard * width / 32 * (q8?.pack ? 34 : 18))
@@ -121,6 +139,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   const logits = vector('logits', vocab), staging = gpu.staging(logits.size)
   const single = name => weights.get(name).parts[0].buffer
   const table = weights.get('token_embd.weight')
+  const embeddingRows = table.parts[0].count
   function makeCache(allocate, half) {
     const bytes = kv * context * (half ? 2 : 4)
     return Array.from({ length: layers }, (_, i) => [
@@ -143,7 +162,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
   // prefill. Tiled kernels round up to whole groups and mask trailing rows.
   function graph(rows, allocate = gpu.buffer.bind(gpu), { tile = tileRows, experiment, kernel, coefficients, storage } = {}) {
     const batch = rows > 1
-    const { rotate: rotation, attention } = wgsl.attentionKernels(config, Boolean(coefficients), storage?.cache)
+    const { rotate: rotation, attention } = wgsl.attentionKernels({ ...config, context }, Boolean(coefficients), storage?.cache)
     const directAttention = batch && storage?.output
     const fuse = batch && storage?.lanes
     const { qkv, ffn, precision, collectives } = experiment ?? {}
@@ -396,9 +415,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
     if (!Number.isInteger(position) || position < 0 || position >= context || !validToken(id))
       throw Error('Token or position out of range')
     const encoder = device.createCommandEncoder()
-    device.queue.writeBuffer(step, 0, new Uint32Array([id % rowsPerShard, position]))
+    device.queue.writeBuffer(step, 0, new Uint32Array([id % embeddingRows, position]))
     const pass = encoder.beginComputePass()
-    embed[Math.floor(id / rowsPerShard)](pass)
+    embed[Math.floor(id / embeddingRows)](pass)
     for (const run of body) run(pass)
     if (predict) predictOutput(pass, output)
     pass.end()
@@ -448,12 +467,12 @@ export async function prepare(gpu, tensors, status, options = {}) {
         !options.prefillPlan && plan === baseline ? 'Insufficient limits or incompatible shape' : undefined
       // Keep the reference shader on projection fallback paths.
       const name = request?.shapes && !combine ? undefined : request?.attention
-      const kernel = name && attentionPlan(name, config, device.limits)
+      const kernel = name && attentionPlan(name, { ...config, context }, device.limits)
       if (name && !kernel) gpu.batchFallback = 'Unsupported attention plan'
       // Opt-in experiment. Retry the identical projection plan with trig
       // before considering any of the existing projection fallbacks.
       if (request?.ropeTable) {
-        if (!supportsRopeTable(device.limits, config)) gpu.ropeFallback = 'Unsupported RoPE table'
+        if (!supportsRopeTable(device.limits, config, context)) gpu.ropeFallback = 'Unsupported RoPE table'
         else {
           try {
             batch = await setupBatch(plan, kernel, true)
@@ -557,7 +576,6 @@ export async function prepare(gpu, tensors, status, options = {}) {
 }
 
 export const chunkRows = 64
-const validToken = id => Number.isInteger(id) && id >= 0 && id < vocab
 const baseline = { tile: tileRows, capacity: 32 }
 const selected = { tile: 16, capacity: chunkRows }
 
@@ -581,7 +599,7 @@ export function selectBatch(format, limits, config = models.q4_0, requested) {
   const blocked = [width, kv, hidden].every(n => n % 32 === 0) &&
     limits.maxComputeWorkgroupStorageSize >= tileStorage(tile)
   let rows = capacity
-  while (rows > context || rows > grid || rows * largest * 4 > bytes) rows /= 2
+  while (rows > grid || rows * largest * 4 > bytes) rows /= 2
   // The tile alone regressed short prompts on the smaller models. Only
   // enable the measured combination automatically (docs/prefill.md).
   if (!requested && (!blocked || rows !== chunkRows)) return baseline

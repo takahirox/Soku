@@ -2,7 +2,7 @@ import { IntegrityError } from '../src/model.js'
 
 export const unavailable = 'Model cache unavailable or full. You may need to download again next time.'
 
-export async function download({ url: modelURL, bytes: modelSize }, signal, progress) {
+export async function download({ url: modelURL, bytes: modelSize }, signal, progress, writer) {
   progress(0)
   try {
     const response = await fetch(modelURL, {
@@ -15,11 +15,12 @@ export async function download({ url: modelURL, bytes: modelSize }, signal, prog
     }
     if (!response.body) throw new IntegrityError('Empty model response.')
     // Bound the transfer even when the server omits Content-Length.
-    const bytes = new Uint8Array(modelSize)
+    const bytes = writer ? null : new Uint8Array(modelSize)
     let received = 0
     for await (const chunk of response.body) {
       if (received + chunk.length > modelSize) throw new IntegrityError(`Model exceeds ${modelSize} bytes.`)
-      bytes.set(chunk, received)
+      if (writer) await writer.write(chunk)
+      else bytes.set(chunk, received)
       received += chunk.length
       progress(received)
     }

@@ -17,7 +17,7 @@ const modulesByRoute = {
   ['/' + ort + '.wasm']: 'onnxruntime-web/dist/' + ort + '.wasm',
 }
 
-export async function prepare(size = '0.5', { ggufOnly = false } = {}) {
+export async function prepare(size = '0.5', { ggufOnly = false, sources = pinsFor(size) } = {}) {
   const files = new Map()
   const versions = {}
   for (const name of [...Object.keys(pins.dependencies), 'onnxruntime-web']) {
@@ -27,7 +27,7 @@ export async function prepare(size = '0.5', { ggufOnly = false } = {}) {
   for (const [url, module] of Object.entries(modulesByRoute)) files.set(url, modules + module)
   const artifacts = {}
   const directory = size === '0.5' ? 'models/compare/' : 'models/compare/' + size + '/'
-  for (const [key, { source, sha256 }] of Object.entries(pinsFor(size))) {
+  for (const [key, { source, sha256 }] of Object.entries(sources)) {
     const [group, name] = key.split('/')
     if (ggufOnly && group !== 'gguf') continue
     const path = group === 'gguf' ? 'models/' + name : directory + key

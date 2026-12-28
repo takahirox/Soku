@@ -142,7 +142,7 @@ ${step}
   norm[id.x] = norm[src];
 }`
 
-export function attentionKernels({ heads, kvHeads, headSize, kv }, lookup = false, cache = false, only) {
+export function attentionKernels({ heads, kvHeads, headSize, kv, context: capacity = context }, lookup = false, cache = false, only) {
   const type = cache ? 'f16' : 'f32'
   const enable = cache ? 'enable f16;' : ''
   const store = x => cache ? `f16(clamp(${x}, -65504.0, 65504.0))` : x
@@ -192,7 +192,34 @@ var<workgroup> scores: array<f32, ${context}>;
   let position = step.y + group.y;
   let head = (group.y * ${heads}u + group.x) * ${headSize}u;
   let kv = (group.x / ${heads / kvHeads}u) * ${headSize}u;
-  for (var t = lane; t <= position; t += ${headSize}u) {
+  ${capacity > context ? `
+  var peak = -3.402823466e38f;
+  var total = 0.0;
+  var result = 0.0;
+  // All lanes visit the same causal tiles. Rescale the partial numerator
+  // and denominator whenever the running maximum increases.
+  for (var base = 0u; base <= position; base += ${context}u) {
+    let count = min(${context}u, position + 1u - base);
+    for (var t = lane; t < count; t += ${headSize}u) {
+      var score = 0.0;
+      for (var j = 0u; j < ${headSize}u; j++) {
+        score += q[head+j] * ${load(`keys[(base+t)*${kv}u + kv+j]`)};
+      }
+      scores[t] = score * ${1 / Math.sqrt(headSize)};
+    }
+    workgroupBarrier();
+    let old = peak;
+    for (var t = 0u; t < count; t++) { peak = max(peak, scores[t]); }
+    let scale = exp(old - peak);
+    total *= scale;
+    result *= scale;
+    for (var t = 0u; t < count; t++) {
+      let p = exp(scores[t] - peak);
+      result += p * ${load(`values[(base+t)*${kv}u + kv+lane]`)};
+      total += p;
+    }
+    workgroupBarrier();
+  }` : `  for (var t = lane; t <= position; t += ${headSize}u) {
     var score = 0.0;
     for (var j = 0u; j < ${headSize}u; j++) {
       score += q[head+j] * ${load(`keys[t*${kv}u + kv+j]`)};
@@ -209,6 +236,7 @@ var<workgroup> scores: array<f32, ${context}>;
     result += p * ${load(`values[t*${kv}u + kv+lane]`)};
     total += p;
   }
+`}
   outVec[head+lane] = result / total;
 }`
   return { rotate, attention }

@@ -14,7 +14,7 @@ export function chat(prompt) {
   return `<|im_start|>system\n${system}<|im_end|>\n<|im_start|>user\n${prompt}<|im_end|>\n<|im_start|>assistant\n`
 }
 
-export function tokenizer(meta) {
+export function tokenizer(meta, capacity = 512) {
   if (!meta['tokenizer.chat_template']?.includes(system)) throw Error('Unsupported chat template')
   const tokens = meta['tokenizer.ggml.tokens']
   const types = meta['tokenizer.ggml.token_type']
@@ -26,7 +26,7 @@ export function tokenizer(meta) {
   const delimiters = new RegExp('(' + literals.join('|') + ')', 'u')
   function encode(prompt) {
     const ids = []
-    if (encoder.encode(prompt).length > 8192) throw Error('Prompt too long for 512-token context')
+    if (encoder.encode(prompt).length > capacity * 128) throw Error(`Prompt too long for ${capacity}-token context`)
     for (const part of chat(prompt).split(delimiters)) {
       if (added.has(part)) {
         ids.push(index.get(part))
