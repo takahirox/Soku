@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto'
+import { observation, validateBackend } from './checks.js'
+import { diagnostic } from './diagnostic.js'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { checkpoints } from '../../src/artifacts.js'
@@ -25,23 +26,6 @@ function mean(values) {
   return (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1)
 }
 
-function observation(name, t) {
-  const promptHash = createHash('sha256').update(JSON.stringify(t.promptIds)).digest('hex')
-  if (name === 'wllama') {
-    assert.equal(t.timings.cache_n, 0)
-    assert.equal(t.usage.prompt_tokens_details.cached_tokens, 0)
-    assert.equal(t.timings.prompt_n, Number(t.workload))
-    assert.deepEqual(t.replay.ids, t.ids)
-    assert.equal(t.replay.reason, t.reason)
-    assert.equal(t.replay.text, t.text)
-    return { ...t, promptHash, decodeTokensPerSecond: t.timings.predicted_per_second }
-  }
-  assert.deepEqual(t.streamed, t.ids)
-  assert.equal(t.idMs.length, t.ids.length)
-  return { ...t, promptHash, ttftMs: t.idMs[0],
-    decodeTokensPerSecond: (t.ids.length - 1) * 1000 / (t.idMs.at(-1) - t.idMs[0]) }
-}
-
 export function render(trace, runs) {
   const cold = ['| Model | Engine | Capacity | Load ms | Verify ms | Upload ms | Setup ms | First input | First TTFT ms | First total ms |',
     '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|']
@@ -62,26 +46,14 @@ export function render(trace, runs) {
       rows.push(`| ${variant} | ${engine} | ${context} | N/A | ${run.error} |`)
       continue
     }
-    const entries = engine === 'competitors' ? result : [{ name: engine, info: result.info }]
-    for (const { name, info, observations, devices, inferenceRequests, error, loadMs } of entries) {
+    const entries = Array.isArray(result) ? result : [{ name: engine, info: result.info }]
+    for (const entry of entries) {
+      const { name, info, observations, error, loadMs } = entry
       if (error || !eligible) {
         rows.push(`| ${variant} | ${name} | ${context} | N/A | ${error ?? 'Excluded by activity or thermal protocol'} |`)
         continue
       }
-      if (observations) {
-        assert.equal(inferenceRequests, 0)
-        assert.ok(devices.some(d => d.isFallbackAdapter === false && d.submissions > 0))
-        assert.equal(info.n_ctx ?? info.context_window_size, context)
-        if (name === 'wllama') {
-          assert.ok(info.logs.some(s => s.includes(`offloaded ${info.n_layer + 1}/${info.n_layer + 1} layers to GPU`)))
-          assert.equal(info.threads, 8)
-        }
-      } else {
-        assert.equal(info.adapter.fallback, false)
-        assert.equal(info.context, context)
-        const pins = checkpoints[variant].files.map(f => f.sha256)
-        assert.deepEqual([info.sha256].flat(), pins)
-      }
+      validateBackend(entry, variant, context)
       const all = observations ? observations.map(t => observation(name, t)) : result.trials
       const firstUse = all.filter(t => observations ? t.warmup : t.round === 0)
       assert.equal(firstUse.length, 1)
@@ -120,6 +92,9 @@ export function render(trace, runs) {
 }
 
 if (import.meta.main) {
-  const [trace, ...runs] = process.argv.slice(2).map(path => JSON.parse(readFileSync(path)))
-  console.log(render(trace, runs))
+  const args = process.argv.slice(2)
+  const report = args[0] === '--diagnostic' ? diagnostic : render
+  if (report === diagnostic) args.shift()
+  const [trace, ...runs] = args.map(path => JSON.parse(readFileSync(path)))
+  console.log(report(trace, runs))
 }

@@ -130,10 +130,11 @@ context, cancellation and a fresh request.
 
 ## Timing results
 
-See the [monitored rerun at `3edb661`](evidence/long/3edb661/timing.md)
-for eligibility, load and first use, repeated requests, raw trials and
-startup failures. The larger-model comparison remains blocked by outside
-GPU activity. Keep [Series 3](benchmarks.md) as the published baseline.
+See the [balanced diagnostic measurements](evidence/long/paired/README.md)
+for cold, warm and long-context timings under contention. The
+[monitored rerun at `3edb661`](evidence/long/3edb661/timing.md)
+retains earlier single-load observations, eligibility and startup failures.
+[Series 3](benchmarks.md) remains the qualified browser baseline.
 
 ### Earlier observations at 4096 capacity
 
@@ -181,8 +182,8 @@ they add a document review with a Python worker, dialogue and incident
 log at 512, 1024, 2048 and 3840 input IDs plus 128 output IDs. At
 8192 run the short control and 7936 + 128. Count the template and
 compare SHA-256 of JSON-encoded ID arrays. Use greedy batch one,
-fresh cache positions, no drafting and no prefix reuse. Each engine
-loads once from local files. Record first use separately, then run
+fresh cache positions, no drafting and no prefix reuse. In the original
+protocol each engine loads once from local files. Record first use separately, then run
 the suite forward and backward. Report means of two matching warm
 trials. Reject EOS-shortened, mismatched or unstable budgets.
 
@@ -225,6 +226,24 @@ and [14B](https://huggingface.co/liodon-ai/Qwen2.5-14B-Instruct-ONNX/tree/ef3034
 liodon-ai repositories listed FP32 and FP16. This is a fixture limitation.
 No OOM or general engine incompatibility is inferred.
 
+## Diagnostic protocol
+
+When the Mac is busy, use [the matched schedule](../bench/long/schedule.js)
+under the monitor with `--excluded`. Each block loads Dawn, Chrome and
+an independent identical Chrome control. At 4096 the large models also
+load wllama and, for 7B, WebLLM. The second block reverses engine order
+and warm prompt order. Every slot loads anew, runs the same first request
+and one warm pass, then closes the model before the next slot. Soku
+replays each GPU timer once per load. The blocks supply two observations
+per metric, with a separate pair for the Chrome control. Local loading
+allows OS file caches and shader caches to remain warm.
+
+The [diagnostic report](../bench/long/diagnostic.js) requires both complete
+blocks, trace coverage, pinned inputs and matched settings. It presents
+individual measurements even under contention. No diagnostic can qualify
+for the idle report. The older two-engine sessions with complete timestamps
+can also be inspected separately as [single loads](evidence/long/3edb661/timing.md#historical-measurements-under-contention).
+
 ## Reproduction
 
 Install the [quickstart dependencies](../README.md#quickstart), then run
@@ -257,6 +276,25 @@ npm run bench:long -- 7 4096 dawn,chrome verify
 npm run bench:long -- 14 4096 dawn,chrome verify
 npm run bench:long -- 7 8192 dawn,chrome verify
 npm run bench:long -- 14 8192 dawn,chrome verify
+```
+
+For the diagnostic run, install the dependencies and prepare the
+models above. Use a clean checkout with no earlier `artifacts/long-*.json`
+records, including verification runs. Run the measurements serially.
+
+```sh
+mkdir -p artifacts
+for pair in 0.5-512 0.5-4096 1.5-512 1.5-4096 3-512 3-4096 \
+            7-4096 14-4096 7-512 14-512 7-8192 14-8192; do
+  python3 bench/tiles/quiet.py "artifacts/$pair.json" --excluded bench:long -- "${pair%-*}" "${pair#*-}" paired diagnostic
+  node bench/long/report.js --diagnostic "artifacts/$pair.json" artifacts/long-"$pair"-*.json
+done
+```
+
+For a qualified comparison attempt when the GPU is quiet, use the
+original protocol instead.
+
+```sh
 for size in 0.5 1.5 3 7 14; do
   for capacity in 512 4096; do
     python3 bench/tiles/quiet.py "artifacts/activity-$size-$capacity.json" bench:long -- "$size" "$capacity" dawn,chrome
