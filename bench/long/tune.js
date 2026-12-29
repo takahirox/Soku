@@ -116,7 +116,7 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
   const candidates = plans(variant)
   const names = arms.split(',')
   const screen = mode === 'screen'
-  const checking = mode === 'check' || mode === 'prefix'
+  const checking = mode === 'endurance' || mode === 'check' || mode === 'prefix'
   const orders = checking ? [names] : schedule(names)
   const runs = []
   const selected = cases.filter(c => screen ? c.promptIds.length === 512 :
@@ -143,6 +143,7 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
       const plan = gpu.batchPlan
       check(!gpu.batchFallback && !gpu.epilogueFallback && plan.chunk === prefillPlan.capacity &&
         plan.attention === (prefillPlan.tiles?.attention ?? prefillPlan.attention) &&
+        !!plan.epilogue?.cache === !!prefillPlan.epilogue?.cache &&
         !!plan.prune === !!prefillPlan.prune && !!plan.qkvTile === !!prefillPlan.tiles?.refine,
         'Fallback for ' + arm + ': ' + (gpu.batchFallback ?? gpu.epilogueFallback ?? JSON.stringify(plan)))
       const limits = {}
@@ -158,6 +159,13 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
         } else {
           result.short = await verify(model, cases[0].prompt, context, steps.short, data.subarray(0, steps.offset), 'verify')
           result.long = await verify(model, cases.at(-1).prompt, context, steps.long, data.subarray(steps.offset), 'oracle')
+          if (mode === 'endurance') {
+            const { prompt, promptIds } = cases.at(-1)
+            const free = await generate(model, { prompt, maxNewTokens: steps.long.length }, () => {})
+            check(String(free.promptIds) === String(promptIds) && free.ids.length === steps.long.length &&
+              free.reason === 'length' && free.ids[0] === result.long.decisions[0].greedy, 'Free continuation changed')
+            result.free = free.ids
+          }
         }
       } else {
         result.trials = []

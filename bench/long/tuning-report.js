@@ -33,13 +33,14 @@ export function report(trace, entry) {
     '### ' + [variant, context, engine, mode, clear ? 'quiet' : 'excluded diagnostic'].join(' · '),
     '', 'Revision `' + revision + '`. Outside GPU time exceeded 150 ms in ' +
       samples.filter(x => x > 150).length + '/' + samples.length + ' intervals.', '',
-    '| Input | Arm | GPU ms | GPU IDs/s | Paired GPU time Δ % (min…max) | TTFT ms | Decode IDs/s | Total ms | Last slab QKV / output / gate / down / attention ms | GPU bytes | Cancel / restart ms |',
-    '|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+    '| Input | Arm | GPU ms | GPU IDs/s | Paired GPU time Δ % (min…max) | Speedup | TTFT ms | Decode IDs/s | Total ms | Last slab QKV / output / gate / down / attention ms | GPU bytes | Cancel / restart ms |',
+    '|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   ]
   const candidates = plans(variant)
   for (const r of runs) {
     const plan = candidates[r.arm]
     assert.equal(r.adapter.fallback, false)
+    assert.equal(!!r.plan.epilogue?.cache, !!plan.epilogue?.cache)
     assert.equal(r.plan.chunk, plan.capacity)
     assert.equal(r.plan.attention, plan.tiles?.attention ?? plan.attention)
     assert.deepEqual(r.trials.map(t => t.length), lengths)
@@ -68,7 +69,7 @@ export function report(trace, entry) {
       const wall = ['ttftMs', 'decode', 'totalMs'].map(k => mode === 'screen' ? '—' : decimal(median(trials.map(t => t[k]))))
       const stages = ['qkv', 'output', 'gate', 'down', 'attention'].map(k => decimal(median(trials.map(t => t.stages[k]))))
       const cancel = ['cancel', 'restart'].map(k => decimal(median(rows.map(r => r[k]))))
-      lines.push('| ' + [length, name, decimal(ms), decimal(length * 1000 / ms), span, ...wall,
+      lines.push('| ' + [length, name, decimal(ms), decimal(length * 1000 / ms), span, (1 / (1 + median(delta) / 100)).toFixed(3) + '×', ...wall,
         stages.join(' / '), rows[0].bytes, cancel.join(' / ')].join(' | ') + ' |')
     }
   }
