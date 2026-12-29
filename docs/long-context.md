@@ -21,6 +21,15 @@ They exclude weights, scratch, readbacks, activations and driver overhead.
 
 ## Correctness
 
+The [post-tokenizer rerun](evidence/long/3edb661/README.md) measured
+the same source tree as `3edb661`. All five Q4_0 checkpoints matched
+llama.cpp on eight workloads and three repetitive inputs. Chrome and
+Dawn passed the 4096-position boundary, cached decode, overflow and
+restart checks at every size. Both larger models also passed at 8192
+and reproduced all 128 generated IDs from the earlier incident workload.
+See the [entry-point results](evidence/long/3edb661/README.md#bundled-entry-points)
+for the CLI and demo checks.
+
 Build the [offline CPU oracle](../tests/reference.cpp) against llama.cpp
 bb4caa754 as in [scaling](scaling.md). Use the exact first shard and sibling
 files. The oracle uses FP32 KV, disabled flash attention, and a fresh
@@ -41,7 +50,7 @@ input. Both [7B](evidence/long/long-7-8192-tokens-2026-12-29T01-38-20.450Z.json)
 and [14B](evidence/long/long-14-8192-tokens-2026-12-29T01-38-26.392Z.json)
 matched exactly.
 
-### Hardware checks
+### Earlier hardware checks
 
 At 4096 the 7B runs used `6ab12f1` and the 14B runs used `99c0eb3`. The intervening
 change added operator tests. Both engines selected 64-row slabs, fused QKV
@@ -119,14 +128,19 @@ publication checks on the deployed Pages revision after merge and
 Issue closure, including each model's download, cache reuse, long
 context, cancellation and a fresh request.
 
-## Observations at 4096 capacity
+## Timing results
 
-**Timing publication is blocked by outside GPU activity.** All five
-sessions exceeded the limit for consecutive samples. The 1.5B session
+See the [monitored rerun at `3edb661`](evidence/long/3edb661/timing.md)
+for eligibility, load and first use, repeated requests, raw trials and
+startup failures. The larger-model comparison remains blocked by outside
+GPU activity. Keep [Series 3](benchmarks.md) as the published baseline.
+
+### Earlier observations at 4096 capacity
+
+All five earlier sessions exceeded the limit for consecutive samples.
+The 1.5B session
 was explicitly diagnostic after the [startup check](evidence/long/quiet-1.5.json)
-did not qualify. Keep the separate [published baseline](benchmarks.md).
-Rerun on an idle GPU with thermal monitoring before drawing any latency
-or throughput conclusions.
+did not qualify.
 
 | Model | Revision | Dawn and Chrome raw trials | Other engines | Requested GPU bytes | Over-limit samples | Timings |
 |---|---|---|---|---:|---:|---|
