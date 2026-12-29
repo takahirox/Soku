@@ -14,13 +14,16 @@ function safeURL(url) {
   return url.split('?')[0]
 }
 
-export async function withDemo(base, test) {
+export async function withDemo(base, test, diskProfile = false) {
   // Pages serves static files without the local server's security headers.
   const server = base === '/' ? serve(0) : serve(0, base, {})
   await once(server, 'listening')
   let browser
   try {
-    browser = await chromium.launch({ channel: 'chrome', headless: true })
+    // Private contexts have a much smaller OPFS quota. An empty profile
+    // path asks Playwright for an isolated temporary directory.
+    const options = { channel: 'chrome', headless: true }
+    browser = diskProfile ? await chromium.launchPersistentContext('', options) : await chromium.launch(options)
     await test(browser, 'http://127.0.0.1:' + server.address().port + base)
   } finally {
     await browser?.close()

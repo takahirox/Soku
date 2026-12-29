@@ -38,7 +38,8 @@ for (const variant of selection.length ? selection : ['3b', '7b', '14b']) {
   }
   await withDemo('/Soku/', async (browser, url) => {
     const { page, requests, faults } = await openDemo(browser, url)
-    report.chrome = browser.version()
+    report.chrome = direct ? browser.browser().version() : browser.version()
+    report.profile = direct ? 'temporary disk' : 'private'
     page.setDefaultTimeout(1200000)
     for (const cached of direct ? [false, true] : [false]) {
       if (cached) await page.reload()
@@ -76,7 +77,7 @@ for (const variant of selection.length ? selection : ['3b', '7b', '14b']) {
       report[cached ? 'cached' : 'browser'] = { readyMs, result }
     }
     assert.deepEqual(faults, [])
-  })
+  }, direct)
   writeFileSync(`artifacts/entry-${variant}-${direct ? 'download' : 'local'}.json`, JSON.stringify(report) + '\n')
   console.log('PASS', variant, context, direct ? 'download and cache' : 'local and CLI')
 }
