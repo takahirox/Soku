@@ -5,9 +5,13 @@ of 64, and paired 32-key attention for slabs with at least 64 live rows.
 Shorter slabs retain 16-key attention. The last-layer suffix still
 computes one query.
 
-The [mixed FFN and projection study](refine.md) exercises optional
-128-row FFN tiles, 64-row prefixes and guarded QKV and output projections.
-These controls share the production scratch and submission policy.
+The [projection study](refine.md#repeated-generation) selects 32-row ×
+32-channel × 64-depth FP32 FMA tiles for combined QKV, final-layer
+KV and attention output on 3B slabs with at least 64 live rows.
+The final single query and shorter slabs use the original kernels.
+If limits or healthy setup prevent these tiles, retry the previous
+pruned graph at the same capacity. The 128-row FFN tiles and mixed
+prefixes remain experimental.
 
 The [subgroup experiments](subgroups.md) use the same browser and native
 device setup and batch graph. They leave the serial decoder unchanged.
