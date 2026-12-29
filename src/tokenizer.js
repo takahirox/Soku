@@ -14,6 +14,67 @@ export function chat(prompt) {
   return `<|im_start|>system\n${system}<|im_end|>\n<|im_start|>user\n${prompt}<|im_end|>\n<|im_start|>assistant\n`
 }
 
+// Keep the live symbols linked at their original byte positions. A merge
+// changes only the two neighboring pairs, so even a single long word takes
+// O(n log n) heap work instead of a full scan and splice per merge.
+function merge(symbols, ranks) {
+  const n = symbols.length
+  const prev = new Int32Array(n)
+  const next = new Int32Array(n)
+  const heap = []
+  function enqueue(i) {
+    if (i < 0 || next[i] === n) return
+    const rank = ranks.get(symbols[i] + ' ' + symbols[next[i]])
+    if (rank === undefined) return
+    // Rank first, then leftmost position. The maximum key for Qwen2
+    // (151387 ranks and at most 1 MiB per piece) is an exact JS integer.
+    const key = rank * n + i
+    let child = heap.length
+    while (child > 0) {
+      const parent = (child - 1) >> 1
+      if (heap[parent] <= key) break
+      heap[child] = heap[parent]
+      child = parent
+    }
+    heap[child] = key
+  }
+  function pop() {
+    const key = heap[0]
+    const last = heap.pop()
+    if (!heap.length) return key
+    let parent = 0
+    while (2 * parent + 1 < heap.length) {
+      let child = 2 * parent + 1
+      if (child + 1 < heap.length && heap[child + 1] < heap[child]) child++
+      if (last <= heap[child]) break
+      heap[parent] = heap[child]
+      parent = child
+    }
+    heap[parent] = last
+    return key
+  }
+
+  for (let i = 0; i < n; i++) {
+    prev[i] = i - 1
+    next[i] = i + 1
+    enqueue(i)
+  }
+  while (heap.length) {
+    const key = pop()
+    const i = key % n
+    const j = next[i]
+    // Each rank identifies one pair. Discard candidates invalidated by
+    // either neighbor merging since this candidate was queued.
+    if (!symbols[i] || j === n || ranks.get(symbols[i] + ' ' + symbols[j]) !== Math.floor(key / n)) continue
+    symbols[i] += symbols[j]
+    symbols[j] = ''
+    next[i] = next[j]
+    if (next[i] < n) prev[next[i]] = i
+    enqueue(prev[i])
+    enqueue(i)
+  }
+}
+
 export function tokenizer(meta, capacity = 512) {
   if (!meta['tokenizer.chat_template']?.includes(system)) throw Error('Unsupported chat template')
   const tokens = meta['tokenizer.ggml.tokens']
@@ -34,17 +95,9 @@ export function tokenizer(meta, capacity = 512) {
       }
       for (const [piece] of part.matchAll(pieces)) {
         const symbols = Array.from(encoder.encode(piece), byte => alphabet[byte])
-        // Merge the lowest-ranked adjacent pair, preferring its leftmost occurrence.
-        while (symbols.length > 1) {
-          let best = Infinity, position = -1
-          for (let i = 0; i + 1 < symbols.length; i++) {
-            const rank = ranks.get(symbols[i] + ' ' + symbols[i + 1])
-            if (rank < best) { best = rank; position = i }
-          }
-          if (position < 0) break
-          symbols.splice(position, 2, symbols[position] + symbols[position + 1])
-        }
+        if (symbols.length > 1) merge(symbols, ranks)
         for (const symbol of symbols) {
+          if (!symbol) continue
           if (!index.has(symbol)) throw Error('Unknown BPE token')
           ids.push(index.get(symbol))
         }

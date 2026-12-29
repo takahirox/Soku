@@ -72,6 +72,25 @@ test('tokenizer preserves adjacent control and user-defined literals but ignores
   assert.deepEqual(ids.filter(id => types[id] !== 1).map(id => tokens[id]),
     ['<|box_start|>', '<tool_call>', '</tool_call>'])
 })
+test('long BPE pieces keep rank and leftmost order without quadratic rescans', () => {
+  // Treat the chat wrapper as two literals to isolate the user piece.
+  // The four all-a rules are in the pinned Qwen2.5 rank order.
+  const tokens = [...chat('\0').split('\0'), 'a', 'aa', 'aaa', 'aaaa', 'aaaaaaaa', 'abcd']
+  const { encode } = tokenizer({
+    'tokenizer.chat_template': chat(''), 'tokenizer.ggml.tokens': tokens,
+    'tokenizer.ggml.token_type': [3, 3],
+    'tokenizer.ggml.merges': ['a a', 'aa aa', 'aa a', 'aaaa aaaa', 'b c', 'a b', 'c d', 'bc d', 'a bcd'],
+  }, 8192)
+  // A middle merge invalidates both original neighbors and enables new ones.
+  assert.deepEqual(encode('abcd'.repeat(4096)), [0, ...Array(4096).fill(7), 1])
+  const start = performance.now()
+  const ids = encode('a'.repeat(16384))
+  const odd = encode('a'.repeat(32767))
+  // Allow ample CI headroom. The old scan took seconds for 16 KiB alone.
+  assert.ok(performance.now() - start < 1000, 'Long repetitive BPE exceeded one second')
+  assert.deepEqual(ids, [0, ...Array(2048).fill(6), 1])
+  assert.deepEqual(odd, [0, ...Array(4095).fill(6), 5, 4, 1])
+})
 test('sampling is repeatable, greedy at zero and rejects non-finite logits', () => {
   const sequence = seed => {
     const sample = sampler(0.9, seed)

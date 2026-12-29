@@ -3,11 +3,21 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { checkpoints } from '../../src/artifacts.js'
 
-export function quiet(trace) {
+export function quiet(trace, run) {
   const samples = trace.samples.map(row => row[2])
+  if (trace.excluded || samples.some(ms => !Number.isFinite(ms) || ms < 0)) return false
   const start = samples.findIndex((ms, i) => ms <= 150 && samples[i - 1] <= 150 && samples[i - 2] <= 150)
-  return !trace.excluded && start >= 2 && samples.length > start + 1 &&
-    !samples.some((ms, i) => i > start && ms > 150 && samples[i + 1] > 150 && samples[i + 2] > 150)
+  if (start < 2 || samples.length <= start + 1 ||
+    samples.some((ms, i) => i > start && ms > 150 && samples[i + 1] > 150 && samples[i + 2] > 150)) return false
+  if (!run) return true
+
+  // quiet.py samples every two seconds. A missing interval could hide a
+  // sustained spike. Historical runs without an end time stay excluded.
+  const times = trace.samples.map(([utc]) => Date.parse(utc))
+  const begin = Date.parse(run.date)
+  const end = Date.parse(run.completedAt)
+  return times[start] <= begin && begin < end && end <= times.at(-1) &&
+    times.every((t, i) => i === 0 || (t > times[i - 1] && t - times[i - 1] < 4000))
 }
 
 function mean(values) {
@@ -46,9 +56,8 @@ export function render(trace, runs) {
     assert.deepEqual(inputs, first.inputs)
     assert.equal(trace.command[2], checkpoints[variant].size)
     assert.equal(Number(trace.command[3]), context)
-    const stamp = Date.parse(run.date)
-    assert.ok(Date.parse(trace.samples[0][0]) <= stamp && Date.parse(trace.samples.at(-1)[0]) >= stamp)
-    const eligible = run.mode === 'benchmark' && quiet(trace) && [system.thermal, run.thermalEnd].every(s => s.includes('No thermal warning') && s.includes('No performance warning'))
+    const eligible = run.mode === 'benchmark' && quiet(trace, run) &&
+      [system.thermal, run.thermalEnd].every(s => s.includes('No thermal warning') && s.includes('No performance warning'))
     if (run.error) {
       rows.push(`| ${variant} | ${engine} | ${context} | N/A | ${run.error} |`)
       continue
