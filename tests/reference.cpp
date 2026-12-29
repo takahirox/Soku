@@ -52,7 +52,9 @@ static bool save_kv(llama_model *model, const char *path) {
 int main(int argc, char **argv) {
     const bool kv = argc == 4 && std::string(argv[2]) == "--fp32-kv";
     const bool tokenize_only = argc == 4 && std::string(argv[3]) == "--tokenize-only";
-    const bool fp32 = (argc == 5 || argc == 6) && std::string(argv[3]) == "--fp32-logits";
+    const bool long_logits = argc == 6 && std::string(argv[3]) == "--long-logits";
+    const int capacity = long_logits ? 8192 : 512;
+    const bool fp32 = long_logits || ((argc == 5 || argc == 6) && std::string(argv[3]) == "--fp32-logits");
     const int steps = fp32 && argc == 6 ? std::stoi(argv[5]) : 16;
     if (steps < 1 || steps > 16) return 1;
     const bool save = fp32 || (argc == 5 && std::string(argv[3]) == "--logits");
@@ -83,9 +85,9 @@ int main(int argc, char **argv) {
                                         messages, 2, true, text.data(), text.size());
     if (len <= 0 || len >= int(text.size())) return 3;
     std::cout.write(text.data(), len);
-    std::vector<llama_token> ids(tokenize_only ? 8192 : 512);
+    std::vector<llama_token> ids(tokenize_only ? 8192 : capacity);
     int count = llama_tokenize(vocab, text.data(), len, ids.data(), ids.size(), false, true);
-    if (count <= 0 || (!tokenize_only && count > 512 - steps)) return 4;
+    if (count <= 0 || (!tokenize_only && count > capacity - steps)) return 4;
     std::cout << "IDS";
     for (int i = 0; i < count; i++) std::cout << ' ' << ids[i];
     std::cout << '\n';
@@ -95,7 +97,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     auto options = llama_context_default_params();
-    options.n_ctx = 512;
+    options.n_ctx = capacity;
+    if (long_logits) options.n_batch = capacity;
     if (fp32) {
         options.type_k = options.type_v = GGML_TYPE_F32;
         options.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;

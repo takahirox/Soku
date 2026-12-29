@@ -10,12 +10,15 @@ import { withChrome, openEngine } from '../compare/session.js'
 import { assets } from './assets.js'
 import { fixtures } from './fixtures.js'
 import { schedule } from './schedule.js'
+import { tune } from './tune.js'
 import { exercise } from './workload.js'
 
 const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
-const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark'] = process.argv.slice(2)
+const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark', arms] = process.argv.slice(2)
 const paired = engines === 'paired'
-assert.ok(paired ? mode === 'diagnostic' : ['benchmark', 'verify', 'oracle'].includes(mode))
+const tuning = ['screen', 'matrix', 'controls', 'check'].includes(mode)
+if (tuning) assert.ok(arms && engines.split(',').every(e => ['dawn', 'chrome'].includes(e)))
+assert.ok(tuning || (paired ? mode === 'diagnostic' : ['benchmark', 'verify', 'oracle'].includes(mode)))
 const context = Number(capacity)
 const variant = variantFor(size)
 const checkpoint = checkpoints[variant]
@@ -41,9 +44,9 @@ assert.equal(system.chip, 'Apple M4 Max')
 assert.equal(system.memory, '68719476736')
 mkdirSync('artifacts', { recursive: true })
 const routes = new Map()
-const options = { variant, context, cases, mode }
+const options = { variant, context, cases, mode, arms }
 const oracle = 'artifacts/' + size + '.f32'
-if (engines === 'tokens' || (!paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
+if (mode === 'check' || engines === 'tokens' || (!tuning && !paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
   const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
   assert.equal(version.status, 0)
   assert.match(version.stdout + version.stderr, /bb4caa754/)
@@ -55,7 +58,18 @@ if (system.oracle && engines !== 'tokens') {
   const [ids, ...steps] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
   assert.deepEqual(ids, cases[0].promptIds)
   assert.equal(steps.length, 8)
-  options.steps = steps
+  if (mode === 'check') {
+    const last = cases.at(-1)
+    const path = oracle + '.long'
+    const raw = execFileSync('artifacts/reference', [paths[0], last.prompt, '--long-logits', path, '2'],
+      { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+    const [ids, ...long] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
+    assert.deepEqual(ids, last.promptIds)
+    assert.equal(long.length, 2)
+    const short = readFileSync(oracle)
+    options.steps = { short: steps, offset: short.length / 4, long }
+    writeFileSync(oracle, Buffer.concat([short, readFileSync(path)]))
+  } else options.steps = steps
   routes.set('/logits', oracle)
 }
 const inputs = cases.map(({ promptIds, budget }) => ({ length: promptIds.length, budget, sha256: digest(promptIds) }))
@@ -82,7 +96,7 @@ for (const { engine, slot, block } of slots) {
       entry.result = { matched: cases.length, repetitiveMatched: checks.length }
     } else if (engine === 'dawn') {
       const { api } = await import('../../src/native.js')
-      entry.result = await exercise(options, { api, files: blobs, logits: options.steps && readFileSync(oracle) })
+      entry.result = await (tuning ? tune : exercise)(options, { api, files: blobs, logits: options.steps && readFileSync(oracle) })
     } else if (engine === 'chrome') {
       await withChrome(routes, async (browser, origin) => {
         system.chrome = browser.version()
@@ -95,8 +109,12 @@ for (const { engine, slot, block } of slots) {
           document.body.append(input)
         })
         await page.setInputFiles('input', paths)
-        entry.result = await page.evaluate(async input => (await import('/previous.js')).exercise(input), options)
-      }, 'bench/long/workload.js')
+        if (tuning) page.on('console', msg => { if (msg.type() === 'log') console.log(msg.text().slice(0, 100)) })
+        entry.result = await page.evaluate(async input => {
+          const module = await import('/previous.js')
+          return (input.arms ? module.tune : module.exercise)(input)
+        }, options)
+      }, tuning ? 'bench/long/tune.js' : 'bench/long/workload.js')
     } else {
       assert.ok(paired || (engine === 'competitors' && ['verify', 'benchmark'].includes(mode)))
       const { versions, files, artifacts } = await assets(size, engine !== 'wllama')
@@ -132,8 +150,8 @@ for (const { engine, slot, block } of slots) {
         }
       })
     }
-    const check = entry.result.correctness
-    if (check) {
+    const checks = mode === 'check' ? entry.result.runs.flatMap(r => [r.short, r.long]) : [entry.result.correctness]
+    for (const check of checks.filter(Boolean)) {
       for (const d of check.decisions) {
         assert.ok(d.rms <= 0.5 && d.max <= 3, 'Oracle logit bounds exceeded')
         if (d.margin > 1) assert.equal(d.greedy, d.id)

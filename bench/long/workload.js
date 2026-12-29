@@ -19,7 +19,7 @@ function differences(prediction, reference) {
   return { max, rms }
 }
 
-async function verify(model, prompt, context, steps, logits, mode) {
+export async function verify(model, prompt, context, steps, logits, mode) {
   const { prefill, forward, tokens } = model
   const greedy = sampler(0, 42)
   const ids = tokens.encode(prompt)

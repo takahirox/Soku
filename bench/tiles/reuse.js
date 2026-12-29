@@ -20,7 +20,7 @@ function check(ok, message) {
 
 // Timestamp the body of each actual prefill slab on a separate replay.
 // Exclude the last-row copy, output projection, selection and readback.
-export async function gpuPrefill(model, ids, chunk) {
+export async function gpuPrefill(model, ids, chunk, execute) {
   const { gpu } = model
   const { device } = gpu
   if (!device.features.has('timestamp-query')) return
@@ -31,7 +31,8 @@ export async function gpuPrefill(model, ids, chunk) {
   let next = 0
   gpu.prefillPass = () => ({ timestampWrites: { querySet, beginningOfPassWriteIndex: next++, endOfPassWriteIndex: next++ } })
   try {
-    await model.prefill(ids, undefined, chunk)
+    if (execute) await execute()
+    else await model.prefill(ids, undefined, chunk)
     check(next === count, 'Unexpected slab count')
     const encoder = device.createCommandEncoder()
     encoder.resolveQuerySet(querySet, 0, count, resolve, 0)
