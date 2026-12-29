@@ -9,11 +9,13 @@ import { tokenizer } from '../../src/tokenizer.js'
 import { withChrome, openEngine } from '../compare/session.js'
 import { assets } from './assets.js'
 import { fixtures } from './fixtures.js'
+import { schedule } from './schedule.js'
 import { exercise } from './workload.js'
 
 const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
 const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark'] = process.argv.slice(2)
-assert.ok(['benchmark', 'verify', 'oracle'].includes(mode))
+const paired = engines === 'paired'
+assert.ok(paired ? mode === 'diagnostic' : ['benchmark', 'verify', 'oracle'].includes(mode))
 const context = Number(capacity)
 const variant = variantFor(size)
 const checkpoint = checkpoints[variant]
@@ -41,7 +43,7 @@ mkdirSync('artifacts', { recursive: true })
 const routes = new Map()
 const options = { variant, context, cases, mode }
 const oracle = 'artifacts/' + size + '.f32'
-if (engines === 'tokens' || (checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
+if (engines === 'tokens' || (!paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
   const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
   assert.equal(version.status, 0)
   assert.match(version.stdout + version.stderr, /bb4caa754/)
@@ -57,9 +59,12 @@ if (system.oracle && engines !== 'tokens') {
   routes.set('/logits', oracle)
 }
 const inputs = cases.map(({ promptIds, budget }) => ({ length: promptIds.length, budget, sha256: digest(promptIds) }))
-for (const engine of engines.split(',')) {
+const slots = paired ? schedule(size, context) : engines.split(',').map(engine => ({ engine }))
+for (const { engine, slot, block } of slots) {
+  system.thermal = command('pmset', '-g', 'therm')
+  options.block = block
   const date = new Date().toISOString()
-  const entry = { revision, date, system, variant, context, inputs, engine, mode, verified }
+  const entry = { revision, date, system, variant, context, inputs, engine, mode, verified, slot, block }
   console.log(date, variant, context, engine)
   try {
     if (engine === 'tokens') {
@@ -93,9 +98,8 @@ for (const engine of engines.split(',')) {
         entry.result = await page.evaluate(async input => (await import('/previous.js')).exercise(input), options)
       }, 'bench/long/workload.js')
     } else {
-      assert.equal(engine, 'competitors')
-      assert.ok(['verify', 'benchmark'].includes(mode))
-      const { versions, files, artifacts } = await assets(size)
+      assert.ok(paired || (engine === 'competitors' && ['verify', 'benchmark'].includes(mode)))
+      const { versions, files, artifacts } = await assets(size, engine !== 'wllama')
       entry.versions = versions
       entry.artifacts = artifacts
       entry.result = []
@@ -104,6 +108,7 @@ for (const engine of engines.split(',')) {
       await withChrome(files, async (browser, origin) => {
         system.chrome = browser.version()
         for (const [name, config] of Object.entries(settings)) {
+          if (paired && name !== engine) continue
           // Use a separate temporary Chrome disk profile for MLC weights.
           // Private Cache Storage and OPFS both failed at this size.
           const profile = name === 'webllm' && await chromium.launchPersistentContext('', {
@@ -113,6 +118,7 @@ for (const engine of engines.split(',')) {
             const session = await openEngine(profile || browser, origin, name, config, paths)
             if (profile) session.result.profile = 'temporary disk'
             const orders = [cases.slice(0, 1)]
+            if (paired) orders.push(block === 1 ? cases : [...cases].reverse())
             if (mode === 'benchmark') orders.push(cases, [...cases].reverse())
             for (const order of orders) {
               for (const fixture of order)
