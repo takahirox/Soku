@@ -2,8 +2,9 @@
 
 The [measured source tree](README.md) matches `3edb661`. This rerun
 attempted every combination in the [serial matrix](../../../long-context.md#reproduction)
-on 2026-12-29. **The requested larger-model comparison remains blocked.**
-Keep [Series 3](../../../benchmarks.md) as the baseline.
+on 2026-12-29. The results below preserve the original idle classification.
+See the [balanced diagnostic trials](../paired/README.md) for the follow-up
+under contention. [Series 3](../../../benchmarks.md) remains the baseline.
 
 ## Coverage
 
@@ -110,7 +111,27 @@ node bench/long/report.js "$d/retry-0.5-512.json" "$d/retry-0.5-512-chrome.json"
 node bench/long/report.js "$d/retry-7-4096.json" "$d/retry-7-4096-chrome.json" "$d/retry-7-4096-dawn.json"
 ```
 
-Repeat the missing and excluded sessions on the reference Mac when
-outside GPU activity stays low. Keep each complete trace, verify both
-thermal readings, and use the same IDs, output budgets and context
-when matching the engines.
+## Historical measurements under contention
+
+The diagnostic path recovers the completed [7B](retry-7-4096.md),
+[14B](activity-14-4096.md) and [14B retry](retry-14-4096.md) observations.
+It counts all trace intervals including startup. The eligibility table
+above counts over-limit intervals only after startup. These older sessions
+loaded each engine once, checked prompt IDs in the runner and saved the
+expected hashes. They cannot establish independent baseline variability.
+At 3840 + 128, Dawn 14B total times ranged from 95.4 to 107.6 seconds in
+the first session and 43.6 to 46.8 seconds in the retry. Neither session
+supports a speedup claim.
+
+```sh
+d=docs/evidence/long/3edb661
+for size in 7 14; do
+  node bench/long/report.js --diagnostic "$d/retry-$size-4096.json" "$d"/retry-$size-4096-*.json
+done
+node bench/long/report.js --diagnostic "$d/activity-14-4096.json" "$d"/long-14-4096-*.json
+```
+
+Under [the updated guidance](https://github.com/takahirox/Soku/issues/70#issuecomment-8172319688),
+use monitored paired diagnostics when idle qualification is unavailable.
+Retry incomplete blocks or invalid observations after correcting their
+cause. A quieter interval is useful for a future qualified comparison.
