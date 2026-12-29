@@ -13,6 +13,16 @@ If limits or healthy setup prevent these tiles, retry the previous
 pruned graph at the same capacity. The 128-row FFN tiles and mixed
 prefixes remain experimental.
 
+The [long-context study](long-context.md#tuned-long-prefill-73) extends
+the 128-row fused graph and projection tiles to the 7B and 14B
+geometries. On slabs of at least 64 rows, one workgroup handles two
+tokens and every query head in one KV group. Each stripe scores one key per lane
+and accumulates 128 output channels. A single FP32 panel holds K
+and then V for all stripes. At seven heads the 16-key version uses
+224 lanes and 9,984 bytes of workgroup storage. At five heads the
+8-key version also stages queries and uses 80 lanes and 9,856 bytes. Short slabs use combined attention. Device limits and
+shader setup govern eligibility independently of Q4 weight layout.
+
 The [subgroup experiments](subgroups.md) use the same browser and native
 device setup and batch graph. They leave the serial decoder unchanged.
 
@@ -63,7 +73,7 @@ rotated keys and unchanged values at that position. The [RoPE table
 experiment](rope.md) changes coefficient retrieval for batch prefill only.
 The serial graph always computes FP32 sine and cosine directly.
 Attention scales by the inverse square root of the channel count, maps
-5 to 8 query heads to each KV head and requires 64 or 128 lanes.
+5 to 8 query heads to each KV head and uses 64 or 128 lanes for decode.
 
 [3B tiled attention](attention.md) reuses the FP32 cache and uniform
 buffer. Each group processes four query rows and up to 16 keys at
@@ -99,8 +109,8 @@ uses signed bytes. The original path reads the 18- and 34-byte blocks
 from u32 storage and unpacks only the terms in use. F16 weights and scales
 use `unpack2x16float`. All accumulation, residuals and KV use f32.
 Batched Q4 projections can narrow local inputs and expand weights in
-FP16 with the [mixed-precision schedule](mixed.md). On the fused 3B
-path the [RMSNorm and SwiGLU stores](precision.md) clamp FP32 results
+FP16 with the [mixed-precision schedule](mixed.md). On the fused 3B, 7B and 14B
+paths the [RMSNorm and SwiGLU stores](precision.md) clamp FP32 results
 to the finite half range and round directly into reusable FP16 slabs.
 The grouped QKV, gate/up and down kernels load these operands directly.
 All production panel products and sums use FP32.
@@ -131,7 +141,7 @@ Failed setup retries the original fused dot pair with the selected
 down kernel before considering further fallbacks.
 
 The [shared loader](../src/model.js) selects 128 rows for optimized
-mixed 3B. The original workgroup order is unchanged. The 256-row plan
+mixed 3B, 7B and 14B. The original workgroup order is unchanged. The 256-row plan
 remains an experiment. A smaller request chunk leaves capacity intact.
 A short final slab passes its actual length and absolute start to
 the shaders. The last live residual feeds prediction.
@@ -157,7 +167,7 @@ retry the previous narrow fused graph before further fallback. The
 other projections, checkpoint layouts, smaller defaults, serial FFN
 and KV precision are unchanged.
 
-On eligible 3B devices the [selected epilogue](epilogue.md) combines
+On eligible 3B, 7B and 14B graphs the [selected epilogue](epilogue.md) combines
 the second dispatch with the next layer's attention normalization in
 one 128-lane workgroup per row. Only live rows enter the fused dispatch.
 The final layer still writes the residual for the serial output head.
@@ -282,7 +292,7 @@ creation still follows validation in both runtimes. See the
 4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
    verified Q4_0 prompts of at least **16 IDs after formatting** when the
    device supports batching. Chunks contain up to 128 IDs on optimized
-   3B and 64 on the other models. On Q4 models
+   3B, 7B and 14B and 64 on smaller models. On Q4 models
    the loader requests `shader-f16` when advertised and retries device
    creation without it if needed. The [measured panels](mixed.md#screening-results)
    vary by projection and model width. With sufficient bindings, one
@@ -293,7 +303,7 @@ creation still follows validation in both runtimes. See the
    selects the 16 × 32 × 32 FP32 graph. Limited
    activation bindings can require the original four-token, 32-row graph.
    Even a one-token user message clears
-   this threshold with the pinned chat template. Eligible 3B models
+   this threshold with the pinned chat template. Eligible 3B, 7B and 14B models
    prepare both graphs together at load. If limits, compilation or
    allocation prevent 128 rows on a healthy device, the loader retries
    the same optimized graph at 64 with a fresh shared FP32 cache before
