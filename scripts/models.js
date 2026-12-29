@@ -12,7 +12,7 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : ['q4_0',
     try {
       const start = performance.now()
       if (download) {
-        console.log('Downloading', name)
+        console.error('Downloading', name)
         execFileSync('curl', ['-fsSL', '--retry', '2', '-o', input, url])
       }
       const verify = performance.now()

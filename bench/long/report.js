@@ -35,12 +35,13 @@ export function render(trace, runs) {
       continue
     }
     const entries = engine === 'competitors' ? result : [{ name: engine, info: result.info }]
-    for (const { name, info, observations, devices, error } of entries) {
+    for (const { name, info, observations, devices, inferenceRequests, error } of entries) {
       if (error || !eligible) {
         rows.push(`| ${variant} | ${name} | ${context} | N/A | ${error ?? 'Excluded by activity or thermal protocol'} |`)
         continue
       }
       if (observations) {
+        assert.equal(inferenceRequests, 0)
         assert.ok(devices.some(d => d.isFallbackAdapter === false && d.submissions > 0))
         assert.equal(info.n_ctx ?? info.context_window_size, context)
         if (name === 'wllama') {

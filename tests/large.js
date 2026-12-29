@@ -8,11 +8,13 @@ import { withDemo, openDemo } from './smoke.js'
 import oracle from './oracle.json' with { type: 'json' }
 
 const direct = process.argv.includes('--download')
+const requested = process.argv.find(arg => arg.startsWith('--context='))?.slice('--context='.length)
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const { prompt, promptIds } = oracle.q4_0
 const selection = process.argv.filter(v => Object.hasOwn(checkpoints, v))
 for (const variant of selection.length ? selection : ['3b', '7b', '14b']) {
-  const { files, context } = checkpoints[variant]
+  const { files, context: defaultContext } = checkpoints[variant]
+  const context = requested ? Number(requested) : defaultContext
   const paths = files.map(f => 'models/' + f.name)
   const report = { revision, variant, context }
   function check(result) {
@@ -29,7 +31,7 @@ for (const variant of selection.length ? selection : ['3b', '7b', '14b']) {
   }
   if (!direct) {
     const result = spawnSync('dist/soku', ['--model', paths[0], '--prompt', prompt,
-      '--max-new-tokens', '16'], { encoding: 'utf8' })
+      '--max-new-tokens', '16', ...(requested ? ['--context', requested] : [])], { encoding: 'utf8' })
     assert.equal(result.status, 0, result.stderr.slice(-300))
     report.native = JSON.parse(result.stderr.trim().split('\n').at(-1))
     check(report.native)
@@ -44,6 +46,7 @@ for (const variant of selection.length ? selection : ['3b', '7b', '14b']) {
     for (const cached of direct ? [false, true] : [false]) {
       if (cached) await page.reload()
       if (variant !== '3b') await page.selectOption('#model', variant)
+      if (requested) await page.selectOption('#context', requested)
       assert.equal(await page.inputValue('#context'), String(context))
       const before = requests.length
       const start = performance.now()
@@ -78,6 +81,7 @@ for (const variant of selection.length ? selection : ['3b', '7b', '14b']) {
     }
     assert.deepEqual(faults, [])
   }, direct)
-  writeFileSync(`artifacts/entry-${variant}-${direct ? 'download' : 'local'}.json`, JSON.stringify(report) + '\n')
+  const suffix = requested ? '-' + context : ''
+  writeFileSync(`artifacts/entry-${variant}-${direct ? 'download' : 'local'}${suffix}.json`, JSON.stringify(report) + '\n')
   console.log('PASS', variant, context, direct ? 'download and cache' : 'local and CLI')
 }
