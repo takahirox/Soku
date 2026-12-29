@@ -5,6 +5,10 @@ of 64, and paired 32-key attention for slabs with at least 64 live rows.
 Shorter slabs retain 16-key attention. The last-layer suffix still
 computes one query.
 
+The [mixed FFN and projection study](refine.md) exercises optional
+128-row FFN tiles, 64-row prefixes and guarded QKV and output projections.
+These controls share the production scratch and submission policy.
+
 The [subgroup experiments](subgroups.md) use the same browser and native
 device setup and batch graph. They leave the serial decoder unchanged.
 

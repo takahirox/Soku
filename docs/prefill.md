@@ -5,6 +5,10 @@ of 64, and paired 32-key attention for slabs with at least 64 live rows.
 Shorter slabs retain 16-key attention. The last-layer suffix still
 computes one query.
 
+The [mixed FFN and projection study](refine.md) exercises optional
+128-row FFN tiles, 64-row prefixes and guarded QKV and output projections.
+These controls share the production scratch and submission policy.
+
 Optimized mixed 3B Q4_0 prefill defaults to **128 IDs per submission**
 in both the CLI and web demo. A 225-ID prompt runs 128 + 97 rows, a
 480-ID prompt runs 128 + 128 + 128 + 96, and a 42-ID prompt uses just
