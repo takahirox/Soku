@@ -49,6 +49,18 @@ export function captureFFN(device, buffers) {
   const bind = device.createBindGroup.bind(device)
   device.createBindGroup = desc => {
     const args = desc.entries.map(e => e.resource.buffer)
+    // Keep the last QKV input live by directing only the last FFN
+    // normalization and its consumers to a separate capture buffer.
+    if (buffers.refine) {
+      if (desc.label === 'batch.qkv') buffers.qkv = args
+      if (desc.label === 'matmul.q4_0' && args[1].label.endsWith('attn_output.weight')) buffers.output = args
+      if (desc.label === 'rms' && args[1].label === 'blk.35.ffn_norm.weight' && args[2].size === 128 * 2048 * 2) {
+        buffers.norm = device.createBuffer({ size: args[2].size, usage: GPUBufferUsage.STORAGE })
+        desc.entries[2].resource.buffer = buffers.norm
+      }
+      if (buffers.norm && ['batch.swiglu', 'gate.tail'].includes(desc.label))
+        desc.entries[0].resource.buffer = args[0] = buffers.norm
+    }
     if (desc.label === 'attention') buffers.attention = args
     if (desc.label === 'batch.swiglu') buffers.gate = args
     if (desc.label === 'gate.tail') buffers.step = args[4]

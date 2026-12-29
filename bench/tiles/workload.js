@@ -1,3 +1,4 @@
+import { matchesRefinements } from './refine.js'
 import { screenWide } from './wide-screen.js'
 import { captureFFN, liveChunk, screenSlabs, traceGrids } from './slabs.js'
 import { screenEpilogue } from './epilogue.js'
@@ -28,7 +29,8 @@ async function open(api, read, variant, plan, feature) {
       const device = await adapter.requestDevice({
         ...options, requiredFeatures: [...requiredFeatures, ...(options.requiredFeatures ?? [])],
       })
-      if (feature === 'slabs') captureFFN(device, buffers)
+      if (feature === 'refine') buffers.refine = true
+      if (buffers.refine || feature === 'slabs') captureFFN(device, buffers)
       return device
     },
   }) }
@@ -169,9 +171,9 @@ function stats(values) {
   return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) }
 }
 
-export async function run(api, read, { wide, panels, slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
+export async function run(api, read, { refine, wide, panels, slabs, epilogue, head, variant, fixtures, arms, schedule, stopSchedule, screen, mixed, combined, rope, precision, attention, expected, products, reuse, down, gate, subgroups }) {
   if (slabs && screen) {
-    const current = await open(api, read, variant, arms.A, 'slabs')
+    const current = await open(api, read, variant, arms.A, refine ? 'refine' : 'slabs')
     try {
       if (wide) return await screenWide(current, fixtures.near.promptIds)
       return await screenSlabs(current, fixtures.near.promptIds, panels)
@@ -276,6 +278,7 @@ export async function run(api, read, { wide, panels, slabs, epilogue, head, vari
     const plan = masked ? expected : arms[arm] ?? expected
     const pruned = Boolean(plan?.prune)
     const skipped = pruned ? prefillSubmissions - 1 : 0
+    if (refine) check(matchesRefinements(batchPlan, plan.tiles?.refine), 'Unexpected tile refinement')
     if (wide) for (const op of ['gate', 'down']) {
       const tile = plan.tiles?.[op]
       check(Boolean(tile) === Boolean(batchPlan[op]?.tile) &&

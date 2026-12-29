@@ -1,5 +1,5 @@
-import { useTile } from '../../src/tiles.js'
-import { gateKernel, gateResources, gateTiles } from '../../src/gate.js'
+import { ffnPrefix, useTile } from '../../src/tiles.js'
+import { gateKernel, gateResources, narrowGateTiles } from '../../src/gate.js'
 import { split } from '../../src/q4.js'
 import { downArms } from './down.js'
 import { selectedPlan } from './precision.js'
@@ -21,21 +21,23 @@ export function gateArms(size, mode) {
 
 export function gateWork(rows, n, m, plan) {
   const { tail = 'fixed', parts = 1 } = plan ?? {}
-  const large = useTile(plan?.tile, rows)
-  const { channels, depth } = large ? plan.tile : { channels: 32, depth: 32 }
-  const tiles = large ? [{ rows: plan.tile.rows, groups: rows / plan.tile.rows, live: rows, offset: 0, guarded: false }] :
-    gateTiles(rows, tail)
+  const prefix = ffnPrefix(plan ?? {}, rows)
+  const wide = useTile(plan?.full, rows) ? plan.full : plan?.tile
+  const tiles = narrowGateTiles(rows, plan ?? { tail })
+  if (prefix) tiles.unshift({ rows: wide.rows, groups: prefix / wide.rows, live: prefix, offset: 0, guarded: false })
+  const channels = t => prefix && !t.offset ? wide.channels : 32
+  const depth = t => prefix && !t.offset ? wide.depth : 32
   const dispatched = tiles.reduce((total, t) => total + t.rows * t.groups, 0)
   const computed = tail === 'fixed' || (tail === 'adaptive' && rows % 32 > 16) ? dispatched : rows
   const accessed = plan ? rows : dispatched
   const partialBytes = parts > 1 ? rows * parts * m * 8 : 0
   return {
     rows, dispatched, computed, tiles,
-    groups: [...tiles.map(t => [m / channels, t.groups * parts]), ...(parts > 1 ? [[Math.ceil(m / 256), rows]] : [])],
+    groups: [...tiles.map(t => [m / channels(t), t.groups * parts]), ...(parts > 1 ? [[Math.ceil(m / 256), rows]] : [])],
     k: Array.from({ length: parts + 1 }, (_, p) => 32 * Math.floor(p * n / 32 / parts)),
-    workgroupBytes: tiles.map(t => (t.rows + channels * 2) * depth * 2),
+    workgroupBytes: tiles.map(t => (t.rows + channels(t) * 2) * depth(t) * 2),
     logicalBytes: { weights: tiles.reduce((total, t) => total + t.groups, 0) * n * m / 32 * 36,
-      inputs: accessed * n * 2 * m / channels, partialWrite: partialBytes, partialRead: partialBytes, output: accessed * m * 2 },
+      inputs: tiles.reduce((sum, t) => sum + (plan ? t.live : t.rows * t.groups) * n * 2 * m / channels(t), 0), partialWrite: partialBytes, partialRead: partialBytes, output: accessed * m * 2 },
   }
 }
 

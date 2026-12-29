@@ -1,3 +1,4 @@
+import { fullTiles } from '../bench/tiles/refine.js'
 import { ffnTile } from '../src/tiles.js'
 import { downTiles } from '../bench/tiles/wide.js'
 import { verifyOrdering } from './ordering.js'
@@ -16,7 +17,7 @@ function check(ok, reason) {
 // The first K/32 channels select one block each. An all-ones input
 // fingerprints missing or duplicate blocks independently of partition math.
 async function exercise(gpu, records, n, m, packed) {
-  const capacity = 64, blocks = n / 32
+  const capacity = packed && !gpu.info.subgroups ? 128 : 64, blocks = n / 32
   const data = new DataView(new ArrayBuffer(m * blocks * 18))
   for (let col = 0; col < m; col++) for (let b = 0; b < blocks; b++) {
     const offset = (col * blocks + b) * 18
@@ -32,7 +33,7 @@ async function exercise(gpu, records, n, m, packed) {
   x[2 * n] = 65504
   const y = Float32Array.from({ length: capacity * m }, (_, i) => Math.cos(i / 7))
   const expected = []
-  for (const row of [0, 1, 2, 15, 16, 31, 32, 34]) {
+  for (const row of [0, 1, 2, 15, 16, 31, 32, 34, 63, 64, 94, 95, 96, 126, 127].filter(r => r < capacity)) {
     for (const col of new Set([0, 3, 15, 16, blocks - 1, blocks, blocks + 1, m - 1])) {
       let sum = 0
       for (let k = 0; k < n; k++) {
@@ -59,8 +60,8 @@ async function exercise(gpu, records, n, m, packed) {
     cases.add(JSON.stringify({ shape: geometry(16, 32, 64), parts: 8, fma: true, order }))
   if (!gpu.info.subgroups) for (const panel of ['major', 'padded'])
     cases.add(JSON.stringify({ shape: geometry(16, 32, 64), parts: 8, fma: true, panel }))
-  if (packed && !gpu.info.subgroups) for (const tile of Object.values(downTiles))
-    cases.add(JSON.stringify({ shape: geometry(16, 32, 64), parts: 8, fma: true, tile }))
+  if (packed && !gpu.info.subgroups) for (const tile of [...Object.values(downTiles), ...Object.values(fullTiles)])
+    cases.add(JSON.stringify({ shape: geometry(16, 32, 64), parts: 8, fma: true, tile, prefix: tile === downTiles.tall }))
   for (const layout of [gguf, split]) {
     const bytes = new Uint8Array(data.buffer)
     const weight = buffer(layout.pack ? layout.pack(bytes) : bytes)
@@ -69,11 +70,13 @@ async function exercise(gpu, records, n, m, packed) {
       const plan = downResources(down, shape, n, m, capacity, gpu.device.limits)
       if (down.tile) {
         plan.tile = ffnTile(down.tile, false, n, m, capacity, gpu.device.limits)
+        plan.prefix = down.prefix
+        plan.capacity = capacity
         check(plan.tile, 'Unsupported test tile')
       }
       if (gpu.info.subgroups) plan.shuffle = true
       check(plan, 'Invalid test schedule ' + entry)
-      for (const rows of down.tile ? [35, 64] : [35])
+      for (const rows of down.prefix ? [65, 95, 96, 97, 127] : down.tile ? [35, 64, 128] : [35])
       for (const mode of ['write', 'bias', 'add']) {
         const output = buffer(y)
         const args = [input, weight, output]
@@ -94,6 +97,7 @@ async function exercise(gpu, records, n, m, packed) {
         if (plan.parts > 1) check(values.subarray(rows * m).every((v, j) => v === y[rows * m + j]), 'Tail overwrite')
         let maxScaledError = 0
         for (const [i, sum] of expected) {
+          if (i >= rows * m) continue
           const target = Math.fround(sum + extra(i))
           const error = Math.abs(values[i] - target) / (1 + Math.abs(target))
           check(error <= 2e-4, [entry, mode, n, i, values[i], target].join(' '))

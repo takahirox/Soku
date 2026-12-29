@@ -1,3 +1,5 @@
+import { expandedFixture } from './expanded.js'
+import { refineArms, matchesRefinements } from '../bench/tiles/refine.js'
 import { wideArms } from '../bench/tiles/wide.js'
 import { panelArms, slabPlan } from '../bench/tiles/slabs.js'
 import { epilogueArms } from '../bench/tiles/epilogue.js'
@@ -22,7 +24,7 @@ import { scalingProtocol } from '../bench/compare/protocol.js'
 
 // Playwright serializes this function. Run the same checks with the bundled
 // browser module and the native module, returning only bounded diagnostics.
-async function exercise({ wide, panels, slabs, epilogue, previous, head, variant, fixture, steps, plans, boundaryIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
+async function exercise({ refine, wide, panels, slabs, epilogue, previous, head, variant, fixture, steps, plans, boundaryIds, extras, combined, attention, reuse, down, gate, subgroups, rope, products, precision, sampleWeights }, native) {
   const paired = slabs || epilogue || head || reuse || down || gate || subgroups
   const { load, generate, sampler } = native?.runtime ?? await import('/soku.js')
   const read = native?.read ?? (async path => new Uint8Array(await (await fetch(path)).arrayBuffer()))
@@ -186,6 +188,7 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
       if (gate || head || epilogue) lengths.add(224)
       if (head) for (const t of head.thresholds) for (const offset of [-1, 0, 1]) lengths.add(t + offset)
       if (panels) lengths.add(1)
+      if (refine) for (const n of [31, 95, 96, 97]) lengths.add(n)
       const cases = [...lengths].filter(n => n <= 511).map(n => edge.slice(0, n))
       const references = []
       for (const ids of cases) {
@@ -251,7 +254,9 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
           const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', values)).toHex()
           // Regrouping the softmax changes rounding. Require identical cache
           // bytes within each attention schedule and compare both to llama.cpp.
-          const family = wide && plans.find(p => p.arm === currentArm).tiles?.attention
+          const tiles = wide && plans.find(p => p.arm === currentArm).tiles
+          // FMA and different split boundaries also change FP32 rounding.
+          const family = refine ? [tiles.refine?.qkv?.fma, tiles.refine?.down?.full?.depth] : tiles?.attention
           const key = [family, length, chunk].join('/')
           if (!digests.has(key)) digests.set(key, hash)
           check(hash === digests.get(key), 'Cache mismatch at ' + key)
@@ -263,7 +268,7 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = wide ? prefillPlan.arm === 'D' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
+        const production = refine ? prefillPlan.arm === 'C' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const buffers = []
@@ -436,7 +441,7 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
             boundaries.push({ length: 512, ...await verifyCache(gpu, buffers, 512),
               prefill: measure(vector, await model.prefill(ids), true) })
           }
-          if (slabs) for (const chunk of [33, 64, 65, 128, 129, 256].filter(n => n < effective.capacity)) {
+          if (slabs) for (const chunk of [33, 64, 65, ...(refine ? [95, 96, 97] : []), 128, 129, 256].filter(n => n < effective.capacity)) {
             const initial = await prefill(edge, undefined, chunk)
             check(gpu.batchPlan.chunk === chunk && gpu.batchPlan.capacity === effective.capacity, 'Incorrect live chunk')
             const cache = panels && await verifyCache(gpu, buffers, edge.length, chunk)
@@ -446,6 +451,9 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
               decode: measure(next, ref.next, true) })
           }
           // Re-evaluate row 32 after changing only later rows of a slab.
+          // A 97-row custom chunk and a full slab can use different K
+          // partitions. Hold the geometry fixed for the causality check.
+          if (refine) await prefill(edge)
           const prefix = await forward(edge[32], 32, true)
           await prefill(edge.map((id, i) => i > 32 ? 17 : id))
           check(compare(prefix, await forward(edge[32], 32, true)) === 0, 'Future-token leak')
@@ -565,7 +573,8 @@ async function exercise({ wide, panels, slabs, epilogue, previous, head, variant
           recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.subgroupFallback, bytes: gpu.bytes })
         } finally { masked.gpu.close() }
       }
-      if (epilogue || slabs) for (const plan of panels ? [plans.find(p => p.arm === 'D')] : slabs ?
+      if (epilogue || slabs) for (const plan of panels ?
+        [plans.find(p => p.arm === 'D'), ...(refine ? [undefined] : [])] : slabs ?
         [plans.find(p => p.arm === 'D'), plans.find(p => p.arm === 'P')] :
         plans.filter(p => ['L256Both', 'L128B1'].includes(p.arm))) {
         // Reject the last fused binding, after serial and most of batch
@@ -712,7 +721,8 @@ const alternate = args[0] === '--alternate'
 const reuse = alternate || args[0] === '--reuse'
 const down = args[0] === '--down'
 const gate = args[0] === '--gate'
-const wide = args[0] === '--wide'
+const refine = args[0] === '--refine'
+const wide = refine || args[0] === '--wide'
 const panels = wide || args[0] === '--panels'
 const slabs = panels || args[0] === '--slabs'
 const epilogue = args[0] === '--epilogue'
@@ -742,7 +752,9 @@ const selected = args.length ? args : sizes
 for (const size of selected) {
   if (wide) {
     assert.equal(size, '3')
-    plans = Object.entries(wideArms(size)).map(([arm, plan]) => ({ arm, ...plan }))
+    const base = wideArms(size).D
+    const arms = refine ? refineArms(size, base, 'verify') : wideArms(size)
+    plans = Object.entries(arms).map(([arm, plan]) => ({ arm, ...(plan ?? base) }))
   } else if (panels) {
     assert.equal(size, '3')
     const { B, C, D } = panelArms(size)
@@ -817,15 +829,21 @@ for (const size of selected) {
   const boundaryIds = [...longIds, ...longIds, ...longIds.slice(0, 61), 17]
   const files = new Map([['/model.gguf', 'models/' + filename(variant)], ['/logits', 'artifacts/' + variant + '.f32']])
   const extras = mixed ? [] : undefined
+  const digest = variant === '3b' && process.env.SOKU_3B_FP32
+  const replay = digest && await expandedFixture(digest)
   function reference(path, flag, route, promptText = fixture.prompt, count) {
-    const output = execFileSync('artifacts/reference', [path, promptText, flag, files.get(route), ...count ? [String(count)] : []],
+    const saved = replay && flag === '--fp32-logits'
+    const args = saved ? [files.get('/model.gguf'), promptText, '--tokenize-only'] :
+      [path, promptText, flag, files.get(route), ...count ? [String(count)] : []]
+    const output = execFileSync('artifacts/reference', args,
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     const [prompt, ...rows] = output.split('IDS ')[1].trim().split('\n')
     const numbers = line => line.split(' ').map(Number)
+    const decisions = saved ? replay(route) : rows.map(numbers)
     if (count) extras.push({ prompt: promptText, ids: numbers(prompt), route,
-      continuation: rows.map(row => numbers(row)[0]) })
+      continuation: decisions.map(row => row[0]) })
     else assert.deepEqual(numbers(prompt), fixture.promptIds)
-    return rows.map(numbers)
+    return decisions
   }
   const path = files.get('/model.gguf')
   execFileSync(process.execPath, ['scripts/models.js', variant], { stdio: 'inherit' })
@@ -833,16 +851,16 @@ for (const size of selected) {
   // The direct GGUF CPU path may quantize activations. Independently
   // expand the same file with llama.cpp for a precision-matched control.
   files.set('/expanded', 'artifacts/' + variant + '-expanded.f32')
-  const directory = await mkdtemp('artifacts/oracle-')
-  const full = directory + '/model.gguf'
+  const directory = !replay && await mkdtemp('artifacts/oracle-')
+  const full = directory ? directory + '/model.gguf' : path
   try {
-    execFileSync('llama-quantize', ['--allow-requantize', '--pure', path, full, 'F32'])
+    if (!replay) execFileSync('llama-quantize', ['--allow-requantize', '--pure', path, full, 'F32'])
     const control = reference(full, '--fp32-logits', '/expanded')
     if (panels) {
       // All boundary cases are causal prefixes of this single 512-ID sequence.
       assert.equal(boundaryIds.length, 512)
       files.set('/kv', 'artifacts/' + variant + '-kv.f32')
-      execFileSync('artifacts/reference', [full, '--fp32-kv', files.get('/kv')], { input: boundaryIds.join(' ') })
+      if (!replay) execFileSync('artifacts/reference', [full, '--fp32-kv', files.get('/kv')], { input: boundaryIds.join(' ') })
     }
     if (mixed) {
       const prompts = [
@@ -860,8 +878,10 @@ for (const size of selected) {
     }
     assert.deepEqual(control.map(s => s[0]), steps.map(s => s[0]), 'Different oracle prefixes')
   } finally {
-    await unlink(full).catch(error => { if (error.code !== 'ENOENT') throw error })
-    await rmdir(directory)
+    if (directory) {
+      await unlink(full).catch(error => { if (error.code !== 'ENOENT') throw error })
+      await rmdir(directory)
+    }
   }
   assert.equal(steps.length, 16)
   assert.ok(steps.filter(([, margin]) => margin > 1).length >= 3)
@@ -869,7 +889,7 @@ for (const size of selected) {
   // The old default keeps the narrower fallback tile on split-K failure.
   const previous = size === '3' && { ...selectedPlan(size), gate: { fma: true, tail: 'adaptive' },
     down: { ...subgroupBase(size).down, shape: subgroupBase(size).shapes.ffn_down } }
-  const input = { wide, panels, slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, boundaryIds }
+  const input = { refine, wide, panels, slabs, epilogue, previous, head, subgroups, gate, down, reuse, rope, products, precision, sampleWeights, variant, fixture, steps, plans, extras, combined, attention, boundaryIds }
   const dawn = await exercise(input, { api, runtime, capture, read: path => readFile(files.get(path)) })
   await withChrome(files, async (browser, origin) => {
     const page = await browser.newPage()
@@ -877,9 +897,10 @@ for (const size of selected) {
     const chrome = await page.evaluate(exercise, input)
     assert.deepEqual(chrome.first, dawn.first)
     const record = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-      browser: browser.version(), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
-    await writeFile((wide ? 'artifacts/wide-scaling-' : panels ? 'artifacts/panels-scaling-' : slabs ? 'artifacts/slabs-scaling-' : epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
+      browser: browser.version(), ...(digest && { fp32Digest: digest }), oracle: 'llama.cpp bb4caa754', fixture, extras, dawn, chrome }
+    await writeFile((refine ? 'artifacts/refine-scaling-' : wide ? 'artifacts/wide-scaling-' : panels ? 'artifacts/panels-scaling-' : slabs ? 'artifacts/slabs-scaling-' : epilogue ? 'artifacts/epilogue-scaling-' : head ? 'artifacts/head-scaling-' : subgroups ? 'artifacts/subgroups-scaling-' : gate ? 'artifacts/gate-scaling-' : down ? 'artifacts/down-scaling-' : alternate ? 'artifacts/alternate-scaling-' : reuse ? 'artifacts/reuse-scaling-' : products ? 'artifacts/products-scaling-' : rope ? 'artifacts/rope-scaling-' : precision ? 'artifacts/precision-scaling-' : attention ? 'artifacts/attention-scaling-' : combined ? 'artifacts/combined-scaling-' : mixed ? 'artifacts/mixed-scaling-' : plans ? 'artifacts/tiles-scaling-' : 'artifacts/scaling-') + size + '.json', JSON.stringify(record, null, 2) + '\n')
     if (mixed) for (const backend of [chrome, dawn]) for (const trial of backend.trials) {
+      if (refine) assert.ok(matchesRefinements(trial.effective, plans.find(p => p.arm === trial.arm).tiles.refine))
       if (combined || attention || precision) {
         const control = backend.trials.find(t => t.arm === (attention || trial.effective.half ? 'A' : 'A32'))
         const ids = t => t.quality.map(q => q.ids)

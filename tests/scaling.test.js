@@ -158,9 +158,10 @@ test('default and optional epilogues share cache across graphs and stop at the l
   globalThis.GPUBufferUsage = { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 }
   t.after(() => { delete globalThis.GPUBufferUsage })
   const epilogue = { output: true, cache: true, lanes: 256 }
-  for (const fault of ['default', 'retry128', 'limits128', 'none', 'wide', 'retry', 'limits', 'feature', 'lanes', 'storage', 'allocation', 'binding', 'lost']) {
+  for (const fault of ['default', 'projectionLimit', 'retry128', 'limits128', 'none', 'wide', 'retry', 'limits', 'feature', 'lanes', 'storage', 'allocation', 'binding', 'lost']) {
     const calls = []
-    const production = ['default', 'retry128', 'limits128', 'lost'].includes(fault)
+    const pruned = fault === 'default' || fault === 'projectionLimit'
+    const production = pruned || ['retry128', 'limits128', 'lost'].includes(fault)
     const capacity = production ? 128 : ['wide', 'retry', 'limits'].includes(fault) ? 256 : 64
     const gpu = {
       device: { limits: { ...limits }, features: new Set(['shader-f16']), pushErrorScope() {}, popErrorScope() {} },
@@ -185,6 +186,7 @@ test('default and optional epilogues share cache across graphs and stop at the l
       },
       kernel(label, code, bindings, groups) { calls.push({ label, code, bindings, groups }) },
     }
+    if (fault === 'projectionLimit') gpu.device.limits.maxBindingsPerBindGroup = 10
     if (fault === 'limits128') gpu.device.limits.maxStorageBufferBindingSize = 8388607
     if (fault === 'limits') gpu.device.limits.maxStorageBufferBindingSize = 16000000
     if (fault === 'feature') gpu.device.features.clear()
@@ -207,9 +209,10 @@ test('default and optional epilogues share cache across graphs and stop at the l
       assert.ok(attention.every(a => a.bindings[2].size === 524288 && !a.code.includes('f16')))
       continue
     }
-    const actual = fault === 'wide' ? 256 : fault === 'default' ? 128 : 64
+    if (fault === 'projectionLimit') assert.equal(gpu.epilogueFallback, 'Unsupported refined tiles')
+    const actual = fault === 'wide' ? 256 : pruned ? 128 : 64
     assert.equal(by('down.reduce')[0].bindings[0].size, actual * 8 * 2048 * 4)
-    const variants = fault === 'default' ? 2 : 1
+    const variants = pruned ? 2 : 1
     assert.equal(attention.length, 36 * (1 + variants))
     for (let i = 0; i < 36; i++) for (let v = 0; v < variants; v++) {
       const batch = attention[36 + i * variants + v]
@@ -228,11 +231,13 @@ test('default and optional epilogues share cache across graphs and stop at the l
       assert.equal(groups, 1)
       assert.equal(bindings[0], by('down.reduce')[0].bindings[0])
       assert.equal(bindings[2].label, 'blk.' + (i + 1) + '.attn_norm.weight')
-      const final = fault === 'default' && i === 34
-      const projection = final ? by('batch.kv')[0] : by('batch.qkv')[i + 1]
-      assert.equal(bindings[3], projection.bindings[0])
+      const final = pruned && i === 34
+      const count = fault === 'default' ? 2 : 1
+      const projections = final ? by('batch.kv') : by('batch.qkv').slice((i + 1) * count, (i + 2) * count)
+      assert.equal(projections.length, count)
+      for (const projection of projections) assert.equal(bindings[3], projection.bindings[0])
       if (final) {
-        assert.equal(by('batch.qkv').length, 35)
+        assert.equal(by('batch.qkv').length, 35 * count)
         assert.equal(by('batch.q')[0].bindings[0], bindings[3])
         assert.equal(by('rope.kv')[0].bindings[3], attention.at(-1).bindings[2])
         assert.equal(by('rope.q')[0].bindings[0], attention.at(-1).bindings[0])

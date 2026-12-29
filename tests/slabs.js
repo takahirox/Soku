@@ -22,6 +22,8 @@ function check(result, length, budget) {
   assert.equal(result.batchPlan.prune, true)
   assert.equal(result.batchPlan.gate.tile.rows, 64)
   assert.equal(result.batchPlan.down.tile.rows, 64)
+  for (const key of ['qkvTile', 'outputTile'])
+    assert.deepEqual(result.batchPlan[key], { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true, bytes: 8192 })
   assert.equal(result.batchPlan.attention, 'pair32')
   assert.equal(result.batchPlan.attentionMinRows, 64)
   assert.equal(result.batchPlan.shortAttention, 'combined')

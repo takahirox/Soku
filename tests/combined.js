@@ -1,3 +1,5 @@
+import { projectionKernel } from '../src/tiles.js'
+import { projectionTiles } from '../bench/tiles/refine.js'
 import { probe } from './dot-probe.js'
 import { policies } from '../src/products.js'
 import { connect } from '../src/gpu.js'
@@ -117,6 +119,7 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
     for (const [j, { name, m, cpu }] of outputs.entries()) {
       const values = await gpu.read(stages[j])
       stages[j].destroy()
+      if (mode === 'guarded' && !values.subarray(rows * m).every(Number.isNaN)) throw Error('Padded QKV overwrite')
       const key = mode === 'swiglu' ? mode : name
       if (baseline) expected.set(key, values)
       const ref = expected.get(key)
@@ -159,6 +162,24 @@ async function exercise(gpu, { width: n, kv, hidden }, layout, half, products = 
     await compare(mode, outputs, pass => kernel(pass, Math.ceil(rows / shape.rows)))
   }
   await combined('qkv', [q, k, v], [q.w, q.out, k.w, v.w, k.out, v.out, q.b, k.b, v.b], shapes.attn_q, n + 2 * kv)
+  if (half && n === 2048 && layout === split && !products && !fma && !gpu.info.subgroups) {
+    const step = buffer(8, new Uint8Array(new Uint32Array([rows, 128]).buffer), GPUBufferUsage.UNIFORM)
+    const poison = count => upload(new Float32Array(count * 64).fill(NaN))
+    for (const tile of Object.values(projectionTiles)) for (const kvOnly of [false, true]) {
+      for (const p of [q, k, v]) p.out = poison(p.m)
+      const run = projectionKernel(gpu, layout, n, kv, tile,
+        [packed, q.w, q.out, k.w, v.w, k.out, v.out, q.b, k.b, v.b], kvOnly, step)
+      await compare('guarded', kvOnly ? [k, v] : [q, k, v], pass => run(pass, rows))
+      if (kvOnly) {
+        const stage = gpu.staging(q.out.size)
+        const encoder = device.createCommandEncoder()
+        gpu.copyReadback(encoder, q.out, stage)
+        gpu.submit(encoder)
+        if (!(await gpu.read(stage)).every(Number.isNaN)) throw Error('KV-only query overwrite')
+        stage.destroy()
+      }
+    }
+  }
   await combined('joint', [g, u], [g.w, g.out, u.w, u.out], shapes.ffn_gate, hidden)
   await combined('swiglu', [g], [g.w, g.out, u.w], shapes.ffn_gate, hidden)
   let extremes

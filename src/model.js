@@ -108,6 +108,10 @@ export function defaultPrefillPlan(variant) {
         gate: { rows: 64, channels: 32, depth: 32, lanes: 128 },
         down: { rows: 64, channels: 32, depth: 64, lanes: 128 },
         attention: 'pair32',
+        refine: {
+          qkv: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
+          output: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
+        },
       },
       gate: { fma: true, tail: 'adaptive' },
       epilogue: { lanes: 128, output: true },
