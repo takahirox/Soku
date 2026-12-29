@@ -36,10 +36,12 @@ export function downWork(rows, n, m, plan, shape) {
 }
 
 // Separate the full-slab down candidate from projection arithmetic.
-// A and P always load independently through the real default path.
+// Freeze A and P on the pre-#69 graph. Production compares a fresh
+// unforced C with two independent loads of that graph.
 export function refineArms(size, base, mode) {
-  const controls = { A: null, P: null }
-  if (size !== '3') return controls
+  if (size !== '3') return { A: null, P: null }
+  const controls = { A: base, P: base }
+  if (mode === 'production') return { ...controls, C: null }
   const arm = refine => ({ ...base, tiles: { ...base.tiles, refine } })
   const ffn = { down: { full: fullTiles.balanced } }
   const projections = { qkv: projectionTiles.squareFma, output: projectionTiles.squareFma }

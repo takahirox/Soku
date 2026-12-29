@@ -268,7 +268,7 @@ async function exercise({ refine, wide, panels, slabs, epilogue, previous, head,
       for (const prefillPlan of plans) {
         // Keep #35's D as a separate-projection control after #38.
         // Freeze the older studies at their original 3B graph.
-        const production = refine ? ['A', 'P'].includes(prefillPlan.arm) : wide ? prefillPlan.arm === 'D' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
+        const production = refine ? prefillPlan.arm === 'C' : slabs ? false : variant === '3b' ? false : head ? prefillPlan.arm === 'P' :
           ((paired || products) && prefillPlan.arm === 'A') || prefillPlan.arm === 'P' || (rope && prefillPlan.arm === 'D') ||
           (!paired && attention && prefillPlan.arm === 'A')
         const buffers = []
@@ -573,7 +573,8 @@ async function exercise({ refine, wide, panels, slabs, epilogue, previous, head,
           recoveries.push({ batchPlan: gpu.batchPlan, reason: gpu.subgroupFallback, bytes: gpu.bytes })
         } finally { masked.gpu.close() }
       }
-      if (epilogue || slabs) for (const plan of panels ? [plans.find(p => p.arm === 'D')] : slabs ?
+      if (epilogue || slabs) for (const plan of panels ?
+        [plans.find(p => p.arm === 'D'), ...(refine ? [undefined] : [])] : slabs ?
         [plans.find(p => p.arm === 'D'), plans.find(p => p.arm === 'P')] :
         plans.filter(p => ['L256Both', 'L128B1'].includes(p.arm))) {
         // Reject the last fused binding, after serial and most of batch

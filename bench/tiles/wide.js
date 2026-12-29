@@ -1,3 +1,4 @@
+import { refineArms } from './refine.js'
 import { slabPlan } from './slabs.js'
 import { subgroupBase } from './subgroups.js'
 
@@ -38,5 +39,6 @@ export function wideArms(size, mode) {
 // Slab, panel and epilogue studies also load production via a null arm.
 // Explicit arms carry their own historical plans.
 export function expectedSlabPlan(size, arms) {
-  return size === '3' && Object.values(arms).includes(null) ? wideArms(size).D : subgroupBase(size)
+  return size === '3' && Object.values(arms).includes(null) ?
+    refineArms(size, wideArms(size).D).C : subgroupBase(size)
 }

@@ -5,8 +5,27 @@ import { ffnTile, projectionTile } from '../src/tiles.js'
 import { gateKernel } from '../src/gate.js'
 import { downKernel } from '../src/down.js'
 import { split } from '../src/q4.js'
-import { fullTiles, projectionTiles, downWork } from '../bench/tiles/refine.js'
+import { wideArms, expectedSlabPlan } from '../bench/tiles/wide.js'
+import { fullTiles, projectionTiles, downWork, refineArms } from '../bench/tiles/refine.js'
 import { gateWork } from '../bench/tiles/gate.js'
+
+test('only 3B adopts the projection arm and preserves independent pre-#69 controls', () => {
+  const base = wideArms('3').D
+  const { A, P, B, C, D } = refineArms('3', base, 'final')
+  assert.deepEqual(A, base)
+  assert.deepEqual(P, base)
+  assert.deepEqual(B.tiles.refine, { down: { full: fullTiles.balanced } })
+  assert.deepEqual(C.tiles.refine, { qkv: projectionTiles.squareFma, output: projectionTiles.squareFma })
+  assert.deepEqual(D.tiles.refine, { ...B.tiles.refine, ...C.tiles.refine })
+  const production = refineArms('3', base, 'production')
+  assert.deepEqual(production, { A, P, C: null })
+  assert.deepEqual(expectedSlabPlan('3', production), C)
+  assert.deepEqual(defaultPrefillPlan('3b').tiles, C.tiles)
+  for (const [size, variant] of [['0.5', 'q4_0'], ['1.5', '1.5b']]) {
+    assert.deepEqual(refineArms(size, base, 'production'), { A: null, P: null })
+    assert.equal(defaultPrefillPlan(variant).tiles, undefined)
+  }
+})
 
 const limits = { maxComputeWorkgroupStorageSize: 16384, maxComputeInvocationsPerWorkgroup: 256,
   maxComputeWorkgroupSizeX: 256, maxComputeWorkgroupsPerDimension: 1024,

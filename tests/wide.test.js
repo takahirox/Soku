@@ -28,7 +28,8 @@ test('wide arms isolate each switch and leave production and small controls unfo
     assert.equal(plan.capacity, 128)
     assert.equal(plan.prune, true)
   }
-  assert.deepEqual(defaultPrefillPlan('3b').tiles, D.tiles)
+  const { refine, ...prior } = defaultPrefillPlan('3b').tiles
+  assert.deepEqual(prior, D.tiles)
   for (const size of ['0.5', '1.5']) assert.deepEqual(wideArms(size), { A: null, P: null })
 })
 
