@@ -4,7 +4,7 @@ import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
 import { subgroupWidth } from './subgroups.js'
 import { q6Output, selectedLanes } from './q6.js'
-import { kvTiles, attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
+import { groupTiles, kvTiles, attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
 import { models, vocabulary, context as defaultContext } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tiledQ4, tileRows } from './q4.js'
@@ -317,7 +317,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
   let serial
   if (epilogue) {
     const kernel = gatePlan && !subgroups && !request.ropeTable &&
-      request.attention === 'combined' && downPlan.parts === 8 && width === 2048 &&
+      request.attention === 'combined' && downPlan.parts > 1 && width % 256 === 0 &&
+      (!epilogue.lanes || width % (4 * epilogue.lanes) === 0) &&
       supportsEpilogue(epilogue, device) && attentionPlan(request.attention, config, device.limits, epilogue)
     if (kernel) {
       const start = performance.now()
@@ -341,8 +342,8 @@ export async function prepare(gpu, tensors, status, options = {}) {
         if (wide) {
           if (tiles.gate) gate.tile = ffnTile(tiles.gate, true, width, hidden, capacity, device.limits)
           if (tiles.down) down.tile = ffnTile(tiles.down, false, hidden, width, capacity, device.limits)
-          if (tiles.attention) selected = Object.hasOwn(kvTiles, tiles.attention) &&
-            attentionPlan(tiles.attention, config, device.limits, epilogue)
+          if (tiles.attention) selected = (Object.hasOwn(kvTiles, tiles.attention) || Object.hasOwn(groupTiles, tiles.attention)) &&
+            attentionPlan(tiles.attention, { ...config, context }, device.limits, epilogue)
           if (!selected || !prune || epilogue.cache || !epilogue.output ||
               (tiles.gate && (!gate.tile || gate.parts !== 1 || !gate.fma || gate.panel || gate.order)) ||
               (tiles.down && (!down.tile || !down.fma || down.panel || down.order))) {
@@ -361,7 +362,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
             }
             if (refine.qkv) choice.qkvTile = projectionTile(refine.qkv, width, kv, capacity, device.limits)
             if (refine.output) choice.outputTile = projectionTile(refine.output, width, 0, capacity, device.limits)
-            if (capacity !== 128 || !plan.qkv || !epilogue.lanes ||
+            if (!plan.qkv || !epilogue.lanes ||
                 (refine.gate && (gate.tile?.rows !== 64 || (refine.gate.full && gate.full?.rows !== 128))) ||
                 (refine.down && (down.tile?.rows !== 64 || (refine.down.full && down.full?.rows !== 128))) ||
                 (refine.qkv && !choice.qkvTile) || (refine.output && !choice.outputTile)) {

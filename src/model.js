@@ -101,27 +101,36 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   }
 }
 
+export function panelPlan({ width, kvHeads }) {
+  return { ...tuned(width), qkv: true, ffn: 'swiglu', ...(kvHeads > 2 && { attention: 'combined' }) }
+}
+
+// The device and matrix checks in prepare() govern the entire optional
+// graph. Keep unqualified shapes on their measured control schedule.
+export function widePlan(config) {
+  return {
+    ...panelPlan(config),
+    capacity: 128, prune: true, attention: 'combined', precision: { norm: true, gate: true },
+    tiles: {
+      gate: { rows: 64, channels: 32, depth: 32, lanes: 128 },
+      down: { rows: 64, channels: 32, depth: 64, lanes: 128 },
+      attention: 'pair32',
+      refine: {
+        qkv: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
+        output: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
+      },
+    },
+    gate: { fma: true, tail: 'adaptive' },
+    epilogue: { lanes: 128, output: true },
+    down: { shape: geometry(16, 32, 64), parts: 8, fma: true },
+  }
+}
+
 export function defaultPrefillPlan(variant) {
   if (variant === 'fp16') return
-  return {
-    ...tuned(models[variant].width), qkv: true, ffn: 'swiglu',
-    ...(models[variant].kvHeads > 2 && { attention: 'combined' }),
-    ...(variant === '3b' && {
-      capacity: 128, prune: true, attention: 'combined', precision: { norm: true, gate: true },
-      tiles: {
-        gate: { rows: 64, channels: 32, depth: 32, lanes: 128 },
-        down: { rows: 64, channels: 32, depth: 64, lanes: 128 },
-        attention: 'pair32',
-        refine: {
-          qkv: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
-          output: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
-        },
-      },
-      gate: { fma: true, tail: 'adaptive' },
-      epilogue: { lanes: 128, output: true },
-      down: { shape: geometry(16, 32, 64), parts: 8, fma: true },
-    }),
-  }
+  const config = models[variant]
+  return config.headSize === 128 && config.heads / config.kvHeads === 8 ?
+    widePlan(config) : panelPlan(config)
 }
 
 export function capacityFor(variant, requested = checkpoints[variant]?.context ?? context) {

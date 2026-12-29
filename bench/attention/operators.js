@@ -1,5 +1,5 @@
 import { attentionKernels } from '../../src/kernels.js'
-import { attentionPlan, headTiles, subgroupAttention } from '../../src/attention.js'
+import { attentionPlan, groupTiles, headTiles, subgroupAttention } from '../../src/attention.js'
 import { context as defaultContext, models } from '../../src/gguf.js'
 import { connect } from '../../src/gpu.js'
 
@@ -26,7 +26,7 @@ export function reference({ heads, headSize, kvHeads }, q, k, v, start) {
   return output
 }
 
-async function exercise(gpu, config) {
+async function exercise(gpu, config, groups) {
   const { device } = gpu
   const { heads, width, kv, headSize } = config
   const context = config.context ?? defaultContext
@@ -37,7 +37,9 @@ async function exercise(gpu, config) {
   const out = gpu.buffer('output', q.size, null, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST)
   const result = gpu.staging(q.size)
   const plans = [{ name: 'reference', code: attentionKernels(config).attention, rows: 1, bytes: defaultContext * 4 },
-    ...['shared', 'blocked', 'combined', ...Object.keys(headTiles)].map(name => attentionPlan(name, config, device.limits)).filter(Boolean)]
+    ...['shared', 'blocked', 'combined', ...Object.keys(headTiles),
+      ...(context > defaultContext ? ['pair32', 'pair64', ...Object.keys(groupTiles)] : [])].map(name => attentionPlan(name, config, device.limits)).filter(Boolean)]
+  if (groups) plans.splice(0, 2)
   if (gpu.info.subgroups) {
     plans.splice(0, plans.length, plans.find(p => p.name === 'combined'), subgroupAttention(config, 16),
       { ...subgroupAttention(config, 32), name: 'subgroup32' })
@@ -50,7 +52,7 @@ async function exercise(gpu, config) {
   const querySet = timestamps && device.createQuerySet({ type: 'timestamp', count: 2 })
   const resolve = timestamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
   const stage = timestamps && gpu.staging(16)
-  const repeats = 32
+  const repeats = context > defaultContext ? 2 : 32
   async function time(encode, n) {
     await device.queue.onSubmittedWorkDone()
     const start = performance.now()
@@ -119,14 +121,17 @@ async function exercise(gpu, config) {
       for (const sample of Object.values(samples)) {
         const sorted = [...sample.ms].sort((a, b) => a - b)
         Object.assign(sample, { min: sorted[0], median: (sorted[3] + sorted[4]) / 2, maxMs: sorted.at(-1),
-          wins: sample.ms.filter((v, i) => v < samples[config === models['3b'] ? 'combined' : 'reference'].ms[i]).length })
+          wins: sample.ms.filter((v, i) => v < samples[context > defaultContext || config === models['3b'] ? 'combined' : 'reference'].ms[i]).length })
       }
     }
     cases.push({ start, rows, extreme, samples })
   }
   if (context > defaultContext) {
     for (const [start, rows] of [[511, 3], [4095, 2], [8191, 1]]) await test(start, rows)
-    return { heads, headSize, cases }
+    await test(0, 17, false, true)
+    for (const end of [4096, 8192]) await test(end - 7, 7, groups)
+    if (groups) for (const end of [3840, 7936]) await test(end - 64, 64, true)
+    return { heads, headSize, repeats, timer: timestamps ? 'timestamp-query' : 'host', cases }
   }
   await test(0, 1)
   await test(0, 19, false, true)
@@ -136,7 +141,7 @@ async function exercise(gpu, config) {
   return { heads, headSize, timer: timestamps ? 'timestamp-query' : 'host', repeats, cases }
 }
 
-export async function operators(api, subgroups = false) {
+export async function operators(api, subgroups = false, groups = false) {
   const adapter = await api.requestAdapter({ powerPreference: 'high-performance' })
   const gpu = await connect({ requestAdapter: () => ({
     info: adapter.info, features: adapter.features, requestDevice: () => adapter.requestDevice({
@@ -147,9 +152,9 @@ export async function operators(api, subgroups = false) {
   try {
     if (gpu.info.fallback !== false) throw Error('Hardware required')
     const results = { adapter: gpu.info }
-    for (const variant of subgroups ? ['3b'] : ['q4_0', '1.5b', '3b']) results[variant] = await exercise(gpu, models[variant])
+    if (!groups) for (const variant of subgroups ? ['3b'] : ['q4_0', '1.5b', '3b']) results[variant] = await exercise(gpu, models[variant])
     if (!subgroups) for (const variant of ['7b', '14b'])
-      results[variant] = await exercise(gpu, { ...models[variant], context: 8192 })
+      results[variant] = await exercise(gpu, { ...models[variant], context: 8192 }, groups)
     return results
   } finally { gpu.close() }
 }

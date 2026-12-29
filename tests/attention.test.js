@@ -42,3 +42,20 @@ test('attention trials vary only attention on the fused production projections',
     }
   }
 })
+
+test('two-row KV panels cover odd groups exactly and reject insufficient limits', () => {
+  for (const key of ['7b', '14b']) for (const keys of [8, 16]) {
+    const config = { ...models[key], context: 8192 }
+    const span = config.heads / config.kvHeads
+    const lanes = 2 * span * keys
+    const limits = { maxComputeWorkgroupStorageSize: 512 * (keys + (keys === 8 ? 2 * span : 0)) + lanes * 8,
+      maxComputeWorkgroupSizeX: lanes, maxComputeInvocationsPerWorkgroup: lanes, maxComputeWorkgroupsPerDimension: 4096 }
+    const name = 'group' + keys
+    const plan = attentionPlan(name, config, limits, { output: true })
+    assert.deepEqual([plan.rows, plan.span, plan.lanes, plan.bytes], [2, span, lanes, limits.maxComputeWorkgroupStorageSize])
+    for (const [limit, value] of Object.entries(limits))
+      assert.equal(attentionPlan(name, config, { ...limits, [limit]: value - 1 }), undefined)
+    assert.equal(attentionPlan(name, { ...config, heads: config.heads - 1 }, limits), undefined)
+    assert.equal(attentionPlan(name, config, limits, { cache: true }), undefined)
+  }
+})

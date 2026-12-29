@@ -46,6 +46,9 @@ if __name__ == '__main__':
     diagnostic = command[:1] == ['--excluded']
     if diagnostic:
         command = command[1:]
+    bounded = command[:1] == ['--bounded']
+    if bounded:
+        command = command[1:]
     path = pathlib.Path(output)
     previous = counters()
     samples = []
@@ -59,6 +62,9 @@ if __name__ == '__main__':
             ms[int(pid not in tree)] += max(0, value - previous.get(pid, 0)) / 1e6
         previous = now
         samples.append([datetime.datetime.now(datetime.timezone.utc).isoformat(), *[round(t, 2) for t in ms]])
+        # After a minute without a quiet start, collect diagnostics only.
+        if bounded and not runner and len(samples) >= 30 and max(s[2] for s in samples[-3:]) > 150:
+            diagnostic = True
         path.write_text(json.dumps(dict(command=command, excluded=diagnostic, columns=['utc', 'runnerGPUms', 'otherGPUms'],
                                         samples=samples)) + '\n')
         if runner is None and len(samples) >= 3 and (diagnostic or max(s[2] for s in samples[-3:]) <= 150):
