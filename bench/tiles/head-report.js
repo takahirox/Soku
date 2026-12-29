@@ -74,7 +74,8 @@ for (const file of process.argv.slice(2)) {
     }
     for (const name of Object.keys(arms)) {
       const paired = rows(name)
-      for (const metric of ['ttftMs', 'prefillMs', 'totalMs', ...(fixture.budget > 1 ? ['nativeDecode'] : [])]) {
+      for (const metric of ['ttftMs', 'prefillMs', 'totalMs', ...(options.refine && fixture.budget > 1 ? ['decodeMs'] : []),
+        ...(fixture.budget > 1 ? ['nativeDecode'] : [])]) {
         const values = paired.map(r => r[metric])
         assert.ok(values.every(v => Number.isFinite(v) && v > 0))
         const delta = values.map((v, i) => v - control[i][metric])
