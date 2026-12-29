@@ -1,9 +1,0 @@
-{"name":"qwen2.5-0.5b-instruct-q4_0.gguf","sha256":"7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed","bytes":428730208,"downloadMs":13621.769292,"verifyMs":183.36149999999907}
-{"name":"qwen2.5-1.5b-instruct-q4_0.gguf","sha256":"dcd819ff094852c38faba6873d8ff0c9d51eadb2844539e52042ae5d647bbfdb","bytes":1066227232,"downloadMs":45950.993875,"verifyMs":443.8819999999978}
-{"name":"qwen2.5-3b-instruct-q4_0.gguf","sha256":"670d82d0fbee6289b661eb323612c65bd2e97ec8c65cdbd9131aa44d30e9816a","bytes":1997879712,"downloadMs":99798.29095899998,"verifyMs":827.0344580000092}
-{"name":"qwen2.5-7b-instruct-q4_0-00001-of-00002.gguf","sha256":"09cda9ec3aff8b5d3a760ddd16d26351e2dbf01f5c4ad4d05e18ac666708a6a2","bytes":3983228352,"downloadMs":177785.073791,"verifyMs":1600.5024589999812}
-{"name":"qwen2.5-7b-instruct-q4_0-00002-of-00002.gguf","sha256":"db92b5c30da42fbfa33af1c501f4be6fcba1c85348d879d794b475154c0fe564","bytes":448162496,"downloadMs":23203.11754200002,"verifyMs":185.16358299995773}
-{"name":"qwen2.5-14b-instruct-q4_0-00001-of-00003.gguf","sha256":"932d7df8082ed7d6778891514b75662da2700f1dd7c5ccfd38e6bdd61d958d15","bytes":4003609056,"downloadMs":143767.99550000002,"verifyMs":1558.109832999995}
-{"name":"qwen2.5-14b-instruct-q4_0-00002-of-00003.gguf","sha256":"e84c54dfb8bc83e2a03e672f9b48235dbb6d8b72929d9562a12e13346cf5df1e","bytes":3835573056,"downloadMs":116013.46679199999,"verifyMs":1542.9775410000002}
-{"name":"qwen2.5-14b-instruct-q4_0-00003-of-00003.gguf","sha256":"81baf220ca260644f43f02cfdd0000eee9c80a53cfeba6ea5e80dbec5c5159e5","bytes":678543744,"downloadMs":21156.38854199997,"verifyMs":268.42399999999907}
-{"name":"qwen2.5-0.5b-instruct-fp16.gguf","sha256":"8e0ae26000627ed62de0e78e41860af70094558b9d2913385c842a6aa06cf3fc","downloadMs":36698.723666999955,"verifyMs":563.6431660000235}
