@@ -40,7 +40,7 @@ test('slab limits include the entire eight-part scratch and both dispatch axes',
   assert.deepEqual(arms.P, slabPlan())
 })
 
-test('only optimized 3B defaults to 128 and production measures it against frozen 64', async () => {
+test('optimized 3B defaults to 128 and production measures it against frozen 64', async () => {
   const { defaultPrefillPlan } = await import('../src/model.js')
   const { down: { shape, ...down }, shapes, tiles, ...base } = defaultPrefillPlan('3b')
   assert.equal(tiles.attention, 'pair32')

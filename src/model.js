@@ -107,14 +107,14 @@ export function panelPlan({ width, kvHeads }) {
 
 // The device and matrix checks in prepare() govern the entire optional
 // graph. Keep unqualified shapes on their measured control schedule.
-export function widePlan(config) {
+export function widePlan(config, attention = 'pair32') {
   return {
     ...panelPlan(config),
     capacity: 128, prune: true, attention: 'combined', precision: { norm: true, gate: true },
     tiles: {
       gate: { rows: 64, channels: 32, depth: 32, lanes: 128 },
       down: { rows: 64, channels: 32, depth: 64, lanes: 128 },
-      attention: 'pair32',
+      attention,
       refine: {
         qkv: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
         output: { rows: 32, channels: 32, depth: 64, lanes: 128, fma: true },
@@ -129,8 +129,12 @@ export function widePlan(config) {
 export function defaultPrefillPlan(variant) {
   if (variant === 'fp16') return
   const config = models[variant]
-  return config.headSize === 128 && config.heads / config.kvHeads === 8 ?
-    widePlan(config) : panelPlan(config)
+  if (config.headSize === 128) {
+    const group = config.heads / config.kvHeads
+    if (group === 8) return widePlan(config)
+    if (group === 5 || group === 7) return widePlan(config, 'group8')
+  }
+  return panelPlan(config)
 }
 
 export function capacityFor(variant, requested = checkpoints[variant]?.context ?? context) {

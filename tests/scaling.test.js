@@ -294,7 +294,6 @@ for (const [variant, group, kvHeads] of [['7b', 7, 4], ['14b', 5, 8]]) {
 }
 
 test('odd-group graphs keep full FP32 caches and fall back before dispatch on limited adapters', async t => {
-  const { plans } = await import('../bench/long/plans.js')
   globalThis.GPUBufferUsage = { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 }
   t.after(() => { delete globalThis.GPUBufferUsage })
   for (const name of ['7b', '14b']) for (const mode of ['full', 'storage', 'half']) {
@@ -314,7 +313,7 @@ test('odd-group graphs keep full FP32 caches and fall back before dispatch on li
       },
     }
     await prepare(gpu, directory(config).tensors, () => {}, {
-      config, context: 8192, fusion: false, prefillPlan: plans(name).shared8,
+      config, context: 8192, fusion: false, prefillPlan: defaultPrefillPlan(name),
     })
     const perLayer = mode === 'full' ? 2 : mode === 'storage' ? 1 : 0
     assert.equal(attention.length, config.layers * (1 + perLayer))
