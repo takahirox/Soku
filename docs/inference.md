@@ -22,11 +22,13 @@ Node and the installed native module. The browser build is self-contained.
 The loader checks the entire file against [the allowed hashes](../src/artifacts.js)
 before interpreting the little-endian GGUF v3 directory. It checks alignment
 (default 32 bytes), byte ranges, overlaps, block divisibility, metadata and all
-tensor names, dimensions and formats. All four files have 151,936 vocabulary
-entries and 151,387 BPE merges, the same GPT-2 byte alphabet, Qwen2
-pre-tokenization, token types, special IDs and chat template. Each has two
-KV heads. The application caps context at 512 even though GGUF declares
-8,192 positions for FP16 and 32,768 for Q4_0.
+tensor names, dimensions and formats. The original four files have
+151,936 vocabulary entries and two KV
+heads. The split [7B and 14B checkpoints](../src/artifacts.js) have
+152,064 entries and four and eight KV heads respectively. They share
+the 151,387 BPE merges and single-turn chat format. GGUF declares
+8,192 positions for FP16, 32,768 for the original Q4 files and 131,072
+for the split Q4 files. Soku allocates only the requested capacity.
 
 | Official file | File bytes | SHA-256 |
 | --- | ---: | --- |
@@ -40,8 +42,10 @@ KV heads. The application caps context at 512 even though GGUF declares
 | 0.5B | 291 | 24 | 896 | 4864 | 14 × 64 | 128 | Q8_0 |
 | 1.5B | 339 | 28 | 1536 | 8960 | 12 × 128 | 256 | Q6_K |
 | 3B | 435 | 36 | 2048 | 11008 | 16 × 128 | 256 | Q6_K |
+| 7B | 339 | 28 | 3584 | 18944 | 28 × 128 | 512 | Q6_K |
+| 14B | 579 | 48 | 5120 | 13824 | 40 × 128 | 1024 | Q6_K |
 
-All GGUFs store separate embedding and output tensors. The two larger
+All GGUFs store separate embedding and output tensors. The 1.5B and 3B
 files have 197 and 253 Q4_0 matrices respectively, one Q6_K output and
 141 and 181 F32 vectors. The [model configuration](../src/gguf.js)
 sets every shape in the shared graph. RoPE rotates half a head per group.
@@ -51,12 +55,12 @@ rotated keys and unchanged values at that position. The [RoPE table
 experiment](rope.md) changes coefficient retrieval for batch prefill only.
 The serial graph always computes FP32 sine and cosine directly.
 Attention scales by the inverse square root of the channel count, maps
-7, 6 or 8 query heads to each KV head and requires 64 or 128 lanes.
+5 to 8 query heads to each KV head and requires 64 or 128 lanes.
 
 [3B tiled attention](attention.md) reuses the FP32 cache and uniform
 buffer. Each group processes four query rows and up to 16 keys at
 a time, updating a running maximum, weighted output and denominator.
-Only fused mixed 3B prefill selects this path by default. Insufficient
+Fused mixed 3B prefill and the split models use tiled attention. Insufficient
 workgroup limits or a recoverable setup error retain the original shader.
 In a batch, the first uniform word supplies the live row count and the
 second supplies the absolute chunk start.
@@ -194,8 +198,8 @@ See [the Q8 controls, evidence and limitations](q8.md).
 ## Q6_K output projection
 
 The [packed Q6_K head](head.md) processes four vocabulary rows per
-64-thread workgroup at width 2048 and eight at width 1536 on hardware
-adapters. It preserves the full FP32 logit buffer and the five output
+64-thread workgroup at widths 2048, 3584 and 5120 and eight at width 1536 on hardware
+adapters. It preserves the full FP32 logit buffer and aligned output
 shard boundaries. Unknown or fallback adapters and optional setup
 failures use the scalar one-workgroup-per-row path on identical bytes.
 
@@ -209,8 +213,13 @@ and greedy selection still apply.
 
 ## Browser loading
 
-The selector defaults to 3B (2.00 GB). Options include 1.5B (1.07 GB)
-and 0.5B (429 MB). Only **Load model** requests weights. It uses the
+The selector defaults to 3B. Split downloads (7B and 14B) stream
+to separate temporary OPFS entries under a per-model lock. Each
+file is hashed in 8 MiB slices. The loader checks split indices,
+counts and directory consistency before preparing the GPU. It reads
+only the current weight range for upload. Local files follow the
+same bounded path. Failed transfers close writers and discard staging.
+For the original single-file downloads, the following policy applies. Only **Load model** requests weights. It uses the
 same [revision, filename and hash](../src/artifacts.js) as the CLI and
 comparison fixtures. The browser streams into one fixed-size byte array,
 rejecting short and oversized responses. The shared loader requires the
@@ -247,7 +256,7 @@ creation still follows validation in both runtimes. See the
 
 1. [The tokenizer](../src/tokenizer.js) implements the pinned template's
    single-user branch with its default system message and assistant prefix.
-   It matches the GGUF vocabulary's 20 control and two user-defined tokens
+   It matches the GGUF vocabulary's control and user-defined tokens
    literally, including adjacent `<tool_call></tool_call>` tags. Remaining
    text uses Qwen2 segmentation, reversible byte encoding and the file's
    merge ranks. A streaming UTF-8 decoder joins bytes split across tokens.
@@ -265,7 +274,7 @@ creation still follows validation in both runtimes. See the
 4. [Generation](../src/model.js) uses [batched prefill](prefill.md) for
    verified Q4_0 prompts of at least **16 IDs after formatting** when the
    device supports batching. Chunks contain up to 128 IDs on optimized
-   3B and 64 on the smaller models. On Q4 models
+   3B and 64 on the other models. On Q4 models
    the loader requests `shader-f16` when advertised and retries device
    creation without it if needed. The [measured panels](mixed.md#screening-results)
    vary by projection and model width. With sufficient bindings, one
@@ -281,7 +290,7 @@ creation still follows validation in both runtimes. See the
    allocation prevent 128 rows on a healthy device, the loader retries
    the same optimized graph at 64 with a fresh shared FP32 cache before
    considering FP32 attention output and separate RMSNorm. That latter
-   fallback and smaller models build the batch graph on first use.
+   fallback and the other models build the batch graph on first use.
    Both GGUF and split weights qualify, even
    when adapter identity is unavailable. The signature above only selects
    the weight layout. Shorter prompts, FP16 and devices with insufficient
@@ -302,14 +311,15 @@ The browser and native CLI share the `generate` default of `selection: 'gpu'`.
 Greedy generation copies and maps 8 bytes per prediction, including EOS.
 Callers can set `selection: 'cpu'` for diagnostics or comparisons. The CPU
 sampler also handles positive temperatures and unavailable GPU selectors.
-It reads all 151,936 FP32 logits (607,744 bytes). Raw `forward` and
+It reads all FP32 logits (607,744 bytes for the original checkpoints
+or 608,256 bytes for 7B and 14B). Raw `forward` and
 `prefill` calls still return the entire vector by default. See the
 [adoption decision and measurements](decode.md).
 
 For a greedy GPU request, [two WGSL dispatches](../src/greedy.js)
-follow the last output projection in the same compute pass. All five
+follow the last output projection in the same compute pass. All output
 shards write consecutive ranges of the same buffer. Each 64-lane group
-reduces up to 1,024 logits, including the 384-element tail. The second
+reduces up to 1,024 logits, including a 384- or 512-element tail. The second
 group reduction consumes the 149 winners. Each compares unsigned integer
 keys derived from the original FP32 bits, reversing the order of negative
 values and giving either zero the same key. An all-ones key outranks
@@ -326,19 +336,22 @@ after dispatch propagate. No stochastic RNG step runs on the GPU.
 
 ## Limits
 
-- One sequence, 512 tokens including template and generation. Input is
-  capped at 8192 UTF-8 bytes before BPE. No history or tool templates.
+- One sequence, 512–8192 total tokens. The template and requested output
+  both count. A preliminary byte bound allows 128 bytes per token. No history or tool templates.
   A new prompt overwrites cache entries from zero before reading them.
-  Each layer reserves two 512 × KV width f32 buffers, totaling 12, 28 or
-  36 MiB across the model. Stop takes effect between submissions, with up to eight
+  Each layer reserves two capacity × KV width f32 buffers.
+  Beyond 512, the serial and fallback attention shaders scan 512-score
+  tiles, rescaling both FP32 accumulators around a running maximum.
+  Batched combined attention retains its 16-key tiles. Stop takes effect between submissions, with up to eight
   serial prefill steps or one batch chunk queued at once. The
   [128-row decision](slabs.md#production-default-for-63) accepts about
   42–61 ms more drain after a stop and 7,307,520 extra requested GPU
   bytes per optimized 3B model for faster long inputs.
-- Matrices split at 32,768 rows, so each binding is at most 56 MiB.
+- Vocabulary weights split at up to 32,768 rows. At the default 128 MiB
+  binding limit the 14B Q6_K head uses 16,384 rows per full shard.
   Soku checks compute and buffer limits and reports setup or device errors.
   Available device memory can still limit loading. The browser target is Q4.
-- Pipeline creation is synchronous. File reading, hashing and GPU upload
+- Pipeline creation is synchronous. Original single-file downloads
   can temporarily require several copies of the file. Measurements depend on the adapter,
   browser timing resolution, shader cache and system load.
 
@@ -347,7 +360,8 @@ after dispatch propagate. No stochastic RNG step runs on the GPU.
 Weights are downloaded directly from [Qwen](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
 and remain subject to the upstream model terms. No weights are distributed
 here. npm installs [webgpu](https://github.com/dawn-gpu/node-webgpu)
-(MIT, native Dawn bindings), esbuild (MIT) and Playwright Core (Apache-2.0).
+(MIT, native Dawn bindings), [@noble/hashes](https://github.com/paulmillr/noble-hashes)
+(MIT, streaming SHA-256), esbuild (MIT) and Playwright Core (Apache-2.0).
 See their installed license files and upstream notices, including those
 for [Dawn](https://dawn.googlesource.com/dawn/+/refs/heads/main/LICENSE).
 [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) is used only to
