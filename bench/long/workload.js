@@ -62,7 +62,7 @@ async function verify(model, prompt, context, steps, logits, mode) {
   return { decisions, reset, cached, final, cancelMs, restartMs: restart.ttftMs, restart: restart.ids }
 }
 
-export async function exercise({ variant, context, cases, steps, mode }, native) {
+export async function exercise({ variant, context, cases, steps, mode, block }, native) {
   const api = native?.api ?? navigator.gpu
   const adapter = await api.requestAdapter({ powerPreference: 'high-performance' })
   const source = { requestAdapter: () => ({
@@ -84,6 +84,7 @@ export async function exercise({ variant, context, cases, steps, mode }, native)
     const trials = []
     const rounds = [[0, cases.slice(0, 1)]]
     if (mode === 'verify' && context === 8192) rounds.push([1, cases.slice(-1)])
+    if (block) rounds.push([block, block === 1 ? cases : [...cases].reverse()])
     if (mode === 'benchmark') rounds.push([1, cases], [2, [...cases].reverse()])
     for (const [round, order] of rounds) {
       for (const { prompt, promptIds, budget } of order) {
@@ -95,12 +96,12 @@ export async function exercise({ variant, context, cases, steps, mode }, native)
           gpuBufferBytes, submissions, batchPlan, batchFallback } = result
         check(String(result.promptIds) === String(promptIds) && submissions && batchPlan, 'Prompt or execution mismatch')
         check(text.trim() && !text.includes('\ufffd'), 'Invalid text')
-        trials.push({ round, promptTokens, budget, generated, ids, text, reason, ttftMs, prefillMs, totalMs,
+        trials.push({ round, promptIds: block && result.promptIds, promptTokens, budget, generated, ids, text, reason, ttftMs, prefillMs, totalMs,
           decodeTokensPerSecond, gpuBufferBytes, submissions, batchPlan, batchFallback })
       }
     }
     const timers = []
-    for (const { promptIds } of mode === 'benchmark' ? cases : []) {
+    for (const { promptIds } of block || mode === 'benchmark' ? cases : []) {
       timers.push({ length: promptIds.length, ...await gpuPrefill(model, promptIds) })
     }
     let correctness
