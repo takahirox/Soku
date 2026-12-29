@@ -116,7 +116,7 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
   const candidates = plans(variant)
   const names = arms.split(',')
   const screen = mode === 'screen'
-  const checking = mode === 'check'
+  const checking = mode === 'check' || mode === 'prefix'
   const orders = checking ? [names] : schedule(names)
   const runs = []
   const selected = cases.filter(c => screen ? c.promptIds.length === 512 :
@@ -151,8 +151,14 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
       const result = { date, round, arm, plan, adapter: gpu.info, limits, bytes: gpu.bytes }
       if (checking) {
         const data = new Float32Array(logits.buffer, logits.byteOffset, logits.length / 4)
-        result.short = await verify(model, cases[0].prompt, context, steps.short, data.subarray(0, steps.offset), 'verify')
-        result.long = await verify(model, cases.at(-1).prompt, context, steps.long, data.subarray(steps.offset), 'oracle')
+        if (mode === 'prefix') {
+          const fixture = cases.find(c => c.promptIds.length === 512)
+          result.prefix = await verify(model, fixture.prompt, context, [steps.decision], data, 'oracle', steps.continuation)
+          result.prefix.continuation = steps.continuation
+        } else {
+          result.short = await verify(model, cases[0].prompt, context, steps.short, data.subarray(0, steps.offset), 'verify')
+          result.long = await verify(model, cases.at(-1).prompt, context, steps.long, data.subarray(steps.offset), 'oracle')
+        }
       } else {
         result.trials = []
         for (const fixture of selected) result.trials.push(await measure(model, fixture, replay, screen))
@@ -160,7 +166,7 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
       }
       result.completedAt = new Date().toISOString()
       runs.push(result)
-      console.log(result.completedAt, arm, round, result.trials?.map(t => Math.round(t.ms)).join(','))
+      console.log(result.completedAt, arm, round, result.trials?.map(t => Math.round(t.ms)).join(',') ?? 'checked')
     } finally { gpu.close() }
   }
   return { config, sha256, verifyMs, orders, runs }

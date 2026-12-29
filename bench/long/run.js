@@ -14,11 +14,11 @@ import { tune } from './tune.js'
 import { exercise } from './workload.js'
 
 const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
-const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark', arms] = process.argv.slice(2)
+const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark', arms, replay] = process.argv.slice(2)
 const paired = engines === 'paired'
 const mlc = engines === 'webllm'
 if (mlc) assert.ok(size === '7' && mode === 'benchmark')
-const tuning = ['screen', 'matrix', 'controls', 'check'].includes(mode)
+const tuning = ['screen', 'matrix', 'controls', 'check', 'prefix'].includes(mode)
 if (tuning) assert.ok(arms && engines.split(',').every(e => ['dawn', 'chrome'].includes(e)))
 assert.ok(tuning || (paired ? mode === 'diagnostic' : ['benchmark', 'verify', 'oracle'].includes(mode)))
 const context = Number(capacity)
@@ -48,13 +48,30 @@ mkdirSync('artifacts', { recursive: true })
 const routes = new Map()
 const options = { variant, context, cases, mode, arms }
 const oracle = 'artifacts/' + size + '.f32'
-if (mode === 'check' || engines === 'tokens' || (!mlc && !tuning && !paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
+if (mode === 'prefix' || mode === 'check' || engines === 'tokens' || (!mlc && !tuning && !paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
   const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
   assert.equal(version.status, 0)
   assert.match(version.stdout + version.stderr, /bb4caa754/)
   system.oracle = 'bb4caa754'
 }
-if (system.oracle && engines !== 'tokens') {
+if (mode === 'prefix') {
+  const recorded = JSON.parse(readFileSync(replay))
+  assert.equal(recorded.mode, 'controls')
+  assert.equal(recorded.variant, variant)
+  assert.equal(recorded.context, context)
+  const fixture = cases.find(c => c.promptIds.length === 512)
+  assert.equal(recorded.inputs.find(c => c.length === 512).sha256, digest(fixture.promptIds))
+  const ids = recorded.result.runs.map(r => r.trials.find(t => t.length === 512).ids)
+  const index = ids[0].findIndex((id, i) => ids.some(row => row[i] !== id))
+  assert.ok(index > 0, 'Expected a shared prefix and a divergent decision')
+  const continuation = ids[0].slice(0, index)
+  const raw = execFileSync('artifacts/reference', [paths[0], fixture.prompt, '--long-logits', oracle, '1', '--continue'],
+    { input: continuation.join(' '), stdio: ['pipe', 'pipe', 'ignore'], encoding: 'utf8' })
+  const [prefix, decision] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
+  assert.deepEqual(prefix, [...fixture.promptIds, ...continuation])
+  options.steps = { continuation, decision }
+  routes.set('/logits', oracle)
+} else if (system.oracle && engines !== 'tokens') {
   const raw = execFileSync('artifacts/reference', [paths[0], cases[0].prompt, '--fp32-logits', oracle, '8'],
     { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
   const [ids, ...steps] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
@@ -153,7 +170,8 @@ for (const { engine, slot, block } of slots) {
         }
       })
     }
-    const checks = mode === 'check' ? entry.result.runs.flatMap(r => [r.short, r.long]) : [entry.result.correctness]
+    const checks = mode === 'prefix' ? entry.result.runs.map(r => r.prefix) :
+      mode === 'check' ? entry.result.runs.flatMap(r => [r.short, r.long]) : [entry.result.correctness]
     for (const check of checks.filter(Boolean)) {
       for (const d of check.decisions) {
         assert.ok(d.rms <= 0.5 && d.max <= 3, 'Oracle logit bounds exceeded')

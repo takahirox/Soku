@@ -19,19 +19,20 @@ function differences(prediction, reference) {
   return { max, rms }
 }
 
-export async function verify(model, prompt, context, steps, logits, mode) {
+export async function verify(model, prompt, context, steps, logits, mode, continuation = []) {
   const { prefill, forward, tokens } = model
   const greedy = sampler(0, 42)
   const ids = tokens.encode(prompt)
   const decisions = []
   let prediction = await prefill(ids)
+  for (const [i, id] of continuation.entries()) prediction = await forward(id, ids.length + i, true)
   const n = prediction.length
   check(logits.length === n * steps.length, 'Incomplete oracle')
   for (const [i, [id, margin]] of steps.entries()) {
     const expected = logits.subarray(n * i, n * (i + 1))
     check(greedy(expected) === id, 'Invalid oracle')
     decisions.push({ id, margin, greedy: greedy(prediction), ...differences(prediction, expected) })
-    if (i + 1 < steps.length) prediction = await forward(id, ids.length + i, true)
+    if (i + 1 < steps.length) prediction = await forward(id, ids.length + continuation.length + i, true)
   }
 
   if (mode === 'oracle') return { decisions }

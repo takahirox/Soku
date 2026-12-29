@@ -52,10 +52,11 @@ static bool save_kv(llama_model *model, const char *path) {
 int main(int argc, char **argv) {
     const bool kv = argc == 4 && std::string(argv[2]) == "--fp32-kv";
     const bool tokenize_only = argc == 4 && std::string(argv[3]) == "--tokenize-only";
-    const bool long_logits = argc == 6 && std::string(argv[3]) == "--long-logits";
+    const bool continuation = argc == 7 && std::string(argv[6]) == "--continue";
+    const bool long_logits = (argc == 6 || continuation) && std::string(argv[3]) == "--long-logits";
     const int capacity = long_logits ? 8192 : 512;
     const bool fp32 = long_logits || ((argc == 5 || argc == 6) && std::string(argv[3]) == "--fp32-logits");
-    const int steps = fp32 && argc == 6 ? std::stoi(argv[5]) : 16;
+    const int steps = fp32 && argc >= 6 ? std::stoi(argv[5]) : 16;
     if (steps < 1 || steps > 16) return 1;
     const bool save = fp32 || (argc == 5 && std::string(argv[3]) == "--logits");
     if (argc != 3 && !tokenize_only && !save && !kv) return 1;
@@ -88,6 +89,14 @@ int main(int argc, char **argv) {
     std::vector<llama_token> ids(tokenize_only ? 8192 : capacity);
     int count = llama_tokenize(vocab, text.data(), len, ids.data(), ids.size(), false, true);
     if (count <= 0 || (!tokenize_only && count > capacity - steps)) return 4;
+    if (continuation) {
+        llama_token id;
+        while (std::cin >> id) {
+            if (id < 0 || id >= llama_vocab_n_tokens(vocab) || count >= capacity - steps) return 4;
+            ids[count++] = id;
+        }
+        if (!std::cin.eof()) return 4;
+    }
     std::cout << "IDS";
     for (int i = 0; i < count; i++) std::cout << ' ' << ids[i];
     std::cout << '\n';
