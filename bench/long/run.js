@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, openAsBlob, readFileSync, writeFileSync } from 'node:fs'
@@ -82,25 +83,29 @@ for (const engine of engines.split(',')) {
       entry.artifacts = artifacts
       entry.result = []
       const settings = { wllama: { n_ctx: context, flash_attn: false } }
-      if (size === '7') settings.webllm = { model_id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', context }
+      if (size === '7') settings.webllm = { model_id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', context, cacheBackend: 'opfs' }
       await withChrome(files, async (browser, origin) => {
         system.chrome = browser.version()
         for (const [name, config] of Object.entries(settings)) {
-          let session = await openEngine(browser, origin, name, config, paths)
-          if (name === 'webllm' && session.result.error?.includes("on 'Cache'")) {
-            const initialError = session.result.error
+          // Use a separate temporary Chrome disk profile for MLC weights.
+          // Private Cache Storage and OPFS both failed at this size.
+          const profile = name === 'webllm' && await chromium.launchPersistentContext('', {
+            channel: 'chrome', headless: true, serviceWorkers: 'block',
+          })
+          try {
+            const session = await openEngine(profile || browser, origin, name, config, paths)
+            if (profile) session.result.profile = 'temporary disk'
+            const orders = [cases.slice(0, 1)]
+            if (mode === 'benchmark') orders.push(cases, [...cases].reverse())
+            for (const order of orders) {
+              for (const fixture of order)
+                await session.trial(String(fixture.promptIds.length), fixture, session.result.observations.length, order.length === 1)
+            }
             await session.finish()
-            session = await openEngine(browser, origin, name, { ...config, cacheBackend: 'opfs' }, paths)
-            session.result.initialError = initialError
+            entry.result.push(session.result)
+          } finally {
+            if (profile) await profile.close()
           }
-          const orders = [cases.slice(0, 1)]
-          if (mode === 'benchmark') orders.push(cases, [...cases].reverse())
-          for (const order of orders) {
-            for (const fixture of order)
-              await session.trial(String(fixture.promptIds.length), fixture, session.result.observations.length, order.length === 1)
-          }
-          await session.finish()
-          entry.result.push(session.result)
         }
       })
     }
