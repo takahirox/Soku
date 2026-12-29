@@ -2,7 +2,7 @@
 
 [Series 3](benchmarks.md) remains the published browser baseline.
 This experiment adds 7B and 14B, two longer capacities and native Dawn.
-The 512-token production schedules and the 3B demo default are unchanged.
+The original three smaller models keep their schedules and 3B remains the demo default.
 
 ## Weights and storage
 
@@ -19,7 +19,59 @@ They exclude weights, scratch, readbacks, activations and driver overhead.
 | [7B](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/tree/bb5d59e06d9551d752d08b292a50eb208b07ab1f) | 2 | 4.43 | 56 MiB | 448 MiB | 896 MiB |
 | [14B](https://huggingface.co/Qwen/Qwen2.5-14B-Instruct-GGUF/tree/b466e1f8c07172155743e8e1307507d8a4f91fbd) | 3 | 8.52 | 192 MiB | 1536 MiB | 3072 MiB |
 
+## Tuned long prefill (#73)
+
+On 2026-12-30 JST, revisions `45ebbd0` (7B) and `4603e54` (14B)
+measured the #72 schedules and the [candidate plans](../bench/long/plans.js) on the reference
+M4 Max. The selected plan combines 128-row chunks, wider projections
+and FFN, FP32 FMA, eight down partitions, selective FP16 intermediates,
+fused residual normalization, final-layer pruning and a shared K/V panel.
+Each panel spans two rows and one complete KV group, with 16 keys
+at 7B and eight at 14B. The checkpoint, prompt IDs, output budget,
+causal prefix and FP32 cache are unchanged. See [methods and raw records](evidence/long/tuning/README.md)
+for adapter checks, layouts, tradeoffs and reproduction.
+
+The three percentage columns show median within-block changes in
+GPU prefill **time** against the 64-row combined-attention control.
+Negative means faster. Tuned includes the 128-row schedule with
+the original attention. GQA changes attention alone. The final
+columns compare baseline and combined medians in seconds. Each
+linked table includes the range across three pairs, tokens/s,
+decode, last-slab stage timings, GPU bytes and cancellation/restart.
+All four sessions passed the thermal and activity protocol with
+zero outside-GPU samples above 150 ms.
+
+| Shape | Capacity | Backend | Tuned | GQA | Both | TTFT s | Total s |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 7B | [4096](evidence/long/tuning/layout-4096.md) | Chrome | -41.5% | -13.1% | -48.6% | 12.63 → 6.51 | 19.63 → 13.51 |
+| 7B | 4096 | Dawn | -41.4% | -12.3% | -47.4% | 12.67 → 6.66 | 19.64 → 13.61 |
+| 7B | [8192](evidence/long/tuning/layout-8192.md) | Chrome | -37.9% | -22.9% | -51.4% | 34.34 → 16.70 | 46.61 → 28.98 |
+| 7B | 8192 | Dawn | -37.9% | -22.9% | -51.4% | 34.42 → 16.76 | 46.68 → 29.04 |
+| 14B | [4096](evidence/long/tuning/14-retry.md) | Chrome | -34.8% | -11.4% | -46.2% | 26.27 → 14.15 | 38.67 → 26.59 |
+| 14B | 4096 | Dawn | -37.5% | -13.4% | -45.5% | 27.19 → 14.91 | 39.61 → 27.32 |
+| 14B | [8192](evidence/long/tuning/14-retry8.md) | Chrome | -30.8% | -20.6% | -47.0% | 70.78 → 37.66 | 92.27 → 59.14 |
+| 14B | 8192 | Dawn | -29.2% | -19.4% | -45.8% | 70.66 → 38.30 | 92.24 → 59.86 |
+
+The combined plan improved GPU time in every primary pair. At
+7936 IDs, Dawn's 14B prefill dropped from about 71 to 38 seconds.
+The serial decode schedule stayed unchanged. The extra model
+allocation is about 16 MiB at 7B or 23 MiB at 14B. Median time
+to cancel after starting the first chunk increased by at most
+21 ms across these sessions, and the 42-ID restart got faster.
+The [7B](evidence/long/tuning/7-screen.md) and
+[14B](evidence/long/tuning/14-screen.md) screens explain the
+128-row choice. Increasing to 256 rows for the tuned graph saved
+only 2–3% on 512 IDs while roughly doubling cancellation latency.
+
+All plans generated identical 128-ID continuations on the primary
+workloads. The [short controls and independent replay](evidence/long/tuning/README.md#correctness)
+document one near tie at 14B with 512 input IDs. The adopted plan
+matched llama.cpp at that decision. The [WebLLM comparison](evidence/long/tuning/README.md#webllm)
+uses the separately pinned 7B MLC weights.
+
 ## Correctness
+
+The following records describe the #70 baseline.
 
 The [post-tokenizer rerun](evidence/long/3edb661/README.md) measured
 the same source tree as `3edb661`. All five Q4_0 checkpoints matched
@@ -129,6 +181,8 @@ Issue closure, including each model's download, cache reuse, long
 context, cancellation and a fresh request.
 
 ## Timing results
+
+The following records describe the #70 baseline.
 
 See the [balanced diagnostic measurements](evidence/long/paired/README.md)
 for cold, warm and long-context timings under contention. The

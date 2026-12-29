@@ -63,17 +63,17 @@ var<workgroup> sums: array<f32, 16>;
 }`
 }
 
-// Share each 16-key panel across queries. Recycle its storage for V.
-// Each lane computes one score, then owns 4 or 8 output channels.
+// Share each key panel across queries. Recycle its storage for V.
+// Each lane computes one score, then owns 4, 8 or 16 output channels.
 // In the combined arm each lane also publishes one exponential.
-function blocked({ heads, kvHeads, headSize, kv }, combine, rows, span, stage, storage) {
+function blocked({ heads, kvHeads, headSize, kv }, combine, rows, span, stage, storage, keys = 16) {
   const widen = x => storage?.cache ? `vec4f(${x})` : x
   const store = x => storage?.output ? `vec4h(clamp(${x}, vec4f(-65504), vec4f(65504)))` : x
-  // One stripe of 16 lanes per (row, query head). All stripes in
+  // One stripe of lanes per (row, query head). All stripes in
   // a workgroup share the same KV head and the same barrier sequence.
-  const lanes = 16 * rows * span
+  const lanes = keys * rows * span
   const width = headSize / 4
-  const vectors = Array.from({ length: width / 16 }, (_, i) => i)
+  const vectors = Array.from({ length: width / keys }, (_, i) => i)
   const each = fn => vectors.map(fn).join('\n')
   const load = source => `
     for (var i = lane; i < live * ${width}u; i += ${lanes}u) {
@@ -81,19 +81,19 @@ function blocked({ heads, kvHeads, headSize, kv }, combine, rows, span, stage, s
     }
     workgroupBarrier();`
   return `${bindings('vec4f', storage)}
-var<workgroup> panel: array<vec4f, ${16 * width}>;
+var<workgroup> panel: array<vec4f, ${keys * width}>;
 ${stage ? `var<workgroup> queries: array<vec4f, ${rows * span * width}>;` : ''}
 var<workgroup> scores: array<f32, ${lanes}>;
 ${combine ? `var<workgroup> weights: array<f32, ${lanes}>;` : ''}
 @compute @workgroup_size(${lanes}) fn main(@builtin(workgroup_id) group: vec3u,
                                      @builtin(local_invocation_index) lane: u32) {
-  let row = group.y * ${rows}u + lane / ${16 * span}u;
-  let col = lane % 16u;
+  let row = group.y * ${rows}u + lane / ${keys * span}u;
+  let col = lane % ${keys}u;
   let offset = lane - col;
-  let head = (row * ${heads}u + ${span === 1 ? 'group.x' : `group.x * ${span}u + lane / 16u % ${span}u`}) * ${width}u;
-  ${stage ? `let query = lane / 16u * ${width}u;
+  let head = (row * ${heads}u + ${span === 1 ? 'group.x' : `group.x * ${span}u + lane / ${keys}u % ${span}u`}) * ${width}u;
+  ${stage ? `let query = lane / ${keys}u * ${width}u;
   if (row < step.x) {
-    ${each(i => `queries[query + col + ${16 * i}u] = q[head + col + ${16 * i}u];`)}
+    ${each(i => `queries[query + col + ${keys * i}u] = q[head + col + ${keys * i}u];`)}
   }` : ''}
   let kv = (group.x / ${heads / kvHeads / span}u) * ${width}u;
   let end = step.y + min(step.x, (group.y + 1u) * ${rows}u);
@@ -101,9 +101,9 @@ ${combine ? `var<workgroup> weights: array<f32, ${lanes}>;` : ''}
   var peak = -3.402823466e38f;
   var total = 0.0;
   ${each(i => `var result${i} = vec4f(0);`)}
-  for (var base = 0u; base < end; base += 16u) {
-    let live = min(16u, end - base);
-    let count = min(16u, max(limit, base) - base);
+  for (var base = 0u; base < end; base += ${keys}u) {
+    let live = min(${keys}u, end - base);
+    let count = min(${keys}u, max(limit, base) - base);
     ${load('keys')}
     if (col < count) {
       var score = 0.0;
@@ -125,12 +125,12 @@ ${combine ? `var<workgroup> weights: array<f32, ${lanes}>;` : ''}
     for (var t = 0u; t < count; t++) {
       let p = ${combine ? 'weights[offset+t]' : 'exp(scores[offset+t] - peak)'};
       total += p;
-      ${each(i => `result${i} += p * panel[t*${width}u + col + ${16 * i}u];`)}
+      ${each(i => `result${i} += p * panel[t*${width}u + col + ${keys * i}u];`)}
     }
-    if (base + 16u < end) { workgroupBarrier(); }
+    if (base + ${keys}u < end) { workgroupBarrier(); }
   }
   if (row < step.x) {
-    ${each(i => `outVec[head + col + ${16 * i}u] = ${store(`result${i} / total`)};`)}
+    ${each(i => `outVec[head + col + ${keys * i}u] = ${store(`result${i} / total`)};`)}
   }
 }`
 }
@@ -222,6 +222,10 @@ export const headTiles = {
   h2: [2, 2], h4: [4, 2], h8: [8, 2], h2r4: [2, 4], h4q: [4, 2, true],
 }
 
+// One workgroup per KV head and two consecutive tokens. The smaller
+// panel leaves space to stage all queries even with seven heads per row.
+export const groupTiles = { group8: 8, group16: 16 }
+
 export function attentionPlan(name, config, limits, storage) {
   // Only tiled batch kernels can participate in the optional transaction.
   if ((storage || config.context > context) && name === 'shared') return
@@ -233,9 +237,22 @@ export function attentionPlan(name, config, limits, storage) {
     if (storage?.cache || config.headSize !== 128 || !Number.isInteger(config.heads / config.kvHeads) ||
         !(limits.maxComputeWorkgroupStorageSize >= bytes && limits.maxComputeWorkgroupSizeX >= lanes &&
           limits.maxComputeInvocationsPerWorkgroup >= lanes &&
-          limits.maxComputeWorkgroupsPerDimension >= Math.max(config.heads, context / 4))) return
+          limits.maxComputeWorkgroupsPerDimension >= Math.max(config.heads, Math.ceil((config.context ?? context) / 4)))) return
     return { name, bytes, rows: 4, span: 1, lanes, stage,
       code: keys === 16 ? blocked(config, true, 4, 1, true, storage) : streamed(config, tile, storage) }
+  }
+  if (Object.hasOwn(groupTiles, name)) {
+    const keys = groupTiles[name], rows = 2, stage = keys === 8
+    const { heads, kvHeads, headSize, kv } = config
+    const span = heads / kvHeads
+    const lanes = keys * rows * span
+    const bytes = (keys + (stage ? rows * span : 0)) * headSize * 4 + lanes * 8
+    if (storage?.cache || !Number.isInteger(span) || span < 2 || headSize !== 128 ||
+        kv !== kvHeads * headSize || !(limits.maxComputeWorkgroupStorageSize >= bytes &&
+          limits.maxComputeWorkgroupSizeX >= lanes && limits.maxComputeInvocationsPerWorkgroup >= lanes &&
+          limits.maxComputeWorkgroupsPerDimension >= Math.max(kvHeads, Math.ceil((config.context ?? context) / rows)))) return
+    return { name, bytes, rows, span, lanes, stage,
+      code: blocked(config, true, rows, span, stage, storage, keys) }
   }
   const cross = Object.hasOwn(headTiles, name)
   if (!cross && !['shared', 'blocked', 'combined'].includes(name)) throw Error('Unknown attention plan')
