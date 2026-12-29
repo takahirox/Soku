@@ -11,31 +11,48 @@ weights. When **Ready** shows your model, enter a prompt and click
 
 | Qwen2.5-Instruct | Download | Exact bytes |
 | --- | ---: | ---: |
+| 14B (3 shards) | 8.52 GB | 8,517,725,856 |
+| 7B (2 shards) | 4.43 GB | 4,431,390,848 |
 | 3B (default) | 2.00 GB | 1,997,879,712 |
 | 1.5B | 1.07 GB | 1,066,227,232 |
 | 0.5B | 429 MB | 428,730,208 |
 
-Allow several times the download size in free memory during verification
-and GPU setup. For limited GPU memory or slow connections, choose 0.5B.
+Choose **Context capacity** before loading. The default is 4096 for
+7B and 14B and 512 for the original models to preserve their memory and
+benchmark settings. The template, prompt and output budget must fit.
+Changing capacity releases the model. Reload to allocate the new cache.
+At 4096, the FP32 cache needs another 448 MiB (7B) or 1536 MiB (14B)
+on top of the weights. At 8192 these figures double. Leave additional
+memory for uploads, activations, the runtime and other applications.
+See [long-context measurements and limitations](docs/long-context.md).
+For limited GPU memory or slow connections, choose 0.5B.
 Switching sizes unloads the current model. Click **Load model** again to
 start the selected one. Soku never switches to a smaller model automatically.
 
 **Load model** checks this site's browser cache first. On a miss it streams
 the [pinned official GGUF](src/artifacts.js) from Hugging Face. You can
-**Cancel download** and retry. The browser checks size and SHA-256 on
+**Cancel load** and retry. The browser checks size and SHA-256 on
 every load before preparing the GPU. A damaged cache entry is rejected.
 Click **Load model** again to replace it.
 
-Generate as soon as **Ready** appears, even while the verified file saves.
+For 7B and 14B, one click downloads all missing shards in order.
+Allow at least the total download size in available browser storage.
+These downloads need browser file storage and Web Locks. Use a regular
+window or local files if private browsing runs out of storage. Files stay
+in temporary storage until verified and uploaded. Clear removes all
+shards of the selected model.
+
+For the single-file downloads, generate as soon as **Ready** appears, even while the verified file saves.
 Wait for **Model saved** before leaving the page to reuse it later.
 The clear button names the selected size and removes only that cached file.
 The running model stays loaded. Browser eviction, denied storage or a full
 quota may mean another download next time. Inference can still run from
 memory if saving fails.
 
-**Choose GGUF** accepts any of the three official Q4_0 files or the
-0.5B FP16 file. The loader identifies and verifies the file locally
-without downloading or caching it.
+**Choose GGUF** accepts the official Q4_0 models or 0.5B FP16.
+Select the model size and capacity, then select all shards together
+in any order. The loader identifies and verifies the files locally
+without downloading or caching them.
 
 ## Quickstart
 
@@ -74,13 +91,16 @@ npm run models -- q4_0
   --max-new-tokens 16 --temperature 0 --seed 42
 ```
 
-To select the official larger Q4_0 files, run either or both commands.
-The CLI detects the model from the verified file. The browser's file picker
-also uses the shared loader. Budget several times the file size for setup.
+Download any subset of the larger models. Keep the original names
+together in one directory. Pass the first shard to the CLI. It finds
+the others automatically and verifies each SHA-256 before GPU setup.
 
 ```sh
-npm run models -- 1.5b
-npm run models -- 3b
+npm run models -- 1.5b 3b 7b 14b
+./dist/soku --model models/qwen2.5-7b-instruct-q4_0-00001-of-00002.gguf \
+  --context 4096 --prompt 'Explain how a B-tree works.'
+./dist/soku --model models/qwen2.5-14b-instruct-q4_0-00001-of-00003.gguf \
+  --context 8192 --prompt 'Explain how a B-tree works.'
 ./dist/soku --model models/qwen2.5-1.5b-instruct-q4_0.gguf --prompt 'Count from 1 to 20, separated by commas.'
 ./dist/soku --model models/qwen2.5-3b-instruct-q4_0.gguf --prompt 'Count from 1 to 20, separated by commas.'
 ```
@@ -90,8 +110,29 @@ For FP16, run `npm run models -- fp16` and substitute
 and writes status and a final JSON record to stderr. The record includes
 prompt and output IDs, which can reveal your text. Defaults are 64 new
 tokens, temperature 0 and seed 42. A positive temperature enables sampling
-with an unsigned 32-bit seed. Allow 512 tokens total for the formatted
-prompt and requested output.
+with an unsigned 32-bit seed. Use `--context` for an integer from 512
+through 8192. Requests over capacity fail before inference.
+
+### JavaScript API
+
+Pass an array of browser Files or Node `openAsBlob` snapshots, one
+per shard. The existing single-file Uint8Array reader still works.
+
+```js
+import { load, generate } from './src/model.js'
+
+const model = await load(navigator.gpu, () => [...input.files], console.log,
+  { expectedVariant: '7b', context: 4096, signal })
+try {
+  await generate(model, { prompt, maxNewTokens: 128 }, onToken, signal)
+} finally {
+  model.gpu.close()
+}
+```
+
+Omit `context` to use the detected checkpoint default. Check
+`model.info.context` for the actual capacity and `model.info.sha256`
+for the digest or ordered list of shard digests.
 
 Both the browser and CLI use [GPU greedy selection](docs/inference.md#token-selection)
 at temperature 0. They fall back to CPU selection if the selector is
@@ -119,14 +160,18 @@ and verify cached reuse and no requests during generation.
 - Run `npm run test:download` to exercise the real Hugging Face redirect,
   progress, checksum, WebGPU generation, cache reuse after reload, clearing
   and quota fallback at `/Soku/` on the reference Mac. This transfers
-  about 3.92 GB for all three sizes and a 0.5B retry.
+  about 3.92 GB for the three original sizes and a 0.5B retry.
   See `artifacts/download.json` and `artifacts/download.png`.
+- Run `node tests/large.js` after fetching 3B, 7B and 14B to exercise
+  the CLI and demo. Use `node tests/large.js --download 7b 14b` for
+  the real network and cache tests (about 13 GB). See the
+  [long-context test and comparison protocol](docs/long-context.md).
 - Run `npm run models` followed by `npm run test:browser` for the real
   WebGPU test at `/Soku/` without localhost security headers. It checks
   manual Q4_0 and FP16 loading, streaming, stop, reset, metrics and zero
   requests during file selection and inference.
   See `artifacts/results.json` and `artifacts/browser.png`.
-- Fetch all three local Q4 files with `npm run models -- q4_0 1.5b 3b`.
+- Fetch the three original local Q4 files with `npm run models -- q4_0 1.5b 3b`.
   Run `npm run test:loading` for browser cache, switching and device
   lifecycle tests and `npm run bench:loading` for the
   [paired loading and inference experiment](docs/loading.md).

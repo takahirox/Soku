@@ -1,4 +1,6 @@
-import { hashes } from './artifacts.js'
+import { IntegrityError, readFiles } from './shards.js'
+export { IntegrityError }
+import { hashes, checkpoints } from './artifacts.js'
 import { context, models, parseGGUF, validate } from './gguf.js'
 import { BatchSetupError, connect } from './gpu.js'
 import { geometry, tuned } from './panels.js'
@@ -34,6 +36,7 @@ export async function generate(model, { prompt, maxNewTokens = 64, temperature =
   const start = performance.now()
   const { forward, tokens, gpu } = model
   if (!prompt?.trim()) throw Error('Enter a prompt')
+  const context = model.info?.context ?? 512
   const promptIds = tokens.encode(prompt)
   const tokenizationMs = performance.now() - start
   if (!['auto', 'serial', 'batch'].includes(prefill)) throw Error('Invalid prefill mode')
@@ -102,6 +105,7 @@ export function defaultPrefillPlan(variant) {
   if (variant === 'fp16') return
   return {
     ...tuned(models[variant].width), qkv: true, ffn: 'swiglu',
+    ...(models[variant].kvHeads > 2 && { attention: 'combined' }),
     ...(variant === '3b' && {
       capacity: 128, prune: true, attention: 'combined', precision: { norm: true, gate: true },
       tiles: {
@@ -120,36 +124,55 @@ export function defaultPrefillPlan(variant) {
   }
 }
 
-export class IntegrityError extends Error {}
+export function capacityFor(variant, requested = checkpoints[variant]?.context ?? context) {
+  if (!Number.isInteger(requested) || requested < 512 || requested > 8192)
+    throw Error('Context capacity must be an integer from 512 to 8192 tokens')
+  return requested
+}
 
-export async function load(api, read, status = () => {}, { expectedVariant, onVerified, prefillPlan } = {}) {
+export async function load(api, read, status = () => {}, { expectedVariant, onVerified, prefillPlan, context: requested, signal, invalid } = {}) {
   const start = performance.now()
   status('Reading checkpoint')
+  if (requested !== undefined) capacityFor(expectedVariant, requested)
   const bytes = await read()
-  if (bytes.length < 24 || new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true) !== 0x46554747)
-    throw new IntegrityError('Expected a GGUF model file')
-  status('Verifying SHA-256')
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  const sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('')
-  const variant = Object.keys(hashes).find(k => hashes[k] === sha256)
-  if (expectedVariant && expectedVariant !== variant)
-    throw new IntegrityError(`SHA-256 mismatch for the official ${expectedVariant.toUpperCase()} model.`)
-  if (!variant) throw new IntegrityError('SHA-256 mismatch. Select a supported official Qwen2.5-Instruct GGUF.')
-  await onVerified?.(bytes)
-  status('Reading GGUF and tokenizer')
-  const parsed = parseGGUF(bytes)
+  signal?.throwIfAborted()
+  let variant, sha256, parsed, verifyMs
+  if (Array.isArray(bytes)) {
+    ({ variant, sha256, parsed, verifyMs } = await readFiles(bytes, status, signal, invalid))
+  } else {
+    const verify = performance.now()
+    if (bytes.length < 24 || new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true) !== 0x46554747)
+      throw new IntegrityError('Expected a GGUF model file')
+    status('Verifying SHA-256')
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('')
+    variant = Object.keys(hashes).find(k => hashes[k] === sha256)
+    if (expectedVariant && expectedVariant !== variant)
+      throw new IntegrityError(`SHA-256 mismatch for the official ${expectedVariant.toUpperCase()} model.`)
+    if (!variant) throw new IntegrityError('SHA-256 mismatch. Select a supported official Qwen2.5-Instruct GGUF.')
+    await onVerified?.(bytes)
+    status('Reading GGUF and tokenizer')
+    parsed = parseGGUF(bytes)
+    verifyMs = [performance.now() - verify]
+  }
+  if (expectedVariant && expectedVariant !== variant) throw new IntegrityError('Wrong checkpoint')
+  const context = capacityFor(variant, requested)
   const config = validate(parsed, variant)
-  const tokens = tokenizer(parsed.meta)
+  const tokens = tokenizer(parsed.meta, context)
   status('Initializing WebGPU')
   prefillPlan ||= defaultPrefillPlan(variant)
   const half = variant !== 'fp16' && prefillPlan?.shapes && prefillPlan.half
+  signal?.throwIfAborted()
   const gpu = await connect(api, half, variant === '3b' && Boolean(prefillPlan?.subgroups))
   try {
-    const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config, prefillPlan })
+    const setup = performance.now()
+    const { forward, prefill, greedy, weightBytes, weightLayout } = await prepare(gpu, parsed.tensors, status, { config, prefillPlan, context, signal })
+    signal?.throwIfAborted()
     const formats = {}
     for (const { format } of parsed.tensors.values()) formats[format] = (formats[format] ?? 0) + 1
     const info = {
       variant, sha256, config, formats, context, adapter: gpu.info, weightBytes, weightLayout,
+      verifyMs, upload: gpu.upload, setupMs: performance.now() - setup,
       gpuBufferBytes: gpu.bytes, loadMs: performance.now() - start,
     }
     return { gpu, forward, prefill, greedy, tokens, info }

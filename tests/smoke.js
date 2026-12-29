@@ -14,13 +14,16 @@ function safeURL(url) {
   return url.split('?')[0]
 }
 
-export async function withDemo(base, test) {
+export async function withDemo(base, test, diskProfile = false) {
   // Pages serves static files without the local server's security headers.
   const server = base === '/' ? serve(0) : serve(0, base, {})
   await once(server, 'listening')
   let browser
   try {
-    browser = await chromium.launch({ channel: 'chrome', headless: true })
+    // Private contexts have a much smaller OPFS quota. An empty profile
+    // path asks Playwright for an isolated temporary directory.
+    const options = { channel: 'chrome', headless: true }
+    browser = diskProfile ? await chromium.launchPersistentContext('', options) : await chromium.launch(options)
     await test(browser, 'http://127.0.0.1:' + server.address().port + base)
   } finally {
     await browser?.close()
@@ -57,7 +60,8 @@ export async function openDemo(browser, url, unsupported = false) {
   assert.ok(await selector.isVisible())
   assert.equal(await selector.inputValue(), '3b')
   assert.deepEqual(await selector.locator('option').allTextContents(),
-    ['Qwen2.5-0.5B · 429 MB', 'Qwen2.5-1.5B · 1.07 GB', 'Qwen2.5-3B · 2.00 GB'])
+    ['Qwen2.5-0.5B · 429 MB', 'Qwen2.5-1.5B · 1.07 GB', 'Qwen2.5-3B · 2.00 GB',
+      'Qwen2.5-7B · 4.43 GB', 'Qwen2.5-14B · 8.52 GB'])
   assert.equal(await page.getByRole('link', { name: 'Browser benchmarks' }).getAttribute('href'),
     'https://github.com/takahirox/Soku/blob/main/docs/benchmarks.md')
   assert.equal(await page.isEnabled('#load'), await page.isEnabled('#file'))
@@ -129,6 +133,7 @@ if (import.meta.main) {
       const { page, requests } = await openDemo(browser, url)
       for (const { variant, size, url: source } of Object.values(checkpoints)) {
         await page.selectOption('#model', variant)
+        assert.equal(await page.inputValue('#context'), String(checkpoints[variant].context))
         assert.equal(await page.textContent('#clear'), `Clear cached ${size}B model`)
         assert.equal(await page.getAttribute('#source', 'href'), source.replace('/resolve/', '/blob/'))
         assert.ok(await page.isDisabled('#run'))

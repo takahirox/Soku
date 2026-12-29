@@ -73,6 +73,7 @@ export async function openEngine(browser, origin, name, config, ggufPath) {
       await page.evaluate(() => {
         const input = document.createElement('input')
         input.type = 'file'
+        input.multiple = true
         document.body.append(input)
       })
       await page.setInputFiles('input', ggufPath)

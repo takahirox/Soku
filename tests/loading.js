@@ -118,7 +118,7 @@ await withBrowser(['A', 'B', 'AB'], async (page, origin, version, errors) => {
     assert.deepEqual(await entries(), [])
     console.log('PASS', mode, 'no upload or retained device')
   }
-  for (const { variant, size, bytes } of Object.values(checkpoints)) {
+  for (const { variant, size, bytes } of Object.values(checkpoints).filter(c => c.files.length === 1)) {
     await begin('A', 'retryShort', variant)
     await page.waitForSelector('#cancel:visible')
     assert.equal(await page.locator('#progress').evaluate(bar => bar.max), bytes)

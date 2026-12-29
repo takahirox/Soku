@@ -224,7 +224,7 @@ export const headTiles = {
 
 export function attentionPlan(name, config, limits, storage) {
   // Only tiled batch kernels can participate in the optional transaction.
-  if (storage && name === 'shared') return
+  if ((storage || config.context > context) && name === 'shared') return
   if (Object.hasOwn(kvTiles, name)) {
     const tile = kvTiles[name]
     const { keys, stage = false, pair, share } = tile

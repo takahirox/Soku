@@ -98,7 +98,7 @@ async function wllama(config) {
     { logger: { debug: log, log, warn: log, error: log } })
   const settings = { n_ctx: 512, n_batch: 512, n_parallel: 1, n_gpu_layers: 99, warmup: false,
     log_level: 2, cache_type_k: 'f16', cache_type_v: 'f16', ...config }
-  await engine.loadModel([gguf()], settings)
+  await engine.loadModel([...document.querySelector('input').files], settings)
   const { n_ctx, n_layer, n_batch } = engine.getLoadedContextInfo()
   const complete = (prompt, budget, extra) => engine.createCompletion({
     prompt: chat(prompt), max_tokens: budget, temperature: 0, repeat_penalty: 1, cache_prompt: false,
@@ -140,17 +140,17 @@ async function wllama(config) {
   }
 }
 
-async function webllm({ model_id }) {
+async function webllm({ model_id, context = 512, cacheBackend }) {
   const { CreateMLCEngine } = await importLocal('/webllm.js')
-  const options = { context_window_size: 512, temperature: 0, top_p: 0.00001, repetition_penalty: 1 }
-  const engine = await CreateMLCEngine(model_id, { appConfig: { model_list: [{
+  const options = { context_window_size: context, temperature: 0, top_p: 0.00001, repetition_penalty: 1 }
+  const engine = await CreateMLCEngine(model_id, { appConfig: { ...(cacheBackend && { cacheBackend }), model_list: [{
     model_id, model: location.origin + '/mlc/resolve/local/', model_lib: location.origin + '/webllm.wasm',
   }] } }, options)
   // Read the pinned pipeline's committed IDs at public stream yields.
   // Never infer an ID from a delta or install a CPU logits processor.
   const pipeline = engine.loadedModelIdToPipeline.get(model_id)
   return {
-    info: options,
+    info: { ...options, ...(cacheBackend && { cacheBackend }) },
     reset: () => engine.resetChat(),
     async run(prompt, budget, emit, visible) {
       const stream = await engine.completions.create({ prompt: chat(prompt), max_tokens: budget,

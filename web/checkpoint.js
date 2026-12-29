@@ -16,7 +16,19 @@ async function remove(root, name) {
   }
 }
 
-export function clearCache(checkpoint) {
+export async function clearCache(checkpoint) {
+  if (checkpoint.files?.length > 1) {
+    return navigator.locks.request(checkpoint.variant, async () => {
+      const root = await navigator.storage.getDirectory()
+      let found = false
+      for (const pin of checkpoint.files) {
+        const { cacheName, staging } = names(pin)
+        await remove(root, staging)
+        found = await remove(root, cacheName) || found
+      }
+      return found
+    })
+  }
   const { cacheName, staging } = names(checkpoint)
   return navigator.locks.request(cacheName, async () => {
     const root = await navigator.storage.getDirectory()
@@ -53,7 +65,9 @@ async function persist(root, checkpoint, bytes, signal, notice) {
 
 // Keep the origin lock through commit even when the caller already has a
 // model. A new document can discard an interrupted tab's unpublished file.
-export function loadQ4(api, checkpoint, { signal, status, progress, notice }) {
+export function loadQ4(api, checkpoint, { signal, status, progress, notice, context }) {
+  if (checkpoint.files?.length > 1)
+    return loadSplit(api, checkpoint, { signal, status, progress, notice, context })
   const { cacheName, staging } = names(checkpoint)
   status('Checking model cache…')
   const ready = Promise.withResolvers()
@@ -97,7 +111,7 @@ export function loadQ4(api, checkpoint, { signal, status, progress, notice }) {
     }
 
     try {
-      const model = await load(api, read, status, { expectedVariant: checkpoint.variant, onVerified })
+      const model = await load(api, read, status, { expectedVariant: checkpoint.variant, onVerified, signal, context })
       if (signal.aborted) {
         model.gpu.close()
         signal.throwIfAborted()
@@ -135,4 +149,70 @@ export function loadQ4(api, checkpoint, { signal, status, progress, notice }) {
   }
   coordinate().catch(ready.reject)
   return ready.promise
+}
+
+// Split downloads require disk staging. Hold the lock until upload finishes
+// because moving an OPFS file can invalidate its outstanding File snapshots.
+async function loadSplit(api, checkpoint, { signal, status, progress, notice, context }) {
+  if (!navigator.locks || !navigator.storage?.getDirectory)
+    throw Error('Browser storage unavailable. Select all local GGUF shards.')
+  const hidden = new AbortController()
+  const cancel = () => hidden.abort()
+  window.addEventListener('pagehide', cancel)
+  signal = AbortSignal.any([signal, hidden.signal])
+  try {
+    return await navigator.locks.request(checkpoint.variant, { signal }, async () => {
+      const root = await navigator.storage.getDirectory()
+      const staged = []
+      const files = []
+      let model
+      try {
+        for (const [i, pin] of checkpoint.files.entries()) {
+          signal.throwIfAborted()
+          const { cacheName, staging } = names(pin)
+          await remove(root, staging)
+          try {
+            const file = await (await root.getFileHandle(cacheName)).getFile()
+            if (file.size === pin.bytes) {
+              files.push(file)
+              continue
+            }
+            await remove(root, cacheName)
+          } catch (error) {
+            if (error.name !== 'NotFoundError') throw error
+          }
+          const handle = await root.getFileHandle(staging, { create: true })
+          staged.push({ handle, cacheName, staging })
+          const writer = await handle.createWritable()
+          try {
+            await download(pin, signal, n => progress(n, pin, i), writer)
+            await writer.close()
+          } catch (error) {
+            await writer.abort().catch(() => {})
+            throw error
+          }
+          files.push(await handle.getFile())
+        }
+        model = await load(api, () => files, status, {
+          signal, context, expectedVariant: checkpoint.variant,
+          invalid: pin => remove(root, names(pin).cacheName),
+        })
+        for (const { handle, cacheName } of staged) {
+          signal.throwIfAborted()
+          await handle.move(cacheName)
+        }
+        signal.throwIfAborted()
+        notice(staged.length ? 'Verified shards saved in this browser.' : 'Loaded from verified browser cache.')
+        return model
+      } catch (error) {
+        model?.gpu.close()
+        if (error.name === 'QuotaExceededError') throw Error('Insufficient browser storage. Select local shards.')
+        throw error
+      } finally {
+        for (const { staging } of staged) await remove(root, staging).catch(() => {})
+      }
+    })
+  } finally {
+    window.removeEventListener('pagehide', cancel)
+  }
 }

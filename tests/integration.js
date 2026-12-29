@@ -407,7 +407,7 @@ async function e2e(browser, url) {
     assert.deepEqual(memory.ids, english.ids)
     assert.equal(requests.length, afterRetry)
 
-    for (const checkpoint of Object.values(checkpoints)) await rejectCorruptCache(page, requests, checkpoint)
+    for (const checkpoint of Object.values(checkpoints).filter(c => c.files.length === 1)) await rejectCorruptCache(page, requests, checkpoint)
     assert.deepEqual(faults, [])
   }
   console.log('Browser', JSON.stringify(english))

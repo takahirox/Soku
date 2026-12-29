@@ -76,14 +76,16 @@ int main(int argc, char **argv) {
         {"system", "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."},
         {"user", argv[2]},
     };
-    char text[8192];
+    // The tokenization oracle also checks the long incident logs. Keep the
+    // original 512-position logits and KV controls independent of that limit.
+    std::vector<char> text(std::string(argv[2]).size() + 1024);
     int len = llama_chat_apply_template(llama_model_chat_template(model, nullptr),
-                                        messages, 2, true, text, sizeof(text));
-    if (len <= 0 || len >= int(sizeof(text))) return 3;
-    std::cout.write(text, len);
-    std::vector<llama_token> ids(512);
-    int count = llama_tokenize(vocab, text, len, ids.data(), ids.size(), false, true);
-    if (count <= 0 || count > 512 - steps) return 4;
+                                        messages, 2, true, text.data(), text.size());
+    if (len <= 0 || len >= int(text.size())) return 3;
+    std::cout.write(text.data(), len);
+    std::vector<llama_token> ids(tokenize_only ? 8192 : 512);
+    int count = llama_tokenize(vocab, text.data(), len, ids.data(), ids.size(), false, true);
+    if (count <= 0 || (!tokenize_only && count > 512 - steps)) return 4;
     std::cout << "IDS";
     for (int i = 0; i < count; i++) std::cout << ' ' << ids[i];
     std::cout << '\n';

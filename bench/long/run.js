@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdirSync, openAsBlob, readFileSync, writeFileSync } from 'node:fs'
+import { checkpoints, variantFor } from '../../src/artifacts.js'
+import { parseGGUF } from '../../src/gguf.js'
+import { tokenizer } from '../../src/tokenizer.js'
+import { withChrome, openEngine } from '../compare/session.js'
+import { assets } from './assets.js'
+import { fixtures } from './fixtures.js'
+import { schedule } from './schedule.js'
+import { exercise } from './workload.js'
+
+const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
+const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark'] = process.argv.slice(2)
+const paired = engines === 'paired'
+assert.ok(paired ? mode === 'diagnostic' : ['benchmark', 'verify', 'oracle'].includes(mode))
+const context = Number(capacity)
+const variant = variantFor(size)
+const checkpoint = checkpoints[variant]
+const paths = checkpoint.files.map(f => 'models/' + f.name)
+// Check every pin before using the directory for independent tokenization
+// or supplying weights to the offline reference.
+const verified = command('node', 'scripts/models.js', variant).split('\n').map(line => JSON.parse(line))
+const blobs = await Promise.all(paths.map(path => openAsBlob(path)))
+const meta = parseGGUF(new Uint8Array(await blobs[0].slice(0, 8 << 20).arrayBuffer()), blobs[0]).meta
+const tokens = tokenizer(meta, context)
+const cases = fixtures(tokens, context)
+  .filter(c => engines === 'tokens' || context !== 8192 || [42, 7936].includes(c.promptIds.length))
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const revision = command('git', 'rev-parse', 'HEAD')
+assert.equal(command('git', 'status', '--porcelain', '--', 'bench', 'src', 'package*.json'), '')
+const system = {
+  chip: command('sysctl', '-n', 'machdep.cpu.brand_string'), memory: command('sysctl', '-n', 'hw.memsize'),
+  os: command('sw_vers', '-productVersion') + ' ' + command('sw_vers', '-buildVersion'),
+  node: process.version, dawn: JSON.parse(readFileSync('node_modules/webgpu/package.json')).version,
+  power: command('pmset', '-g', 'batt').split('\n')[0], thermal: command('pmset', '-g', 'therm'),
+}
+assert.equal(system.chip, 'Apple M4 Max')
+assert.equal(system.memory, '68719476736')
+mkdirSync('artifacts', { recursive: true })
+const routes = new Map()
+const options = { variant, context, cases, mode }
+const oracle = 'artifacts/' + size + '.f32'
+if (engines === 'tokens' || (!paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
+  const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
+  assert.equal(version.status, 0)
+  assert.match(version.stdout + version.stderr, /bb4caa754/)
+  system.oracle = 'bb4caa754'
+}
+if (system.oracle && engines !== 'tokens') {
+  const raw = execFileSync('artifacts/reference', [paths[0], cases[0].prompt, '--fp32-logits', oracle, '8'],
+    { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+  const [ids, ...steps] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
+  assert.deepEqual(ids, cases[0].promptIds)
+  assert.equal(steps.length, 8)
+  options.steps = steps
+  routes.set('/logits', oracle)
+}
+const inputs = cases.map(({ promptIds, budget }) => ({ length: promptIds.length, budget, sha256: digest(promptIds) }))
+const slots = paired ? schedule(size, context) : engines.split(',').map(engine => ({ engine }))
+for (const { engine, slot, block } of slots) {
+  system.thermal = command('pmset', '-g', 'therm')
+  options.block = block
+  const date = new Date().toISOString()
+  const entry = { revision, date, system, variant, context, inputs, engine, mode, verified, slot, block }
+  console.log(date, variant, context, engine)
+  try {
+    if (engine === 'tokens') {
+      assert.equal(engines, 'tokens')
+      assert.equal(mode, 'verify')
+      // Exercise single long pieces separately from the timed workloads.
+      const repetitive = context >= 4096 ? ['a'.repeat(16384), 'a'.repeat(30007), ' '.repeat(65536)] : []
+      const checks = repetitive.map(prompt => ({ prompt, promptIds: tokens.encode(prompt) }))
+      for (const { prompt, promptIds } of [...cases, ...checks]) {
+        const raw = execFileSync('artifacts/reference', [paths[0], prompt, '--tokenize-only'],
+          { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+        const ids = raw.split('IDS ').at(-1).trim().split(' ').map(Number)
+        assert.deepEqual(ids, promptIds)
+      }
+      entry.result = { matched: cases.length, repetitiveMatched: checks.length }
+    } else if (engine === 'dawn') {
+      const { api } = await import('../../src/native.js')
+      entry.result = await exercise(options, { api, files: blobs, logits: options.steps && readFileSync(oracle) })
+    } else if (engine === 'chrome') {
+      await withChrome(routes, async (browser, origin) => {
+        system.chrome = browser.version()
+        const page = await browser.newPage()
+        await page.goto(origin)
+        await page.evaluate(() => {
+          const input = document.createElement('input')
+          input.type = 'file'
+          input.multiple = true
+          document.body.append(input)
+        })
+        await page.setInputFiles('input', paths)
+        entry.result = await page.evaluate(async input => (await import('/previous.js')).exercise(input), options)
+      }, 'bench/long/workload.js')
+    } else {
+      assert.ok(paired || (engine === 'competitors' && ['verify', 'benchmark'].includes(mode)))
+      const { versions, files, artifacts } = await assets(size, engine !== 'wllama')
+      entry.versions = versions
+      entry.artifacts = artifacts
+      entry.result = []
+      const settings = { wllama: { n_ctx: context, flash_attn: false } }
+      if (size === '7') settings.webllm = { model_id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', context, cacheBackend: 'opfs' }
+      await withChrome(files, async (browser, origin) => {
+        system.chrome = browser.version()
+        for (const [name, config] of Object.entries(settings)) {
+          if (paired && name !== engine) continue
+          // Use a separate temporary Chrome disk profile for MLC weights.
+          // Private Cache Storage and OPFS both failed at this size.
+          const profile = name === 'webllm' && await chromium.launchPersistentContext('', {
+            channel: 'chrome', headless: true, serviceWorkers: 'block',
+          })
+          try {
+            const session = await openEngine(profile || browser, origin, name, config, paths)
+            if (profile) session.result.profile = 'temporary disk'
+            const orders = [cases.slice(0, 1)]
+            if (paired) orders.push(block === 1 ? cases : [...cases].reverse())
+            if (mode === 'benchmark') orders.push(cases, [...cases].reverse())
+            for (const order of orders) {
+              for (const fixture of order)
+                await session.trial(String(fixture.promptIds.length), fixture, session.result.observations.length, order.length === 1)
+            }
+            await session.finish()
+            entry.result.push(session.result)
+          } finally {
+            if (profile) await profile.close()
+          }
+        }
+      })
+    }
+    const check = entry.result.correctness
+    if (check) {
+      for (const d of check.decisions) {
+        assert.ok(d.rms <= 0.5 && d.max <= 3, 'Oracle logit bounds exceeded')
+        if (d.margin > 1) assert.equal(d.greedy, d.id)
+      }
+      if (check.reset) assert.ok(check.reset.rms <= 0.1 && check.cached.rms <= 0.1, 'Reset/cache drift')
+    }
+  } catch (error) {
+    entry.error = error.message.split('\n')[0].slice(0, 250)
+    process.exitCode = 1
+    console.error(entry.error)
+  }
+  entry.thermalEnd = command('pmset', '-g', 'therm')
+  entry.completedAt = new Date().toISOString()
+  writeFileSync(`artifacts/long-${size}-${context}-${engine}-${date.replaceAll(':', '-')}.json`, JSON.stringify(entry) + '\n')
+}

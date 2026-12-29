@@ -1,6 +1,6 @@
 # Browser inference benchmarks
 
-Series 3 · [Raw JSON](evidence/compare/2026-12-28T10-49-42.634Z.json) · [Protocol and validation](scaling.md) · [Series 2](benchmarks-series-2.md)
+Series 3 · [Raw JSON](evidence/compare/2026-12-28T10-49-42.634Z.json) · [Protocol and validation](scaling.md) · [Series 2](benchmarks-series-2.md) · [Long contexts](long-context.md)
 
 Measured Soku revision `b4a1029b772b613cd64f2650ea2b3a2cd575a5b7`.
 Apple M4 Max (Mac16,5, 64 GiB), macOS 27.2.1 26B131, headless Chrome 159.0.8154.113.

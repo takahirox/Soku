@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { sizes as modelSizes } from '../../src/artifacts.js'
+import { controls as modelSizes } from '../../src/artifacts.js'
 import { summarize, validate, workloads } from './protocol.js'
 
 export const history = 'docs/evidence/compare'
@@ -143,7 +143,7 @@ function renderScaling(records) {
   const lines = [
     '# Browser inference benchmarks',
     '',
-    'Series 3 · [Raw JSON](evidence/compare/' + archiveName(records) + ') · [Protocol and validation](scaling.md) · [Series 2](benchmarks-series-2.md)',
+    'Series 3 · [Raw JSON](evidence/compare/' + archiveName(records) + ') · [Protocol and validation](scaling.md) · [Series 2](benchmarks-series-2.md) · [Long contexts](long-context.md)',
     '',
     'Measured Soku revision `' + base.system.revision + '`.',
     chip + ' (' + model + ', ' + memory / 2 ** 30 + ' GiB), macOS ' + os + ', headless Chrome ' + chrome + '.',

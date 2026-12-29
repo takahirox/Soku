@@ -21,6 +21,9 @@ export async function bundle(arm, browser) {
         const mark = (from, label) => edit(from, `performance.mark('${label}'); ${from}`)
         switch (basename(path)) {
           case 'app.js':
+            // Keep the historical single-file manual control on the same
+            // contiguous byte path as the serial and overlapping arms.
+            edit('() => file, status', 'async () => new Uint8Array(await file[0].arrayBuffer()), status')
             if (!arm.includes('A')) edit("'./checkpoint.js'", "'../bench/loading/serial.js'")
             break
           case 'download.js':
@@ -36,8 +39,8 @@ export async function bundle(arm, browser) {
                 return download(checkpoint, stop, progress)`)
             }
             if (arm.includes('A')) {
-              mark('const handle = await root.getFileHandle(staging, { create: true })', 'save')
-              edit('await handle.move(cacheName)', "await handle.move(cacheName); performance.mark('commit')")
+              mark('const handle = await root.getFileHandle(staging, { create: true })\n    writer =', 'save')
+              edit('await handle.move(cacheName)\n  } catch', "await handle.move(cacheName); performance.mark('commit')\n  } catch")
             } else {
               mark('const handle = await root.getFileHandle(cacheName, { create: true })', 'save')
               edit('await writer.close()', "await writer.close(); performance.mark('commit')")
@@ -51,12 +54,12 @@ export async function bundle(arm, browser) {
                   return early(api, read, (take, input) => loadCore(take, input, ...args))
                 }
                 async function loadCore(take, read,`)
-              edit('await connect(api, half)', 'await take()')
+              edit("await connect(api, half, variant === '3b' && Boolean(prefillPlan?.subgroups))", 'await take()')
             }
             mark('const bytes = await read()', 'read')
             mark('const digest = await', 'hash')
             mark('await onVerified?.(bytes)', 'verified')
-            mark('const parsed = parseGGUF(bytes)', 'parse')
+            mark('parsed = parseGGUF(bytes)', 'parse')
             mark("status('Initializing WebGPU')", 'parsed')
             mark('const { forward, prefill, greedy, weightBytes, weightLayout }', 'upload')
             mark('const formats = {}', 'prepared')

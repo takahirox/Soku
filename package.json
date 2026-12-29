@@ -60,9 +60,11 @@
     "bench:epilogue": "node bench/tiles/run.js --epilogue",
     "test:epilogue": "node tests/epilogue-gpu.js && node tests/scaling.js --epilogue 3",
     "bench:head": "node bench/tiles/run.js --head",
-    "test:head": "node tests/q6-gpu.js && node tests/scaling.js --head"
+    "test:head": "node tests/q6-gpu.js && node tests/scaling.js --head",
+    "bench:long": "node bench/long/run.js"
   },
   "dependencies": {
+    "@noble/hashes": "2.0.1",
     "webgpu": "0.6.2"
   },
   "devDependencies": {

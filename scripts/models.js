@@ -1,23 +1,30 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, renameSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { filename, hashes, source } from '../src/artifacts.js'
+import { filesFor } from '../src/artifacts.js'
 
 mkdirSync('models', { recursive: true })
 for (const variant of process.argv.length > 2 ? process.argv.slice(2) : ['q4_0', 'fp16']) {
-  const name = filename(variant)
-  const path = 'models/' + name
-  const download = !existsSync(path)
-  const input = download ? path + '.part' : path
-  if (download) {
-    console.log('Downloading', name)
-    execFileSync('curl', ['-fsSL', '--retry', '2', '-o', input,
-      source(variant)])
+  for (const { name, url, sha256, bytes } of filesFor(variant)) {
+    const path = 'models/' + name
+    const download = !existsSync(path)
+    const input = download ? path + '.' + process.pid + '.part' : path
+    try {
+      const start = performance.now()
+      if (download) {
+        console.error('Downloading', name)
+        execFileSync('curl', ['-fsSL', '--retry', '2', '-o', input, url])
+      }
+      const verify = performance.now()
+      if (bytes && statSync(input).size !== bytes) throw Error('Incorrect size for ' + name)
+      const hash = createHash('sha256')
+      for await (const chunk of createReadStream(input)) hash.update(chunk)
+      if (hash.digest('hex') !== sha256) throw Error('SHA-256 mismatch for ' + name)
+      if (download) renameSync(input, path)
+      console.log(JSON.stringify({ name, sha256, bytes, downloadMs: download ? verify - start : null,
+        verifyMs: performance.now() - verify }))
+    } finally {
+      if (download) rmSync(input, { force: true })
+    }
   }
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(input)) hash.update(chunk)
-  const actual = hash.digest('hex')
-  if (actual !== hashes[variant]) throw Error(`SHA-256 mismatch for ${input}: ${actual}`)
-  if (download) renameSync(input, path)
-  console.log(actual, path)
 }
