@@ -23,7 +23,8 @@ const paths = checkpoint.files.map(f => 'models/' + f.name)
 const verified = command('node', 'scripts/models.js', variant).split('\n').map(line => JSON.parse(line))
 const blobs = await Promise.all(paths.map(path => openAsBlob(path)))
 const meta = parseGGUF(new Uint8Array(await blobs[0].slice(0, 8 << 20).arrayBuffer()), blobs[0]).meta
-const cases = fixtures(tokenizer(meta, context), context).filter(c => context !== 8192 || [42, 7936].includes(c.promptIds.length))
+const cases = fixtures(tokenizer(meta, context), context)
+  .filter(c => engines === 'tokens' || context !== 8192 || [42, 7936].includes(c.promptIds.length))
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const revision = command('git', 'rev-parse', 'HEAD')
 assert.equal(command('git', 'status', '--porcelain', '--', 'bench', 'src', 'package*.json'), '')
@@ -39,10 +40,13 @@ mkdirSync('artifacts', { recursive: true })
 const routes = new Map()
 const options = { variant, context, cases, mode }
 const oracle = 'artifacts/' + size + '.f32'
-if (checkpoint.files.length > 1 && !engines.startsWith('competitors')) {
+if (engines === 'tokens' || (checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
   const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
   assert.equal(version.status, 0)
   assert.match(version.stdout + version.stderr, /bb4caa754/)
+  system.oracle = 'bb4caa754'
+}
+if (system.oracle && engines !== 'tokens') {
   const raw = execFileSync('artifacts/reference', [paths[0], cases[0].prompt, '--fp32-logits', oracle, '8'],
     { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
   const [ids, ...steps] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
@@ -50,7 +54,6 @@ if (checkpoint.files.length > 1 && !engines.startsWith('competitors')) {
   assert.equal(steps.length, 8)
   options.steps = steps
   routes.set('/logits', oracle)
-  system.oracle = 'bb4caa754'
 }
 const inputs = cases.map(({ promptIds, budget }) => ({ length: promptIds.length, budget, sha256: digest(promptIds) }))
 for (const engine of engines.split(',')) {
@@ -58,7 +61,17 @@ for (const engine of engines.split(',')) {
   const entry = { revision, date, system, variant, context, inputs, engine, mode, verified }
   console.log(date, variant, context, engine)
   try {
-    if (engine === 'dawn') {
+    if (engine === 'tokens') {
+      assert.equal(engines, 'tokens')
+      assert.equal(mode, 'verify')
+      for (const { prompt, promptIds } of cases) {
+        const raw = execFileSync('artifacts/reference', [paths[0], prompt, '--tokenize-only'],
+          { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+        const ids = raw.split('IDS ').at(-1).trim().split(' ').map(Number)
+        assert.deepEqual(ids, promptIds)
+      }
+      entry.result = { matched: cases.length }
+    } else if (engine === 'dawn') {
       const { api } = await import('../../src/native.js')
       entry.result = await exercise(options, { api, files: blobs, logits: options.steps && readFileSync(oracle) })
     } else if (engine === 'chrome') {
@@ -123,5 +136,5 @@ for (const engine of engines.split(',')) {
     console.error(entry.error)
   }
   entry.thermalEnd = command('pmset', '-g', 'therm')
-  writeFileSync(`artifacts/long-${size}-${context}-${engine}-${date}.json`, JSON.stringify(entry) + '\n')
+  writeFileSync(`artifacts/long-${size}-${context}-${engine}-${date.replaceAll(':', '-')}.json`, JSON.stringify(entry) + '\n')
 }

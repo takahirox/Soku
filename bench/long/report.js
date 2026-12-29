@@ -15,7 +15,26 @@ function mean(values) {
   return (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1)
 }
 
+function observation(name, t) {
+  const promptHash = createHash('sha256').update(JSON.stringify(t.promptIds)).digest('hex')
+  if (name === 'wllama') {
+    assert.equal(t.timings.cache_n, 0)
+    assert.equal(t.usage.prompt_tokens_details.cached_tokens, 0)
+    assert.equal(t.timings.prompt_n, Number(t.workload))
+    assert.deepEqual(t.replay.ids, t.ids)
+    assert.equal(t.replay.reason, t.reason)
+    assert.equal(t.replay.text, t.text)
+    return { ...t, promptHash, decodeTokensPerSecond: t.timings.predicted_per_second }
+  }
+  assert.deepEqual(t.streamed, t.ids)
+  assert.equal(t.idMs.length, t.ids.length)
+  return { ...t, promptHash, ttftMs: t.idMs[0],
+    decodeTokensPerSecond: (t.ids.length - 1) * 1000 / (t.idMs.at(-1) - t.idMs[0]) }
+}
+
 export function render(trace, runs) {
+  const cold = ['| Model | Engine | Capacity | Load ms | Verify ms | Upload ms | Setup ms | First input | First TTFT ms | First total ms |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|']
   const rows = ['| Model | Engine | Capacity | Input | Output | TTFT ms | GPU prefill ms | GPU IDs/s | Decode IDs/s | Total ms |',
     '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|']
   const first = runs[0]
@@ -35,7 +54,7 @@ export function render(trace, runs) {
       continue
     }
     const entries = engine === 'competitors' ? result : [{ name: engine, info: result.info }]
-    for (const { name, info, observations, devices, inferenceRequests, error } of entries) {
+    for (const { name, info, observations, devices, inferenceRequests, error, loadMs } of entries) {
       if (error || !eligible) {
         rows.push(`| ${variant} | ${name} | ${context} | N/A | ${error ?? 'Excluded by activity or thermal protocol'} |`)
         continue
@@ -54,24 +73,28 @@ export function render(trace, runs) {
         const pins = checkpoints[variant].files.map(f => f.sha256)
         assert.deepEqual([info.sha256].flat(), pins)
       }
+      const all = observations ? observations.map(t => observation(name, t)) : result.trials
+      const firstUse = all.filter(t => observations ? t.warmup : t.round === 0)
+      assert.equal(firstUse.length, 1)
+      const initial = firstUse[0]
+      const firstInput = inputs[0]
+      const promptMatches = observations ?
+        initial.promptHash === firstInput.sha256 :
+        initial.promptTokens === firstInput.length
+      if (promptMatches && initial.ids.length === firstInput.budget && initial.reason === 'length' && initial.submissions > 0) {
+        const metrics = observations ? [mean([loadMs]), '—', '—', '—'] : [
+          mean([info.loadMs]), mean([info.verifyMs.reduce((sum, ms) => sum + ms, 0)]),
+          mean([info.upload.uploadMs]), mean([info.setupMs]),
+        ]
+        const ttft = name === 'wllama' ? '—' : mean([initial.ttftMs])
+        cold.push('| ' + [variant, name, context, ...metrics, firstInput.length, ttft, mean([initial.totalMs])].join(' | ') + ' |')
+      } else {
+        cold.push(`| ${variant} | ${name} | ${context} | N/A | Unmatched first request |`)
+      }
       for (const { length, budget, sha256 } of inputs) {
-        const trials = observations ? observations.filter(t => !t.warmup && Number(t.workload) === length) :
-          result.trials.filter(t => t.round && t.promptTokens === length)
+        const trials = observations ? all.filter(t => !t.warmup && Number(t.workload) === length) :
+          all.filter(t => t.round && t.promptTokens === length)
         const timer = !observations && result.timers.find(t => t.length === length)
-        for (const t of observations ? trials : []) {
-          if (name === 'wllama') {
-            assert.equal(t.timings.cache_n, 0)
-            assert.equal(t.usage.prompt_tokens_details.cached_tokens, 0)
-            assert.equal(t.timings.prompt_n, length)
-            assert.deepEqual(t.replay.ids, t.ids)
-            t.decodeTokensPerSecond = t.timings.predicted_per_second
-          } else {
-            assert.deepEqual(t.streamed, t.ids)
-            t.ttftMs = t.idMs[0]
-            t.decodeTokensPerSecond = (t.ids.length - 1) * 1000 / (t.idMs.at(-1) - t.idMs[0])
-          }
-          t.promptHash = createHash('sha256').update(JSON.stringify(t.promptIds)).digest('hex')
-        }
         const valid = trials.length === 2 && trials.every(t => t.submissions > 0 && t.ids?.length === budget &&
           t.reason === 'length' && (!observations || t.promptHash === sha256)) &&
           String(trials[0].ids) === String(trials[1].ids)
@@ -83,7 +106,8 @@ export function render(trace, runs) {
       }
     }
   }
-  return rows.join('\n')
+  return [...(cold.length > 2 ? ['### Load and first request', '', ...cold, ''] : []),
+    '### Repeated requests', '', ...rows].join('\n')
 }
 
 if (import.meta.main) {
