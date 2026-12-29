@@ -86,7 +86,13 @@ for (const engine of engines.split(',')) {
       await withChrome(files, async (browser, origin) => {
         system.chrome = browser.version()
         for (const [name, config] of Object.entries(settings)) {
-          const session = await openEngine(browser, origin, name, config, paths)
+          let session = await openEngine(browser, origin, name, config, paths)
+          if (name === 'webllm' && session.result.error?.includes("on 'Cache'")) {
+            const initialError = session.result.error
+            await session.finish()
+            session = await openEngine(browser, origin, name, { ...config, cacheBackend: 'opfs' }, paths)
+            session.result.initialError = initialError
+          }
           const orders = [cases.slice(0, 1)]
           if (mode === 'benchmark') orders.push(cases, [...cases].reverse())
           for (const order of orders) {
