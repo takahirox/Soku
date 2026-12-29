@@ -23,7 +23,8 @@ const paths = checkpoint.files.map(f => 'models/' + f.name)
 const verified = command('node', 'scripts/models.js', variant).split('\n').map(line => JSON.parse(line))
 const blobs = await Promise.all(paths.map(path => openAsBlob(path)))
 const meta = parseGGUF(new Uint8Array(await blobs[0].slice(0, 8 << 20).arrayBuffer()), blobs[0]).meta
-const cases = fixtures(tokenizer(meta, context), context)
+const tokens = tokenizer(meta, context)
+const cases = fixtures(tokens, context)
   .filter(c => engines === 'tokens' || context !== 8192 || [42, 7936].includes(c.promptIds.length))
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const revision = command('git', 'rev-parse', 'HEAD')
@@ -64,13 +65,16 @@ for (const engine of engines.split(',')) {
     if (engine === 'tokens') {
       assert.equal(engines, 'tokens')
       assert.equal(mode, 'verify')
-      for (const { prompt, promptIds } of cases) {
+      // Exercise single long pieces separately from the timed workloads.
+      const repetitive = context >= 4096 ? ['a'.repeat(16384), 'a'.repeat(30007), ' '.repeat(65536)] : []
+      const checks = repetitive.map(prompt => ({ prompt, promptIds: tokens.encode(prompt) }))
+      for (const { prompt, promptIds } of [...cases, ...checks]) {
         const raw = execFileSync('artifacts/reference', [paths[0], prompt, '--tokenize-only'],
           { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
         const ids = raw.split('IDS ').at(-1).trim().split(' ').map(Number)
         assert.deepEqual(ids, promptIds)
       }
-      entry.result = { matched: cases.length }
+      entry.result = { matched: cases.length, repetitiveMatched: checks.length }
     } else if (engine === 'dawn') {
       const { api } = await import('../../src/native.js')
       entry.result = await exercise(options, { api, files: blobs, logits: options.steps && readFileSync(oracle) })
@@ -136,5 +140,6 @@ for (const engine of engines.split(',')) {
     console.error(entry.error)
   }
   entry.thermalEnd = command('pmset', '-g', 'therm')
+  entry.completedAt = new Date().toISOString()
   writeFileSync(`artifacts/long-${size}-${context}-${engine}-${date.replaceAll(':', '-')}.json`, JSON.stringify(entry) + '\n')
 }

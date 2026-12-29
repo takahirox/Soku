@@ -96,14 +96,31 @@ test('temporary profile completed both 7B hardware comparisons at the requested 
   }
 })
 
+test('the quiet prefix of the archived 3B Dawn session cannot qualify its timings', () => {
+  const run = archive.find(r => r.variant === '3b' && r.engine === 'dawn' && r.mode === 'benchmark')
+  const trace = read('quiet-3.json')
+  trace.samples = trace.samples.slice(0, 23)
+  const begin = Date.parse(run.date)
+  assert.equal(Date.parse(trace.samples.at(-1)[0]) - begin, 488)
+  // Neither a legacy record nor even the earliest possible completion
+  // (load alone) fits inside this truncated trace.
+  const loadEnd = new Date(begin + run.result.info.loadMs).toISOString()
+  for (const record of [run, { ...run, completedAt: loadEnd }]) {
+    const report = render(trace, [record])
+    assert.match(report, /Excluded by activity/)
+    assert.doesNotMatch(report, /Load and first request|3854\.8/)
+  }
+})
+
 test('a qualifying timing report separates first use and rejects mismatched repeats', () => {
   const trace = { command: ['bench:long', '--', '7', '4096', 'chrome'],
-    samples: [0, 1, 2, 3, 4].map(i => [new Date(i * 2000).toISOString(), 0, 0]) }
+    samples: [0, 1, 2, 3, 4, 5].map(i => [new Date(i * 2000).toISOString(), 0, 0]) }
   const thermal = 'No thermal warning. No performance warning.'
   const trial = { promptTokens: 42, ids: [1, 2], reason: 'length', submissions: 2, ttftMs: 5,
     decodeTokensPerSecond: 50, totalMs: 25 }
   const run = {
     variant: '7b', context: 4096, mode: 'benchmark', date: new Date(7000).toISOString(),
+    completedAt: new Date(9500).toISOString(),
     system: { thermal }, thermalEnd: thermal, engine: 'chrome', inputs: [{ length: 42, budget: 2 }],
     result: {
       info: { context: 4096, sha256: checkpoints['7b'].files.map(f => f.sha256), adapter: { fallback: false },
@@ -115,6 +132,13 @@ test('a qualifying timing report separates first use and rejects mismatched repe
   const report = render(trace, [run])
   assert.match(report, /200.0 \| 50.0 \| 60.0 \| 120.0 \| 42 \| 30.0 \| 50.0/)
   assert.match(report, /42 \| 2 \| 5.0 \| 3.0 \| 14000.0 \| 50.0 \| 25.0/)
+  for (const completedAt of [undefined, 'invalid', run.date, new Date(10001).toISOString()])
+    assert.match(render(trace, [{ ...run, completedAt }]), /Excluded by activity/)
+  const gap = { ...trace, samples: trace.samples.filter((_, i) => i !== 4) }
+  assert.match(render(gap, [run]), /Excluded by activity/)
+  const missing = { ...trace, samples: trace.samples.map((row, i) => i === 4 ? [row[0]] : row) }
+  assert.match(render(missing, [run]), /Excluded by activity/)
+  assert.match(render(trace, [{ ...run, date: new Date(3000).toISOString() }]), /Excluded by activity/)
   run.result.trials[2].ids = [1, 3]
   assert.match(render(trace, [run]), /Unmatched trial/)
   run.thermalEnd = 'Performance warning'
