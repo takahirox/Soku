@@ -132,7 +132,8 @@ export function defaultPrefillPlan(variant) {
   if (config.headSize === 128) {
     const group = config.heads / config.kvHeads
     if (group === 8) return widePlan(config)
-    if (group === 5 || group === 7) return widePlan(config, 'group8')
+    if (group === 7) return widePlan(config, 'group16')
+    if (group === 5) return widePlan(config, 'group8')
   }
   return panelPlan(config)
 }

@@ -9,7 +9,7 @@ import { selectBatch } from '../src/qwen.js'
 test('long factorial preserves main and isolates attention and slab length', () => {
   for (const name of ['7b', '14b']) {
     const { main, chunk128, chunk256, wide, tuned, tuned256, group16, shared16, pair, paired } = plans(name)
-    assert.deepEqual(defaultPrefillPlan(name), plans(name).shared8)
+    assert.deepEqual(defaultPrefillPlan(name), name === '7b' ? shared16 : plans(name).shared8)
     assert.equal(main.capacity, 64)
     assert.equal(main.attention, 'combined')
     assert.equal(main.tiles, undefined)
