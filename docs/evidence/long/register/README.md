@@ -1,6 +1,6 @@
 # Register tiling and KV storage (#75)
 
-[Raw session index](sessions.md) · [Long-context report](../../../long-context.md)
+[Raw session index](sessions.md) · [Monitored retries](recheck/README.md) · [Long-context report](../../../long-context.md)
 
 ## Experiment
 
@@ -132,7 +132,7 @@ warnings. Correctness sessions have no timing role.
 ### Blocked performance decision
 
 All initial primary arms completed three measured rounds per backend.
-Only the first 7B sessions qualified for the timing tables. Two successive
+Only the first 7B primary sessions qualified for the timing tables. Two successive
 outside activity spikes affected the 4K session and timing spread at 8K
 includes a Chrome regression. FP16 also cost decode throughput on 7B.
 Keep all candidates experimental. See the [summary](../../../long-context.md#register-tiling-and-fp16-kv-75).
@@ -145,9 +145,29 @@ activity. Even 13 individually monitored attempts at the first 14B
 over 1,300 ms of outside GPU time per two seconds at the end.
 No outlier removal or pooling across attempts was used.
 
-Retry when the reference GPU is available without competing work.
-Collect three valid rounds on each missing backend and capacity,
-recheck the short controls and WebLLM, and repeat 7B to assess variability.
+The [recheck at `7fc2220`](recheck/README.md) qualified three independent
+rounds of the 3B controls per backend. Both arms selected the same plan,
+requested 2,309,824,200 GPU bytes and generated identical IDs. At 512,
+1,024 and 2,048 input IDs, median paired GPU time changes were −0.42%,
+−0.27% and +0.06% on [Chrome](recheck/3-4096-chrome-controls/table.md)
+and +0.17%, 0.00% and 0.00% on [Dawn](recheck/3-4096-dawn-controls/table.md).
+Every range crossed zero. These controls show the variability of the
+unchanged 3B plan and do not establish a threshold for the larger models.
+
+Six additional 14B attempts at the same checkpoint passed the quiet
+start but encountered sustained activity. Two attempts each at 4K
+Dawn, 4K Chrome and 8K Dawn yielded zero valid rounds. All six had
+clear thermal records. The [availability checks](recheck/README.md#availability-checks)
+include a full quiet minute after waiting ten minutes. Contention
+returned during the next round. The final two attempts had 169/170
+and 184/193 high samples after launch. None contributes to selection.
+After further waits of ten, fifteen and three minutes, the monitor
+recorded 30/30, 28/30 and 30/30 high samples. No check had the three
+consecutive quiet samples needed to resume.
+
+When activity subsides, resume at round 0 for 14B on both backends
+and capacities, the 7B variability recheck and the 7B/14B short controls.
+Collect three qualifying rounds each and rerun pinned WebLLM at 4K and 8K.
 A future combined 14B plan also needs a fix and passing reset checks
 before it can be considered for adoption.
 

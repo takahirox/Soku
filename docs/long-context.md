@@ -44,17 +44,23 @@ The 128-row final-slab attention replay fell from 226 to 195 ms.
 At 3,840 IDs all six register pairs improved, but two outside activity
 spikes occurred and the cache-only Dawn gain disappeared in total
 latency. FP16 reduced 7B decode throughput on both backends.
-The short controls and repeat sessions encountered sustained contention.
+The initial short controls and repeat sessions encountered sustained contention.
 
 **Excluded 14B diagnostics.** The [3840](evidence/long/register/14-4096/table.md)
 and [7936](evidence/long/register/14-8192/table.md) sessions completed
 all three rounds per backend. At 7,936 IDs register tiling measured
 6.50% faster on Chrome and 10.89% slower on Dawn. Outside activity
-invalidated both comparisons and the retries. The [short 7B](evidence/long/register/7-controls/table.md),
+invalidated both comparisons and the retries. The initial [short 7B](evidence/long/register/7-controls/table.md),
 [short 14B](evidence/long/register/14-controls/table.md) and
-[identical 3B](evidence/long/register/3-controls/table.md) controls are
-also excluded. The timing criterion remains open until a quiet Mac can
-supply three valid rounds per missing cell and confirm the 7B gains.
+[3B](evidence/long/register/3-controls/table.md) controls are also excluded.
+
+The [monitored recheck](evidence/long/register/recheck/README.md) qualified
+all three 3B rounds on each backend at 512, 1,024 and 2,048 IDs. The
+identical plans agreed on every generated ID. Median paired GPU times
+differed by at most 0.42%. All six new 14B attempts encountered sustained
+activity after launch. The timing criterion remains open pending three
+valid rounds per missing cell, the 7B variability recheck and the pinned
+WebLLM comparison.
 
 The measured reductions in requested GPU buffers were exactly 224
 and 448 MiB at 7B and 768 and 1,536 MiB at 14B for 4K and 8K respectively.

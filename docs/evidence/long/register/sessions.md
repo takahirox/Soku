@@ -1,5 +1,8 @@
 # Session index for #75
 
+See the [independently monitored retries](recheck/README.md) for the
+reviewed implementation at `7fc2220`, including the qualified 3B controls.
+
 Each trace link shows the number of outside GPU samples above 150 ms
 over all two-second intervals. See the [study](README.md) for exclusions,
 plans and retry decisions. Session links open the three-round tables.
