@@ -46,21 +46,58 @@ spikes occurred and the cache-only Dawn gain disappeared in total
 latency. FP16 reduced 7B decode throughput on both backends.
 The initial short controls and repeat sessions encountered sustained contention.
 
-**Excluded 14B diagnostics.** The [3840](evidence/long/register/14-4096/table.md)
-and [7936](evidence/long/register/14-8192/table.md) sessions completed
-all three rounds per backend. At 7,936 IDs register tiling measured
-6.50% faster on Chrome and 10.89% slower on Dawn. Outside activity
-invalidated both comparisons and the retries. The initial [short 7B](evidence/long/register/7-controls/table.md),
-[short 14B](evidence/long/register/14-controls/table.md) and
-[3B](evidence/long/register/3-controls/table.md) controls are also excluded.
+### Monitored repeats on December 31, 2026 JST
 
-The [monitored recheck](evidence/long/register/recheck/README.md) qualified
-all three 3B rounds on each backend at 512, 1,024 and 2,048 IDs. The
-identical plans agreed on every generated ID. Median paired GPU times
-differed by at most 0.42%. All six new 14B attempts encountered sustained
-activity after launch. The timing criterion remains open pending three
-valid rounds per missing cell, the 7B variability recheck and the pinned
-WebLLM comparison.
+The [repeat at `510580b`](evidence/long/register/repeat/README.md) completed
+three qualifying rounds per cell. Ten attempts had sustained outside GPU
+activity and are [excluded](evidence/long/register/repeat/README.md#excluded-attempts),
+as are the earlier contended 14B trials. The [3B controls](evidence/long/register/recheck/README.md)
+already qualified on both backends with identical IDs and median paired
+differences of at most 0.42%.
+
+Each backend link opens the full timing table. Positive percentages
+mean less GPU prefill time than Group16 (7B) or Group8 (14B).
+Each reduction and speedup is the median of three within-round
+comparisons. No rounds were pooled with the original 7B series.
+
+| Model | Input | Backend | Control GPU ms | Cache | Register | Both |
+|---|---:|---|---:|---:|---:|---:|
+| 7B | 3840 | [Chrome](evidence/long/register/repeat/7-4096-chrome-matrix/table.md) | 6644 | 4.65% / 1.049× | 8.02% / 1.087× | 6.44% / 1.069× |
+| 7B | 3840 | [Dawn](evidence/long/register/repeat/7-4096-dawn-matrix/table.md) | 6451 | 0.16% / 1.002× | 4.71% / 1.049× | 4.05% / 1.042× |
+| 7B | 7936 | [Chrome](evidence/long/register/repeat/7-8192-chrome-matrix/table.md) | 17096 | -0.95% / 0.991× | 1.85% / 1.019× | 7.94% / 1.086× |
+| 7B | 7936 | [Dawn](evidence/long/register/repeat/7-8192-dawn-matrix/table.md) | 17229 | -1.29% / 0.987× | 6.20% / 1.066× | 8.33% / 1.091× |
+| 14B | 3840 | [Chrome](evidence/long/register/repeat/14-4096-chrome-matrix/table.md) | 14280 | -0.04% / 1.000× | 3.62% / 1.038× | 4.56% / 1.048× |
+| 14B | 3840 | [Dawn](evidence/long/register/repeat/14-4096-dawn-matrix/table.md) | 14499 | -2.82% / 0.973× | -8.10% / 0.925× | 6.17% / 1.066× |
+| 14B | 7936 | [Chrome](evidence/long/register/repeat/14-8192-chrome-matrix/table.md) | 39800 | 5.03% / 1.053× | 7.27% / 1.078× | 6.99% / 1.075× |
+| 14B | 7936 | [Dawn](evidence/long/register/repeat/14-8192-dawn-matrix/table.md) | 40874 | -3.33% / 0.968× | 7.21% / 1.078× | 1.30% / 1.013× |
+
+**Register tiling.** All six 14B pairs improved at 7,936 IDs, by
+4.79–11.47%. The Chrome final-slab attention replay fell from 543
+to 461 ms and median total latency fell from 61.51 to 57.76 s.
+At 3,840 IDs both backends had slower pairs. Register tiling was
+slower in every [14B Chrome short pair](evidence/long/register/repeat/14-4096-chrome-controls/table.md)
+and every [14B Dawn pair at 2,048 IDs](evidence/long/register/repeat/14-4096-dawn-controls/table.md).
+
+On 7B Chrome at 7,936 IDs, the median reduction changed from 17.91%
+to 1.85% while the last-slab attention replay still fell from 224 to
+194 ms. At 3,840 IDs one Chrome pair slowed by 1.86%. The
+[7B Chrome controls](evidence/long/register/repeat/7-4096-chrome-controls/table.md)
+had both faster and slower pairs at every length. The
+[7B Dawn controls](evidence/long/register/repeat/7-4096-dawn-controls/table.md)
+were more consistent, with a slower register pair at 1,024 IDs.
+The [default plan](../src/model.js) is selected at model load and
+serves all prompt lengths. An 8K capacity can also serve short requests.
+These results do not qualify a model-wide change or establish a tested
+switching point within a request.
+
+**FP16 KV.** Cache alone lost its initial 7B 8K prefill gains on both
+backends. The combination improved all six repeat 7B 8K pairs but slowed
+decode from 10.28 to 10.14 IDs/s on Chrome and 10.28 to 10.07 on Dawn.
+At 512 IDs on Chrome median total time rose from 3,346 to 3,399 ms.
+On 14B even the cache-only 8K results differed in direction across engines.
+The [pinned 7B WebLLM comparison](evidence/long/register/repeat/README.md#pinned-7b-webllm-comparison)
+also qualified at both capacities. The different weight formats limit
+its use to browser context.
 
 The measured reductions in requested GPU buffers were exactly 224
 and 448 MiB at 7B and 768 and 1,536 MiB at 14B for 4K and 8K respectively.

@@ -1,7 +1,9 @@
 # Session index for #75
 
-See the [independently monitored retries](recheck/README.md) for the
-reviewed implementation at `7fc2220`, including the qualified 3B controls.
+See the [qualified 7B and 14B repeats](repeat/README.md) for the complete
+matrix, short controls, pinned WebLLM sessions and excluded attempts at
+`510580b`. The [earlier retries](recheck/README.md) include the qualified
+3B controls at `7fc2220`.
 
 Each trace link shows the number of outside GPU samples above 150 ms
 over all two-second intervals. See the [study](README.md) for exclusions,

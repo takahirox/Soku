@@ -129,7 +129,7 @@ The report excludes bounded diagnostic starts, sustained activity
 (three consecutive excesses), incomplete traces and thermal or performance
 warnings. Correctness sessions have no timing role.
 
-### Blocked performance decision
+### Initial performance sessions
 
 All initial primary arms completed three measured rounds per backend.
 Only the first 7B primary sessions qualified for the timing tables. Two successive
@@ -165,11 +165,16 @@ After further waits of ten, fifteen and three minutes, the monitor
 recorded 30/30, 28/30 and 30/30 high samples. No check had the three
 consecutive quiet samples needed to resume.
 
-When activity subsides, resume at round 0 for 14B on both backends
-and capacities, the 7B variability recheck and the 7B/14B short controls.
-Collect three qualifying rounds each and rerun pinned WebLLM at 4K and 8K.
-A future combined 14B plan also needs a fix and passing reset checks
-before it can be considered for adoption.
+### Qualified repeats and selection
+
+At `510580b` we collected [36 qualifying rounds](repeat/README.md)
+across all primary and short workloads. Ten further rounds were excluded
+in full. Both 7B WebLLM sessions qualified. The [updated selection
+report](../../../long-context.md#register-tiling-and-fp16-kv-75)
+keeps the initial and repeat measurements separate. Register tiling
+helped at 7,936 IDs but regressed on shorter requests. FP16 cache
+saves memory but slows 7B decode. The combined 14B plan still fails
+the reset test. Keep Group16 on 7B, Group8 on 14B and FP32 KV.
 
 ## Reproduction
 
@@ -209,8 +214,9 @@ The pinned [WebLLM fixture](../../../../bench/long/mlc.json) uses
 q4f16_1 MLC weights. With matching 7B prompt hashes and 128 output IDs,
 the [4K](mlc-4096/webllm.json) and [8K](mlc-8192/webllm.json) medians
 over three warm generations were 13.54 / 34.38 s TTFT, 9.05 / 5.08
-decode IDs/s and 27.57 / 59.34 s total. Both sessions were excluded
-for contention. The [prior measurements](../tuning/README.md#webllm)
+decode IDs/s and 27.57 / 59.34 s total. Both initial sessions were excluded
+for contention. The [qualified comparison](repeat/README.md#pinned-7b-webllm-comparison)
+uses the same pins and prompt hashes. The [prior measurements](../tuning/README.md#webllm)
 provide separate context. WebLLM 0.2.89 has no matching 14B fixture.
 No cross-format speedup is inferred.
 
