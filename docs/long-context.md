@@ -19,6 +19,93 @@ They exclude weights, scratch, readbacks, activations and driver overhead.
 | [7B](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/tree/bb5d59e06d9551d752d08b292a50eb208b07ab1f) | 2 | 4.43 | 56 MiB | 448 MiB | 896 MiB |
 | [14B](https://huggingface.co/Qwen/Qwen2.5-14B-Instruct-GGUF/tree/b466e1f8c07172155743e8e1307507d8a4f91fbd) | 3 | 8.52 | 192 MiB | 1536 MiB | 3072 MiB |
 
+## Register tiling and FP16 KV (#75)
+
+**Keep the #73 defaults.** The [study and reproduction instructions](evidence/long/register/README.md)
+and [raw sessions](evidence/long/register/sessions.md) cover four arms,
+both backends and both capacities on the reference M4 Max. The initial
+matrix used `4d0eaf2` on December 30, 2026 JST. Cache halves K/V storage
+alone. The register kernel pairs queries across a four-row tile, using 16 keys
+and one softmax update per query. The last column combines both changes. The columns below
+show median paired GPU prefill time reductions and speedups over the
+unchanged Group16 control. Each cell has three warm pairs.
+
+| 7B input | Backend | Control GPU ms | Cache | Register | Both |
+|---:|---|---:|---:|---:|---:|
+| [3840](evidence/long/register/7-4096/table.md) | Chrome | 6681 | 2.24% / 1.023× | 3.75% / 1.039× | 2.80% / 1.029× |
+| 3840 | Dawn | 6377 | 0.47% / 1.005× | 3.48% / 1.036× | 3.87% / 1.040× |
+| [7936](evidence/long/register/7-8192/table.md) | Chrome | 19115 | 12.58% / 1.144× | 17.91% / 1.218× | 12.54% / 1.143× |
+| 7936 | Dawn | 19380 | 6.82% / 1.073× | 12.09% / 1.137× | 7.80% / 1.085× |
+
+These sessions passed the trace and thermal gates. Whole-prompt
+variation was large despite stable component timings. On Chrome at
+7,936 IDs, register tiling ranged from 18.66% faster to 1.07% slower.
+The 128-row final-slab attention replay fell from 226 to 195 ms.
+At 3,840 IDs all six register pairs improved, but two outside activity
+spikes occurred and the cache-only Dawn gain disappeared in total
+latency. FP16 reduced 7B decode throughput on both backends.
+The initial short controls and repeat sessions encountered sustained contention.
+
+### Monitored repeats on December 31, 2026 JST
+
+The [repeat at `510580b`](evidence/long/register/repeat/README.md) completed
+three qualifying rounds per cell. Ten attempts had sustained outside GPU
+activity and are [excluded](evidence/long/register/repeat/README.md#excluded-attempts),
+as are the earlier contended 14B trials. The [3B controls](evidence/long/register/recheck/README.md)
+already qualified on both backends with identical IDs and median paired
+differences of at most 0.42%.
+
+Each backend link opens the full timing table. Positive percentages
+mean less GPU prefill time than Group16 (7B) or Group8 (14B).
+Each reduction and speedup is the median of three within-round
+comparisons. No rounds were pooled with the original 7B series.
+
+| Model | Input | Backend | Control GPU ms | Cache | Register | Both |
+|---|---:|---|---:|---:|---:|---:|
+| 7B | 3840 | [Chrome](evidence/long/register/repeat/7-4096-chrome-matrix/table.md) | 6644 | 4.65% / 1.049× | 8.02% / 1.087× | 6.44% / 1.069× |
+| 7B | 3840 | [Dawn](evidence/long/register/repeat/7-4096-dawn-matrix/table.md) | 6451 | 0.16% / 1.002× | 4.71% / 1.049× | 4.05% / 1.042× |
+| 7B | 7936 | [Chrome](evidence/long/register/repeat/7-8192-chrome-matrix/table.md) | 17096 | -0.95% / 0.991× | 1.85% / 1.019× | 7.94% / 1.086× |
+| 7B | 7936 | [Dawn](evidence/long/register/repeat/7-8192-dawn-matrix/table.md) | 17229 | -1.29% / 0.987× | 6.20% / 1.066× | 8.33% / 1.091× |
+| 14B | 3840 | [Chrome](evidence/long/register/repeat/14-4096-chrome-matrix/table.md) | 14280 | -0.04% / 1.000× | 3.62% / 1.038× | 4.56% / 1.048× |
+| 14B | 3840 | [Dawn](evidence/long/register/repeat/14-4096-dawn-matrix/table.md) | 14499 | -2.82% / 0.973× | -8.10% / 0.925× | 6.17% / 1.066× |
+| 14B | 7936 | [Chrome](evidence/long/register/repeat/14-8192-chrome-matrix/table.md) | 39800 | 5.03% / 1.053× | 7.27% / 1.078× | 6.99% / 1.075× |
+| 14B | 7936 | [Dawn](evidence/long/register/repeat/14-8192-dawn-matrix/table.md) | 40874 | -3.33% / 0.968× | 7.21% / 1.078× | 1.30% / 1.013× |
+
+**Register tiling.** All six 14B pairs improved at 7,936 IDs, by
+4.79–11.47%. The Chrome final-slab attention replay fell from 543
+to 461 ms and median total latency fell from 61.51 to 57.76 s.
+At 3,840 IDs both backends had slower pairs. Register tiling was
+slower in every [14B Chrome short pair](evidence/long/register/repeat/14-4096-chrome-controls/table.md)
+and every [14B Dawn pair at 2,048 IDs](evidence/long/register/repeat/14-4096-dawn-controls/table.md).
+
+On 7B Chrome at 7,936 IDs, the median reduction changed from 17.91%
+to 1.85% while the last-slab attention replay still fell from 224 to
+194 ms. At 3,840 IDs one Chrome pair slowed by 1.86%. The
+[7B Chrome controls](evidence/long/register/repeat/7-4096-chrome-controls/table.md)
+had both faster and slower pairs at every length. The
+[7B Dawn controls](evidence/long/register/repeat/7-4096-dawn-controls/table.md)
+were more consistent, with a slower register pair at 1,024 IDs.
+The [default plan](../src/model.js) is selected at model load and
+serves all prompt lengths. An 8K capacity can also serve short requests.
+These results do not qualify a model-wide change or establish a tested
+switching point within a request.
+
+**FP16 KV.** Cache alone lost its initial 7B 8K prefill gains on both
+backends. The combination improved all six repeat 7B 8K pairs but slowed
+decode from 10.28 to 10.14 IDs/s on Chrome and 10.28 to 10.07 on Dawn.
+At 512 IDs on Chrome median total time rose from 3,346 to 3,399 ms.
+On 14B even the cache-only 8K results differed in direction across engines.
+The [pinned 7B WebLLM comparison](evidence/long/register/repeat/README.md#pinned-7b-webllm-comparison)
+also qualified at both capacities. The different weight formats limit
+its use to browser context.
+
+The measured reductions in requested GPU buffers were exactly 224
+and 448 MiB at 7B and 768 and 1,536 MiB at 14B for 4K and 8K respectively.
+Every plan matched its control for 256 free greedy IDs on each long
+prompt. The [precision checks](evidence/long/register/README.md#fidelity)
+found a 14B reset RMS of 0.129 for the combination, above the existing
+0.1 limit. This rules out the combined 14B candidate regardless of speed.
+
 ## Tuned long prefill (#73)
 
 On 2026-12-30 JST, revisions `45ebbd0` (7B) and `4603e54` (14B)

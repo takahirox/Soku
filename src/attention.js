@@ -226,6 +226,94 @@ export const headTiles = {
 // panel leaves space to stage all queries even with seven heads per row.
 export const groupTiles = { group8: 8, group16: 16 }
 
+// A stripe owns two consecutive queries of the same head. Each lane
+// reuses a K vector across two dot products and a V vector across two
+// output rows. Only the cache and the recycled 32-key panel may be half.
+export const registerTiles = {
+  reg8: { keys: 8, rows: 2 }, reg16: { keys: 16, rows: 2 },
+  reg4x16: { keys: 16, rows: 4 }, reg32: { keys: 32, rows: 2 },
+}
+
+function registerTile({ heads, kv }, { keys, rows, span, lanes }, storage) {
+  const columns = Math.min(keys, 16)
+  const half = keys === 32
+  const each = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('\n    ')
+  const pair = f => each(2, f)
+  const channels = f => each(32 / columns, i => f(i, `col + ${i * columns}u`))
+  const panel = index => half ? `vec4f(panel[${index}])` : `panel[${index}]`
+  const load = source => `
+    for (var i = lane; i < live * 32u; i += ${lanes}u) {
+      panel[i] = ${half ? 'vec4h' : 'vec4f'}(${source}[(base + i / 32u) * ${kv / 4}u + kv + i % 32u]);
+    }
+    workgroupBarrier();`
+  const store = x => storage?.output ? `vec4h(clamp(${x}, vec4f(-65504), vec4f(65504)))` : x
+  return `${bindings('vec4f', storage)}
+var<workgroup> panel: array<${half ? 'vec4h' : 'vec4f'}, ${keys * 32}>;
+var<workgroup> scores: array<f32, ${rows * span * keys}>;
+var<workgroup> state: array<vec2f, ${rows * span}>;
+@compute @workgroup_size(${lanes}) fn main(@builtin(workgroup_id) group: vec3u,
+    @builtin(local_invocation_index) lane: u32) {
+  let stripe = lane / ${columns}u;
+  let col = lane % ${columns}u;
+  let first = group.y * ${rows}u;
+  let row = first + stripe / ${span}u * 2u;
+  let head = (row * ${heads}u + group.x * ${span}u + stripe % ${span}u) * 32u;
+  let kv = group.x * 32u;
+  let end = step.y + min(step.x, first + ${rows}u);
+  let limit = select(0u, min(end, step.y + row + 2u), row < step.x);
+  var peak = -3.402823466e38f;
+  var total = 0.0;
+  ${pair(r => `let q${r} = head + ${r * heads * 32}u;
+    let index${r} = stripe * 2u + ${r}u;
+    ${channels(i => `var result${r}_${i} = vec4f(0);`)}`)}
+  for (var base = 0u; base < end; base += ${keys}u) {
+    let live = min(${keys}u, end - base);
+    let count = min(live, max(limit, base) - base);
+    ${load('keys')}
+    for (var t = col; t < count; t += ${columns}u) {
+      var s0 = vec4f(0);
+      var s1 = vec4f(0);
+      for (var j = 0u; j < 32u; j += 4u) {
+        ${each(4, i => `let k${i} = ${panel(`t * 32u + j + ${i}u`)};
+        s0 = fma(q[q0 + j + ${i}u], k${i}, s0);
+        if (row + 1u < step.x) { s1 = fma(q[q1 + j + ${i}u], k${i}, s1); }`)}
+      }
+      ${pair(r => `scores[index${r} * ${keys}u + t] = dot(s${r}, vec4f(${1 / Math.sqrt(128)}));`)}
+    }
+    workgroupBarrier();
+    // Pack state owners together. Each overwrites just its own live
+    // scores with weights. The V load barrier also publishes the state.
+    if (lane < ${rows * span}u) {
+      let owner = first + lane / ${2 * span}u * 2u + lane % 2u;
+      let stop = select(0u, step.y + owner + 1u, owner < step.x);
+      let n = min(live, max(stop, base) - base);
+      let offset = lane * ${keys}u;
+      let old = peak;
+      for (var t = 0u; t < n; t++) { peak = max(peak, scores[offset + t]); }
+      let scale = exp(old - peak);
+      total *= scale;
+      for (var t = 0u; t < n; t++) {
+        let p = exp(scores[offset + t] - peak);
+        scores[offset + t] = p;
+        total += p;
+      }
+      state[lane] = vec2f(scale, total);
+    }
+    ${load('values')}
+    ${pair(r => channels(i => `result${r}_${i} *= state[index${r}].x;`))}
+    for (var t = 0u; t < count; t++) {
+      ${pair(r => `let p${r} = vec4f(select(0.0, scores[index${r} * ${keys}u + t], base + t <= step.y + row + ${r}u));`)}
+      ${channels((i, c) => `let v${i} = ${panel(`t * 32u + ${c}`)};
+      ${pair(r => `result${r}_${i} = fma(p${r}, v${i}, result${r}_${i});`)}`)}
+    }
+    if (base + ${keys}u < end) { workgroupBarrier(); }
+  }
+  ${pair(r => `if (row + ${r}u < step.x) {
+    ${channels((i, c) => `outVec[q${r} + ${c}] = ${store(`result${r}_${i} / state[index${r}].y`)};`)}
+  }`)}
+}`
+}
+
 export function attentionPlan(name, config, limits, storage) {
   // Only tiled batch kernels can participate in the optional transaction.
   if ((storage || config.context > context) && name === 'shared') return
@@ -241,18 +329,22 @@ export function attentionPlan(name, config, limits, storage) {
     return { name, bytes, rows: 4, span: 1, lanes, stage,
       code: keys === 16 ? blocked(config, true, 4, 1, true, storage) : streamed(config, tile, storage) }
   }
-  if (Object.hasOwn(groupTiles, name)) {
-    const keys = groupTiles[name], rows = 2, stage = keys === 8
+  const register = Object.hasOwn(registerTiles, name)
+  if (register || Object.hasOwn(groupTiles, name)) {
+    const { keys, rows } = register ? registerTiles[name] : { keys: groupTiles[name], rows: 2 }
+    const stage = !register && keys === 8
     const { heads, kvHeads, headSize, kv } = config
     const span = heads / kvHeads
-    const lanes = keys * rows * span
-    const bytes = (keys + (stage ? rows * span : 0)) * headSize * 4 + lanes * 8
-    if (storage?.cache || !Number.isInteger(span) || span < 2 || headSize !== 128 ||
+    const lanes = register ? Math.min(keys, 16) * rows * span / 2 : keys * rows * span
+    const bytes = register ? keys * (keys === 32 ? 256 : 512) + rows * span * (keys * 4 + 8) :
+      (keys + (stage ? rows * span : 0)) * headSize * 4 + lanes * 8
+    if ((keys === 32 && !storage?.cache) || !Number.isInteger(span) || span < 2 || headSize !== 128 ||
         kv !== kvHeads * headSize || !(limits.maxComputeWorkgroupStorageSize >= bytes &&
           limits.maxComputeWorkgroupSizeX >= lanes && limits.maxComputeInvocationsPerWorkgroup >= lanes &&
           limits.maxComputeWorkgroupsPerDimension >= Math.max(kvHeads, Math.ceil((config.context ?? context) / rows)))) return
     return { name, bytes, rows, span, lanes, stage,
-      code: blocked(config, true, rows, span, stage, storage, keys) }
+      code: register ? registerTile(config, { keys, rows, span, lanes }, storage) :
+        blocked(config, true, rows, span, stage, storage, keys) }
   }
   const cross = Object.hasOwn(headTiles, name)
   if (!cross && !['shared', 'blocked', 'combined'].includes(name)) throw Error('Unknown attention plan')

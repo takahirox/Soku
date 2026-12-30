@@ -45,3 +45,18 @@ test('long graphs respect scratch and slab limits independently', () => {
     assert.equal(selectBatch('q4_0', { ...limits, maxBufferSize: hidden * 256 * 4 - 1 }, config, plan).capacity, 128)
   }
 })
+
+test('cache and register trials change only the intended settings from #73', () => {
+  for (const name of ['7b', '14b']) {
+    const arms = plans(name)
+    const { control, cache } = arms
+    assert.deepEqual(control, name === '7b' ? arms.shared16 : arms.shared8)
+    assert.deepEqual(cache, { ...control, epilogue: { ...control.epilogue, cache: true } })
+    for (const attention of ['reg8', 'reg16', 'reg4x16', 'reg32']) {
+      const tiles = { ...control.tiles, attention }
+      if (attention !== 'reg32') assert.deepEqual(arms[attention], { ...control, tiles })
+      else assert.equal(arms[attention], undefined)
+      assert.deepEqual(arms[attention + 'half'], { ...cache, tiles })
+    }
+  }
+})

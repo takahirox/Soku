@@ -293,37 +293,50 @@ for (const [variant, group, kvHeads] of [['7b', 7, 4], ['14b', 5, 8]]) {
   })
 }
 
-test('odd-group graphs keep full FP32 caches and fall back before dispatch on limited adapters', async t => {
+test('odd-group graphs share the requested cache and fall back before dispatch on limited adapters', async t => {
   globalThis.GPUBufferUsage = { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 }
   t.after(() => { delete globalThis.GPUBufferUsage })
-  for (const name of ['7b', '14b']) for (const mode of ['full', 'storage', 'half']) {
+  for (const name of ['7b', '14b']) for (const mode of ['full', 'storage', 'half', 'cache', 'failure']) {
     const config = models[name]
     const limits = { maxBufferSize: 2 ** 28, maxStorageBufferBindingSize: 2 ** 27,
       maxStorageBuffersPerShaderStage: 8, maxComputeWorkgroupSizeX: 256, maxComputeInvocationsPerWorkgroup: 256,
       maxComputeWorkgroupsPerDimension: 65535, maxComputeWorkgroupStorageSize: mode === 'storage' ? 9216 : 16384,
       maxUniformBuffersPerShaderStage: 12, maxUniformBufferBindingSize: 65536, maxBindingsPerBindGroup: 16 }
+    const { SetupError } = await import('../src/gpu.js')
     const attention = []
+    const plan = defaultPrefillPlan(name)
+    if (mode !== 'full') plan.epilogue.cache = true
+    let failed = false
     const gpu = {
       info: {}, device: { limits, features: new Set(mode === 'half' ? [] : ['shader-f16']),
         pushErrorScope() {}, popErrorScope() {} },
       check() {}, staging() {}, buffer: (label, size) => ({ label, size }),
-      setupOptional: (_, build) => build(gpu.buffer),
+      setupOptional: (_, build) => {
+        const pair = build(gpu.buffer)
+        if (mode === 'failure' && !failed) {
+          assert.equal(attention[0].bindings[2].size, config.kv * 8192 * 2)
+          failed = true
+          attention.length = 0
+          throw new SetupError('binding')
+        }
+        return pair
+      },
       kernel(label, code, bindings, groups) {
         if (label === 'attention') attention.push({ code, bindings, groups })
       },
     }
     await prepare(gpu, directory(config).tensors, () => {}, {
-      config, context: 8192, fusion: false, prefillPlan: defaultPrefillPlan(name),
+      config, context: 8192, fusion: false, prefillPlan: plan,
     })
-    const perLayer = mode === 'full' ? 2 : mode === 'storage' ? 1 : 0
+    const perLayer = mode === 'half' ? 0 : mode === 'storage' ? 1 : 2
     assert.equal(attention.length, config.layers * (1 + perLayer))
-    assert.equal(Boolean(gpu.epilogueFallback), mode !== 'full')
+    assert.equal(Boolean(gpu.epilogueFallback), !['full', 'cache'].includes(mode))
     for (let i = 0; i < config.layers; i++) {
       const serial = attention[i]
-      assert.equal(serial.bindings[2].size, config.kv * 8192 * 4)
+      assert.equal(serial.bindings[2].size, config.kv * 8192 * (mode === 'cache' ? 2 : 4))
       for (let j = 0; j < perLayer; j++) {
         const batch = attention[config.layers + i * perLayer + j]
-        assert.equal(batch.groups, j === 0 && mode === 'full' ? config.kvHeads : config.heads)
+        assert.equal(batch.groups, j === 0 && perLayer === 2 ? config.kvHeads : config.heads)
         for (const k of [2, 3]) assert.equal(batch.bindings[k], serial.bindings[k])
       }
     }

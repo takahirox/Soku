@@ -53,11 +53,12 @@ int main(int argc, char **argv) {
     const bool kv = argc == 4 && std::string(argv[2]) == "--fp32-kv";
     const bool tokenize_only = argc == 4 && std::string(argv[3]) == "--tokenize-only";
     const bool continuation = argc == 7 && std::string(argv[6]) == "--continue";
-    const bool long_logits = (argc == 6 || continuation) && std::string(argv[3]) == "--long-logits";
+    const bool cached = argc == 6 && std::string(argv[3]) == "--cached-logits";
+    const bool long_logits = cached || ((argc == 6 || continuation) && std::string(argv[3]) == "--long-logits");
     const int capacity = long_logits ? 8192 : 512;
     const bool fp32 = long_logits || ((argc == 5 || argc == 6) && std::string(argv[3]) == "--fp32-logits");
     const int steps = fp32 && argc >= 6 ? std::stoi(argv[5]) : 16;
-    if (steps < 1 || steps > 16) return 1;
+    if (steps < 1 || steps > (cached ? 256 : 16)) return 1;
     const bool save = fp32 || (argc == 5 && std::string(argv[3]) == "--logits");
     if (argc != 3 && !tokenize_only && !save && !kv) return 1;
     std::ofstream output;
@@ -115,9 +116,12 @@ int main(int argc, char **argv) {
     auto *ctx = llama_init_from_model(model, options);
     if (!ctx) return 5;
     for (int step = 0; step < steps; step++) {
-        // Re-evaluate the entire prefix without reusing any previous KV.
-        llama_memory_clear(llama_get_memory(ctx), true);
-        auto batch = llama_batch_get_one(ids.data(), count);
+        // Preserve two independent full-prefix checks before extending
+        // the second evaluation with up to 254 FP32 cached steps.
+        const bool append = cached && step >= 2;
+        if (!append) llama_memory_clear(llama_get_memory(ctx), true);
+        auto batch = append ? llama_batch_get_one(ids.data() + count - 1, 1)
+                            : llama_batch_get_one(ids.data(), count);
         llama_token token = -1;
         if (llama_decode(ctx, batch) != 0) return 6;
         auto *logits = llama_get_logits_ith(ctx, -1);

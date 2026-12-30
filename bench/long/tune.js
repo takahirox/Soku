@@ -106,7 +106,7 @@ async function restart(model, cases) {
   return { cancel, restart, id }
 }
 
-export async function tune({ variant, context, cases, mode, arms, steps }, native) {
+export async function tune({ variant, context, cases, mode, arms, steps, onlyRound }, native) {
   const files = native?.files ?? [...document.querySelector('input').files]
   const { parsed, variant: actual, sha256, verifyMs } = await readFiles(files, () => {})
   check(actual === variant, 'Wrong model')
@@ -116,8 +116,9 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
   const candidates = plans(variant)
   const names = arms.split(',')
   const screen = mode === 'screen'
-  const checking = mode === 'check' || mode === 'prefix'
-  const orders = checking ? [names] : schedule(names)
+  const checking = mode === 'endurance' || mode === 'check' || mode === 'prefix'
+  const sequence = checking ? [names] : schedule(names)
+  const orders = onlyRound === undefined ? sequence : [sequence[onlyRound]]
   const runs = []
   const selected = cases.filter(c => screen ? c.promptIds.length === 512 :
     mode === 'controls' ? [512, 1024, 2048].includes(c.promptIds.length) : c === cases.at(-1))
@@ -143,21 +144,30 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
       const plan = gpu.batchPlan
       check(!gpu.batchFallback && !gpu.epilogueFallback && plan.chunk === prefillPlan.capacity &&
         plan.attention === (prefillPlan.tiles?.attention ?? prefillPlan.attention) &&
+        !!plan.epilogue?.cache === !!prefillPlan.epilogue?.cache &&
         !!plan.prune === !!prefillPlan.prune && !!plan.qkvTile === !!prefillPlan.tiles?.refine,
         'Fallback for ' + arm + ': ' + (gpu.batchFallback ?? gpu.epilogueFallback ?? JSON.stringify(plan)))
       const limits = {}
       for (const key of ['maxComputeWorkgroupStorageSize', 'maxComputeWorkgroupSizeX', 'maxComputeInvocationsPerWorkgroup',
         'maxComputeWorkgroupsPerDimension', 'maxBufferSize', 'maxStorageBufferBindingSize']) limits[key] = gpu.device.limits[key]
-      const result = { date, round, arm, plan, adapter: gpu.info, limits, bytes: gpu.bytes }
+      const result = { date, round: onlyRound ?? round, arm, plan, adapter: gpu.info, limits, bytes: gpu.bytes }
       if (checking) {
         const data = new Float32Array(logits.buffer, logits.byteOffset, logits.length / 4)
         if (mode === 'prefix') {
-          const fixture = cases.find(c => c.promptIds.length === 512)
+          const fixture = cases.find(c => c.promptIds.length === steps.input)
           result.prefix = await verify(model, fixture.prompt, context, [steps.decision], data, 'oracle', steps.continuation)
+          result.prefix.input = steps.input
           result.prefix.continuation = steps.continuation
         } else {
           result.short = await verify(model, cases[0].prompt, context, steps.short, data.subarray(0, steps.offset), 'verify')
           result.long = await verify(model, cases.at(-1).prompt, context, steps.long, data.subarray(steps.offset), 'oracle')
+          if (mode === 'endurance') {
+            const { prompt, promptIds } = cases.at(-1)
+            const free = await generate(model, { prompt, maxNewTokens: steps.long.length }, () => {})
+            check(String(free.promptIds) === String(promptIds) && free.ids.length === steps.long.length &&
+              free.reason === 'length' && free.ids[0] === result.long.decisions[0].greedy, 'Free continuation changed')
+            result.free = free.ids
+          }
         }
       } else {
         result.trials = []

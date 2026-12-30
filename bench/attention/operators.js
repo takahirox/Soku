@@ -1,5 +1,5 @@
 import { attentionKernels } from '../../src/kernels.js'
-import { attentionPlan, groupTiles, headTiles, subgroupAttention } from '../../src/attention.js'
+import { attentionPlan, groupTiles, registerTiles, headTiles, subgroupAttention } from '../../src/attention.js'
 import { context as defaultContext, models } from '../../src/gguf.js'
 import { connect } from '../../src/gpu.js'
 
@@ -39,14 +39,27 @@ async function exercise(gpu, config, groups) {
   const plans = [{ name: 'reference', code: attentionKernels(config).attention, rows: 1, bytes: defaultContext * 4 },
     ...['shared', 'blocked', 'combined', ...Object.keys(headTiles),
       ...(context > defaultContext ? ['pair32', 'pair64', ...Object.keys(groupTiles)] : [])].map(name => attentionPlan(name, config, device.limits)).filter(Boolean)]
+  const half = context > defaultContext && device.features.has('shader-f16')
+  const kh = half && buffer(kv * context / 2), vh = half && buffer(kv * context / 2)
+  if (context > defaultContext) {
+    for (const name of Object.keys(registerTiles)) {
+      const plan = attentionPlan(name, config, device.limits)
+      if (plan) plans.push(plan)
+    }
+    if (half) for (const name of [...Object.keys(groupTiles), ...Object.keys(registerTiles)]) {
+      const plan = attentionPlan(name, config, device.limits, { cache: true })
+      if (!plan) throw Error('Unsupported half panel ' + name)
+      plans.push({ ...plan, cache: true, name: name + 'half' })
+    }
+  }
   if (groups) plans.splice(0, 2)
   if (gpu.info.subgroups) {
     plans.splice(0, plans.length, plans.find(p => p.name === 'combined'), subgroupAttention(config, 16),
       { ...subgroupAttention(config, 32), name: 'subgroup32' })
   }
-  const kernels = plans.map(({ name, code, rows, bytes, span = 1, lanes, stage }) => {
-    const run = gpu.kernel(name, code, [step, q, k, v, out], heads / span)
-    return { name, bytes, tile: { rows, span, lanes, stage, groupsX: heads / span }, encode: (pass, n) => run(pass, Math.ceil(n / rows)) }
+  const kernels = plans.map(({ name, code, rows, bytes, span = 1, lanes, stage, cache }) => {
+    const run = gpu.kernel(name, code, [step, q, cache ? kh : k, cache ? vh : v, out], heads / span)
+    return { name, bytes, cache, tile: { rows, span, lanes, stage, groupsX: heads / span }, encode: (pass, n) => run(pass, Math.ceil(n / rows)) }
   })
   const timestamps = device.features.has('timestamp-query')
   const querySet = timestamps && device.createQuerySet({ type: 'timestamp', count: 2 })
@@ -90,8 +103,15 @@ async function exercise(gpu, config, groups) {
     const expected = reference(config, query, keys, values, start)
     for (const [buffer, data] of [[step, new Uint32Array([rows, start])], [q, query], [k, keys], [v, values]])
       device.queue.writeBuffer(buffer, 0, data)
+    let rounded
+    if (half) {
+      const K = new Float16Array(keys), V = new Float16Array(values)
+      device.queue.writeBuffer(kh, 0, new Uint8Array(K.buffer))
+      device.queue.writeBuffer(vh, 0, new Uint8Array(V.buffer))
+      rounded = reference(config, query, new Float32Array(K), new Float32Array(V), start)
+    }
     const samples = {}
-    for (const { name, bytes, tile, encode } of kernels) {
+    for (const { name, bytes, tile, encode, cache } of kernels) {
       const encoder = device.createCommandEncoder()
       encoder.clearBuffer(out)
       const pass = encoder.beginComputePass()
@@ -102,7 +122,7 @@ async function exercise(gpu, config, groups) {
       const actual = await gpu.read(result)
       let max = 0
       for (let i = 0; i < actual.length; i++) {
-        const target = expected[i] ?? 0
+        const target = (cache ? rounded : expected)[i] ?? 0
         const error = Math.abs(actual[i] - target)
         if (!(error <= (i < expected.length ? 2e-4 * (1 + Math.abs(target)) : 0)))
           throw Error(JSON.stringify({ name, start, rows, headSize, i, target, value: actual[i] }))
@@ -146,6 +166,7 @@ export async function operators(api, subgroups = false, groups = false) {
   const gpu = await connect({ requestAdapter: () => ({
     info: adapter.info, features: adapter.features, requestDevice: () => adapter.requestDevice({
       requiredFeatures: [...(adapter.features.has('timestamp-query') ? ['timestamp-query'] : []),
+        ...(!subgroups && adapter.features.has('shader-f16') ? ['shader-f16'] : []),
         ...(subgroups && adapter.features.has('subgroups') ? ['subgroups'] : [])],
     }),
   }) }, false, subgroups)

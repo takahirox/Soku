@@ -14,11 +14,12 @@ import { tune } from './tune.js'
 import { exercise } from './workload.js'
 
 const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
-const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark', arms, replay] = process.argv.slice(2)
+const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark', arms, replay, length = '512'] = process.argv.slice(2)
 const paired = engines === 'paired'
 const mlc = engines === 'webllm'
 if (mlc) assert.ok(size === '7' && mode === 'benchmark')
-const tuning = ['screen', 'matrix', 'controls', 'check', 'prefix'].includes(mode)
+const endurance = mode === 'endurance'
+const tuning = endurance || ['screen', 'matrix', 'controls', 'check', 'prefix'].includes(mode)
 if (tuning) assert.ok(arms && engines.split(',').every(e => ['dawn', 'chrome'].includes(e)))
 assert.ok(tuning || (paired ? mode === 'diagnostic' : ['benchmark', 'verify', 'oracle'].includes(mode)))
 const context = Number(capacity)
@@ -47,8 +48,12 @@ assert.equal(system.memory, '68719476736')
 mkdirSync('artifacts', { recursive: true })
 const routes = new Map()
 const options = { variant, context, cases, mode, arms }
+if (['matrix', 'controls'].includes(mode) && replay !== undefined) {
+  assert.ok(['0', '1', '2'].includes(replay))
+  options.onlyRound = Number(replay)
+}
 const oracle = 'artifacts/' + size + '.f32'
-if (mode === 'prefix' || mode === 'check' || engines === 'tokens' || (!mlc && !tuning && !paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
+if (endurance || mode === 'prefix' || mode === 'check' || engines === 'tokens' || (!mlc && !tuning && !paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
   const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
   assert.equal(version.status, 0)
   assert.match(version.stdout + version.stderr, /bb4caa754/)
@@ -59,9 +64,11 @@ if (mode === 'prefix') {
   assert.equal(recorded.mode, 'controls')
   assert.equal(recorded.variant, variant)
   assert.equal(recorded.context, context)
-  const fixture = cases.find(c => c.promptIds.length === 512)
-  assert.equal(recorded.inputs.find(c => c.length === 512).sha256, digest(fixture.promptIds))
-  const ids = recorded.result.runs.map(r => r.trials.find(t => t.length === 512).ids)
+  const input = Number(length)
+  assert.ok([512, 1024, 2048].includes(input))
+  const fixture = cases.find(c => c.promptIds.length === input)
+  assert.equal(recorded.inputs.find(c => c.length === input).sha256, digest(fixture.promptIds))
+  const ids = recorded.result.runs.map(r => r.trials.find(t => t.length === input).ids)
   const index = ids[0].findIndex((id, i) => ids.some(row => row[i] !== id))
   assert.ok(index > 0, 'Expected a shared prefix and a divergent decision')
   const continuation = ids[0].slice(0, index)
@@ -69,7 +76,7 @@ if (mode === 'prefix') {
     { input: continuation.join(' '), stdio: ['pipe', 'pipe', 'ignore'], encoding: 'utf8' })
   const [prefix, decision] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
   assert.deepEqual(prefix, [...fixture.promptIds, ...continuation])
-  options.steps = { continuation, decision }
+  options.steps = { continuation, decision, input }
   routes.set('/logits', oracle)
 } else if (system.oracle && engines !== 'tokens') {
   const raw = execFileSync('artifacts/reference', [paths[0], cases[0].prompt, '--fp32-logits', oracle, '8'],
@@ -77,14 +84,17 @@ if (mode === 'prefix') {
   const [ids, ...steps] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
   assert.deepEqual(ids, cases[0].promptIds)
   assert.equal(steps.length, 8)
-  if (mode === 'check') {
+  if (mode === 'check' || endurance) {
     const last = cases.at(-1)
     const path = oracle + '.long'
-    const raw = execFileSync('artifacts/reference', [paths[0], last.prompt, '--long-logits', path, '2'],
+    const count = endurance ? 256 : 2
+    assert.ok(last.promptIds.length + count <= context)
+    const raw = execFileSync('artifacts/reference', [paths[0], last.prompt,
+      endurance ? '--cached-logits' : '--long-logits', path, String(count)],
       { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
     const [ids, ...long] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
     assert.deepEqual(ids, last.promptIds)
-    assert.equal(long.length, 2)
+    assert.equal(long.length, count)
     const short = readFileSync(oracle)
     options.steps = { short: steps, offset: short.length / 4, long }
     writeFileSync(oracle, Buffer.concat([short, readFileSync(path)]))
@@ -171,7 +181,7 @@ for (const { engine, slot, block } of slots) {
       })
     }
     const checks = mode === 'prefix' ? entry.result.runs.map(r => r.prefix) :
-      mode === 'check' ? entry.result.runs.flatMap(r => [r.short, r.long]) : [entry.result.correctness]
+      mode === 'check' || endurance ? entry.result.runs.flatMap(r => [r.short, r.long]) : [entry.result.correctness]
     for (const check of checks.filter(Boolean)) {
       for (const d of check.decisions) {
         assert.ok(d.rms <= 0.5 && d.max <= 3, 'Oracle logit bounds exceeded')

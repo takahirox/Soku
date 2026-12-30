@@ -4,7 +4,7 @@ import { downKernel, downResources } from './down.js'
 import { analyzeProducts } from './products.js'
 import { subgroupWidth } from './subgroups.js'
 import { q6Output, selectedLanes } from './q6.js'
-import { groupTiles, kvTiles, attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
+import { groupTiles, registerTiles, kvTiles, attentionPlan, subgroupAttention, bindAttention, useSubgroup } from './attention.js'
 import { models, vocabulary, context as defaultContext } from './gguf.js'
 import { canCombine, convert, supported } from './panels.js'
 import { gguf, selectQ4, tiledQ4, tileRows } from './q4.js'
@@ -316,11 +316,13 @@ export async function prepare(gpu, tensors, status, options = {}) {
   // of the same cache before forward() can submit a single token.
   let serial
   if (epilogue) {
-    const kernel = gatePlan && !subgroups && !request.ropeTable &&
+    const halfWide = tiles && epilogue.cache
+    const fallback = halfWide ? { ...epilogue, cache: false } : epilogue
+    const control = gatePlan && !subgroups && !request.ropeTable &&
       request.attention === 'combined' && downPlan.parts > 1 && width % 256 === 0 &&
       (!epilogue.lanes || width % (4 * epilogue.lanes) === 0) &&
-      supportsEpilogue(epilogue, device) && attentionPlan(request.attention, config, device.limits, epilogue)
-    if (kernel) {
+      supportsEpilogue(epilogue, device) && attentionPlan(request.attention, config, device.limits, fallback)
+    if (control) {
       const start = performance.now()
       const capacities = large ? [base.capacity, plan.capacity] : [plan.capacity]
       // Keep the experiment inside the transaction. Retry the selected
@@ -331,7 +333,12 @@ export async function prepare(gpu, tensors, status, options = {}) {
       if (tiles) attempts.unshift({ capacity: capacities[0], candidate: true, wide: true })
       const refinements = tiles?.refine
       if (refinements) attempts.unshift({ capacity: capacities[0], candidate: true, wide: true, refine: refinements })
-      for (const { capacity, candidate, wide, refine } of attempts) {
+      // Only try half cache for the exact requested wide graph. Any
+      // rejection retries with FP32 bindings throughout, including tails.
+      if (halfWide) attempts.unshift({ ...attempts[0], halfCache: true })
+      for (const { capacity, candidate, wide, refine, halfCache } of attempts) {
+        const storage = halfCache ? epilogue : fallback
+        const kernel = halfCache ? attentionPlan(request.attention, config, device.limits, storage) : control
         const down = downResources(candidate ? schedule : controlDown, downShape, hidden, width, capacity, device.limits)
         const gate = gateResources(candidate ? gateSchedule : controlGate, plan.shapes.ffn_gate, width, hidden, capacity, device.limits)
         if (!down || !gate || selectBatch(table.format, device.limits, config, { ...plan, capacity }).capacity !== capacity) {
@@ -342,9 +349,11 @@ export async function prepare(gpu, tensors, status, options = {}) {
         if (wide) {
           if (tiles.gate) gate.tile = ffnTile(tiles.gate, true, width, hidden, capacity, device.limits)
           if (tiles.down) down.tile = ffnTile(tiles.down, false, hidden, width, capacity, device.limits)
-          if (tiles.attention) selected = (Object.hasOwn(kvTiles, tiles.attention) || Object.hasOwn(groupTiles, tiles.attention)) &&
-            attentionPlan(tiles.attention, { ...config, context }, device.limits, epilogue)
-          if (!selected || !prune || epilogue.cache || !epilogue.output ||
+          const name = tiles.attention
+          const group = Object.hasOwn(groupTiles, name) || Object.hasOwn(registerTiles, name)
+          if (name) selected = (Object.hasOwn(kvTiles, name) || group) &&
+            attentionPlan(name, { ...config, context }, device.limits, storage)
+          if (!selected || !prune || (halfCache && !group) || !storage.output ||
               (tiles.gate && (!gate.tile || gate.parts !== 1 || !gate.fma || gate.panel || gate.order)) ||
               (tiles.down && (!down.tile || !down.fma || down.panel || down.order))) {
             gpu.epilogueFallback = 'Unsupported operator tiles'
@@ -352,7 +361,7 @@ export async function prepare(gpu, tensors, status, options = {}) {
           }
         }
         try {
-          const choice = { ...plan, capacity, shapes: { ...plan.shapes, ffn_down: downShape }, down, gate, epilogue }
+          const choice = { ...plan, capacity, shapes: { ...plan.shapes, ffn_down: downShape }, down, gate, epilogue: storage }
           if (refine) {
             for (const [name, op] of [['gate', gate], ['down', down]]) {
               const pair = name === 'gate'
@@ -372,9 +381,9 @@ export async function prepare(gpu, tensors, status, options = {}) {
           }
           if (candidate && prune && plan.qkv && epilogue.lanes) choice.prune = true
           const pair = await gpu.setupOptional('epilogue', allocate => {
-            cache = makeCache(allocate, epilogue.cache)
+            cache = makeCache(allocate, storage.cache)
             return {
-              serial: graph(1, allocate, { storage: epilogue }),
+              serial: graph(1, allocate, { storage }),
               batch: buildBatch(allocate, choice, selected === kernel ? kernel : { ...selected, short: kernel, minRows: 64 }),
             }
           })

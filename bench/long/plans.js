@@ -1,4 +1,5 @@
 import { panelPlan, widePlan, defaultPrefillPlan } from '../../src/model.js'
+import { registerTiles } from '../../src/attention.js'
 import { models } from '../../src/gguf.js'
 import { projectionTiles } from '../tiles/refine.js'
 
@@ -18,9 +19,16 @@ export function plans(variant) {
   const wide = { ...ffn, tiles: { ...ffn.tiles, refine: tiles.refine } }
   const tuned = { ...wide, capacity: 128 }
   const withAttention = attention => ({ ...tuned, tiles: { ...tuned.tiles, attention } })
+  const control = withAttention(variant === '7b' ? 'group16' : 'group8')
+  const cache = plan => ({ ...plan, epilogue: { ...plan.epilogue, cache: true } })
+  const experiments = { control, cache: cache(control) }
+  for (const name of Object.keys(registerTiles)) {
+    if (name !== 'reg32') experiments[name] = withAttention(name)
+    experiments[name + 'half'] = cache(withAttention(name))
+  }
   const projection = tile => ({ ...ffn, tiles: { ...ffn.tiles, refine: { qkv: tile, output: tile } } })
   return {
-    main, chunk128: { ...main, capacity: 128 }, chunk256: { ...main, capacity: 256 },
+    ...experiments, main, chunk128: { ...main, capacity: 128 }, chunk256: { ...main, capacity: 256 },
     half, unsplit: { ...split, down: { ...split.down, parts: 1 } }, split,
     dot: { ...split, gate: { ...gate, fma: false } }, fma, fused, last, ffn,
     square: projection(projectionTiles.square), tall: projection(projectionTiles.tallFma),

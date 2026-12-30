@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { attentionArms } from '../bench/attention/plans.js'
 import { reference } from '../bench/attention/operators.js'
-import { attentionPlan } from '../src/attention.js'
+import { attentionPlan, registerTiles } from '../src/attention.js'
 import { models } from '../src/gguf.js'
 
 test('softmax uses the absolute prefix and shares KV within each head group', () => {
@@ -56,6 +56,28 @@ test('two-row KV panels cover odd groups exactly and reject insufficient limits'
     for (const [limit, value] of Object.entries(limits))
       assert.equal(attentionPlan(name, config, { ...limits, [limit]: value - 1 }), undefined)
     assert.equal(attentionPlan(name, { ...config, heads: config.heads - 1 }, limits), undefined)
-    assert.equal(attentionPlan(name, config, limits, { cache: true }), undefined)
+    assert.match(attentionPlan(name, config, limits, { cache: true }).code, /keys: array<vec4h>/)
+  }
+})
+
+test('register stripes fit the portable limits and require half storage for 32 keys', () => {
+  for (const key of ['7b', '14b']) for (const [name, { rows, keys }] of Object.entries(registerTiles)) {
+    const config = { ...models[key], context: 8192 }
+    const span = config.heads / config.kvHeads
+    const lanes = rows * span / 2 * Math.min(16, keys)
+    const bytes = (keys === 32 ? 256 : 512) * keys + rows * span * (keys * 4 + 8)
+    const limits = { maxComputeWorkgroupStorageSize: bytes, maxComputeWorkgroupSizeX: lanes,
+      maxComputeInvocationsPerWorkgroup: lanes, maxComputeWorkgroupsPerDimension: 8192 / rows }
+    assert.ok(bytes <= 16384 && lanes <= 256)
+    for (const cache of [false, true]) {
+      const plan = attentionPlan(name, config, limits, { cache })
+      if (keys === 32 && !cache) {
+        assert.equal(plan, undefined)
+        continue
+      }
+      assert.deepEqual([plan.rows, plan.span, plan.lanes, plan.bytes], [rows, span, lanes, bytes])
+      for (const [limit, value] of Object.entries(limits))
+        assert.equal(attentionPlan(name, config, { ...limits, [limit]: value - 1 }, { cache }), undefined)
+    }
   }
 })
