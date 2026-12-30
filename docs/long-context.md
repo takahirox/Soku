@@ -19,6 +19,50 @@ They exclude weights, scratch, readbacks, activations and driver overhead.
 | [7B](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/tree/bb5d59e06d9551d752d08b292a50eb208b07ab1f) | 2 | 4.43 | 56 MiB | 448 MiB | 896 MiB |
 | [14B](https://huggingface.co/Qwen/Qwen2.5-14B-Instruct-GGUF/tree/b466e1f8c07172155743e8e1307507d8a4f91fbd) | 3 | 8.52 | 192 MiB | 1536 MiB | 3072 MiB |
 
+## Register tiling and FP16 KV (#75)
+
+**Keep the #73 defaults.** The [study and reproduction instructions](evidence/long/register/README.md)
+and [raw sessions](evidence/long/register/sessions.md) cover four arms,
+both backends and both capacities on the reference M4 Max. The initial
+matrix used `4d0eaf2` on December 30, 2026 JST. Cache halves K/V storage
+alone. The register kernel pairs queries across a four-row tile, using 16 keys
+and one softmax update per query. The last column combines both changes. The columns below
+show median paired GPU prefill time reductions and speedups over the
+unchanged Group16 control. Each cell has three warm pairs.
+
+| 7B input | Backend | Control GPU ms | Cache | Register | Both |
+|---:|---|---:|---:|---:|---:|
+| [3840](evidence/long/register/7-4096/table.md) | Chrome | 6681 | 2.24% / 1.023× | 3.75% / 1.039× | 2.80% / 1.029× |
+| 3840 | Dawn | 6377 | 0.47% / 1.005× | 3.48% / 1.036× | 3.87% / 1.040× |
+| [7936](evidence/long/register/7-8192/table.md) | Chrome | 19115 | 12.58% / 1.144× | 17.91% / 1.218× | 12.54% / 1.143× |
+| 7936 | Dawn | 19380 | 6.82% / 1.073× | 12.09% / 1.137× | 7.80% / 1.085× |
+
+These sessions passed the trace and thermal gates. Whole-prompt
+variation was large despite stable component timings. On Chrome at
+7,936 IDs, register tiling ranged from 18.66% faster to 1.07% slower.
+The 128-row final-slab attention replay fell from 226 to 195 ms.
+At 3,840 IDs all six register pairs improved, but two outside activity
+spikes occurred and the cache-only Dawn gain disappeared in total
+latency. FP16 reduced 7B decode throughput on both backends.
+The short controls and repeat sessions encountered sustained contention.
+
+**Excluded 14B diagnostics.** The [3840](evidence/long/register/14-4096/table.md)
+and [7936](evidence/long/register/14-8192/table.md) sessions completed
+all three rounds per backend. At 7,936 IDs register tiling measured
+6.50% faster on Chrome and 10.89% slower on Dawn. Outside activity
+invalidated both comparisons and the retries. The [short 7B](evidence/long/register/7-controls/table.md),
+[short 14B](evidence/long/register/14-controls/table.md) and
+[identical 3B](evidence/long/register/3-controls/table.md) controls are
+also excluded. The timing criterion remains open until a quiet Mac can
+supply three valid rounds per missing cell and confirm the 7B gains.
+
+The measured reductions in requested GPU buffers were exactly 224
+and 448 MiB at 7B and 768 and 1,536 MiB at 14B for 4K and 8K respectively.
+Every plan matched its control for 256 free greedy IDs on each long
+prompt. The [precision checks](evidence/long/register/README.md#fidelity)
+found a 14B reset RMS of 0.129 for the combination, above the existing
+0.1 limit. This rules out the combined 14B candidate regardless of speed.
+
 ## Tuned long prefill (#73)
 
 On 2026-12-30 JST, revisions `45ebbd0` (7B) and `4603e54` (14B)

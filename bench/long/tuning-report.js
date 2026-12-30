@@ -98,9 +98,9 @@ if (import.meta.main) {
   if (args[0] === '--rounds') {
     assert.equal(args.length, 7)
     const sessions = [1, 3, 5].map(i => [read(args[i]), read(args[i+1])])
-    console.log(report(...sessions[0], sessions))
+    process.stdout.write(report(...sessions[0], sessions))
   } else {
     const [trace, ...entries] = args.map(read)
-    for (const entry of entries) console.log(report(trace, entry))
+    process.stdout.write(entries.map(entry => report(trace, entry)).join('\n'))
   }
 }
