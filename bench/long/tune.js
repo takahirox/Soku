@@ -153,8 +153,9 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
       if (checking) {
         const data = new Float32Array(logits.buffer, logits.byteOffset, logits.length / 4)
         if (mode === 'prefix') {
-          const fixture = cases.find(c => c.promptIds.length === 512)
+          const fixture = cases.find(c => c.promptIds.length === steps.input)
           result.prefix = await verify(model, fixture.prompt, context, [steps.decision], data, 'oracle', steps.continuation)
+          result.prefix.input = steps.input
           result.prefix.continuation = steps.continuation
         } else {
           result.short = await verify(model, cases[0].prompt, context, steps.short, data.subarray(0, steps.offset), 'verify')

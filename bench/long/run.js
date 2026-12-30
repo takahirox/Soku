@@ -14,7 +14,7 @@ import { tune } from './tune.js'
 import { exercise } from './workload.js'
 
 const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
-const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark', arms, replay] = process.argv.slice(2)
+const [size, capacity = '4096', engines = 'dawn,chrome', mode = 'benchmark', arms, replay, length = '512'] = process.argv.slice(2)
 const paired = engines === 'paired'
 const mlc = engines === 'webllm'
 if (mlc) assert.ok(size === '7' && mode === 'benchmark')
@@ -60,9 +60,11 @@ if (mode === 'prefix') {
   assert.equal(recorded.mode, 'controls')
   assert.equal(recorded.variant, variant)
   assert.equal(recorded.context, context)
-  const fixture = cases.find(c => c.promptIds.length === 512)
-  assert.equal(recorded.inputs.find(c => c.length === 512).sha256, digest(fixture.promptIds))
-  const ids = recorded.result.runs.map(r => r.trials.find(t => t.length === 512).ids)
+  const input = Number(length)
+  assert.ok([512, 1024, 2048].includes(input))
+  const fixture = cases.find(c => c.promptIds.length === input)
+  assert.equal(recorded.inputs.find(c => c.length === input).sha256, digest(fixture.promptIds))
+  const ids = recorded.result.runs.map(r => r.trials.find(t => t.length === input).ids)
   const index = ids[0].findIndex((id, i) => ids.some(row => row[i] !== id))
   assert.ok(index > 0, 'Expected a shared prefix and a divergent decision')
   const continuation = ids[0].slice(0, index)
@@ -70,7 +72,7 @@ if (mode === 'prefix') {
     { input: continuation.join(' '), stdio: ['pipe', 'pipe', 'ignore'], encoding: 'utf8' })
   const [prefix, decision] = raw.split('IDS ')[1].trim().split('\n').map(row => row.split(' ').map(Number))
   assert.deepEqual(prefix, [...fixture.promptIds, ...continuation])
-  options.steps = { continuation, decision }
+  options.steps = { continuation, decision, input }
   routes.set('/logits', oracle)
 } else if (system.oracle && engines !== 'tokens') {
   const raw = execFileSync('artifacts/reference', [paths[0], cases[0].prompt, '--fp32-logits', oracle, '8'],
