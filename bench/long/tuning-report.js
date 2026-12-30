@@ -8,14 +8,31 @@ const read = path => JSON.parse(readFileSync(path))
 const median = xs => [...xs].sort((a, b) => a - b)[1]
 const decimal = x => x.toFixed(2)
 
-export function report(trace, entry) {
+// A complete round may also run in its own monitored process. Require
+// independent coverage and thermal checks for each of the three blocks.
+export function report(trace, entry, rounds) {
   const { context, engine, variant, revision, mode, system, result } = entry
   const { size, files } = checkpoints[variant]
-  const { runs, orders, sha256 } = result
-  const names = orders[0]
-  assert.equal(entry.error, undefined)
-  assert.deepEqual(trace.command, ['bench:long', '--', size, String(context), trace.command[4], mode, names.join(',')])
-  assert.ok(trace.command[4].split(',').includes(engine))
+  const sessions = rounds ?? [[trace, entry]]
+  if (rounds) assert.equal(rounds.length, 3)
+  const names = result.orders[0]
+  const { sha256 } = result
+  const orders = sessions.flatMap(([, r]) => r.result.orders)
+  const runs = sessions.flatMap(([, r]) => r.result.runs)
+  for (const [i, [activity, r]] of sessions.entries()) {
+    assert.equal(r.error, undefined)
+    assert.deepEqual(activity.command, ['bench:long', '--', size, String(context), activity.command[4], mode,
+      names.join(','), ...(rounds ? [String(i)] : [])])
+    assert.ok(activity.command[4].split(',').includes(engine))
+    assert.deepEqual([r.engine, r.variant, r.context, r.mode, r.revision, r.inputs, r.result.sha256],
+      [engine, variant, context, mode, revision, entry.inputs, sha256])
+    assert.deepEqual(r.system, system)
+    if (rounds) {
+      assert.equal(r.result.orders.length, 1)
+      assert.ok(r.result.runs.every(run => run.round === i))
+      if (i) assert.ok(Date.parse(sessions[i-1][1].completedAt) < Date.parse(r.date))
+    }
+  }
   assert.deepEqual(orders, schedule(names))
   assert.deepEqual(runs.map(r => [r.round, r.arm]), orders.flatMap((order, i) => order.map(n => [i, n])))
   assert.deepEqual([sha256].flat(), files.map(f => f.sha256))
@@ -26,9 +43,9 @@ export function report(trace, entry) {
   assert.equal(system.chip, 'Apple M4 Max')
   assert.match(system.power, /AC Power/)
   const lengths = mode === 'screen' ? [512] : mode === 'controls' ? [512, 1024, 2048] : [expected.at(-1).length]
-  const samples = trace.samples.map(s => s[2])
-  const clear = quiet(trace, entry) && [system.thermal, entry.thermalEnd].every(s =>
-    s.includes('No thermal warning') && s.includes('No performance warning'))
+  const samples = sessions.flatMap(([activity]) => activity.samples.map(s => s[2]))
+  const clear = sessions.every(([activity, r]) => quiet(activity, r) && [r.system.thermal, r.thermalEnd].every(s =>
+    s.includes('No thermal warning') && s.includes('No performance warning')))
   const lines = [
     '### ' + [variant, context, engine, mode, clear ? 'quiet' : 'excluded diagnostic'].join(' · '),
     '', 'Revision `' + revision + '`. Outside GPU time exceeded 150 ms in ' +
@@ -77,6 +94,13 @@ export function report(trace, entry) {
 }
 
 if (import.meta.main) {
-  const [trace, ...entries] = process.argv.slice(2).map(read)
-  for (const entry of entries) console.log(report(trace, entry))
+  const args = process.argv.slice(2)
+  if (args[0] === '--rounds') {
+    assert.equal(args.length, 7)
+    const sessions = [1, 3, 5].map(i => [read(args[i]), read(args[i+1])])
+    console.log(report(...sessions[0], sessions))
+  } else {
+    const [trace, ...entries] = args.map(read)
+    for (const entry of entries) console.log(report(trace, entry))
+  }
 }

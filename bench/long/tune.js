@@ -106,7 +106,7 @@ async function restart(model, cases) {
   return { cancel, restart, id }
 }
 
-export async function tune({ variant, context, cases, mode, arms, steps }, native) {
+export async function tune({ variant, context, cases, mode, arms, steps, onlyRound }, native) {
   const files = native?.files ?? [...document.querySelector('input').files]
   const { parsed, variant: actual, sha256, verifyMs } = await readFiles(files, () => {})
   check(actual === variant, 'Wrong model')
@@ -117,7 +117,8 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
   const names = arms.split(',')
   const screen = mode === 'screen'
   const checking = mode === 'endurance' || mode === 'check' || mode === 'prefix'
-  const orders = checking ? [names] : schedule(names)
+  const sequence = checking ? [names] : schedule(names)
+  const orders = onlyRound === undefined ? sequence : [sequence[onlyRound]]
   const runs = []
   const selected = cases.filter(c => screen ? c.promptIds.length === 512 :
     mode === 'controls' ? [512, 1024, 2048].includes(c.promptIds.length) : c === cases.at(-1))
@@ -149,7 +150,7 @@ export async function tune({ variant, context, cases, mode, arms, steps }, nativ
       const limits = {}
       for (const key of ['maxComputeWorkgroupStorageSize', 'maxComputeWorkgroupSizeX', 'maxComputeInvocationsPerWorkgroup',
         'maxComputeWorkgroupsPerDimension', 'maxBufferSize', 'maxStorageBufferBindingSize']) limits[key] = gpu.device.limits[key]
-      const result = { date, round, arm, plan, adapter: gpu.info, limits, bytes: gpu.bytes }
+      const result = { date, round: onlyRound ?? round, arm, plan, adapter: gpu.info, limits, bytes: gpu.bytes }
       if (checking) {
         const data = new Float32Array(logits.buffer, logits.byteOffset, logits.length / 4)
         if (mode === 'prefix') {

@@ -48,6 +48,10 @@ assert.equal(system.memory, '68719476736')
 mkdirSync('artifacts', { recursive: true })
 const routes = new Map()
 const options = { variant, context, cases, mode, arms }
+if (['matrix', 'controls'].includes(mode) && replay !== undefined) {
+  assert.ok(['0', '1', '2'].includes(replay))
+  options.onlyRound = Number(replay)
+}
 const oracle = 'artifacts/' + size + '.f32'
 if (endurance || mode === 'prefix' || mode === 'check' || engines === 'tokens' || (!mlc && !tuning && !paired && checkpoint.files.length > 1 && !engines.startsWith('competitors'))) {
   const version = spawnSync('llama-cli', ['--version'], { encoding: 'utf8' })
